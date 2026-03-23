@@ -849,9 +849,8 @@ macro(validation_checks_hw)
             set(EN_NET 0)
         endif()
 
-        # TODO (V80): Add networking
-        if (EN_NET AND FDEV_NAME STREQUAL "v80")
-            message(FATAL_ERROR "Networking not supported yet on the V80.")
+        if (EN_NET_1 AND FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "Versal devices currently support networking only via QSFP port 0. Set EN_NET_1=0, EN_NET_0=")
         endif()
 
         # PCIe bifurcation: two shells, each behind its own Gen5x8 QDMA
