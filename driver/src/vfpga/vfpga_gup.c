@@ -138,21 +138,20 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
     }
     dbg_info("hpid found = %d", hpid);
     struct mm_struct *curr_mm = get_task_mm(curr_task);
-    if (!curr_mm) {
-        put_task_struct(curr_task);
-        return -ESRCH;
-    }
 
+    // We need to check whether we got the mm struct or not. For kernel pages, we will never get it, but know that it has no huge pages anyways.
     // Check if the request area is huge page or not
-    mmap_read_lock(curr_mm);
-    struct vm_area_struct *vma_area_init = find_vma(curr_mm, vaddr);
-    if (!vma_area_init || vaddr < vma_area_init->vm_start) {
+    bool vma_found = false;
+    int hugepages = 0;
+    if (curr_mm) {
+        mmap_read_lock(curr_mm);
+        struct vm_area_struct *vma_area_init = find_vma(curr_mm, vaddr);
+        if (vma_area_init && vaddr >= vma_area_init->vm_start) {
+            vma_found = true;
+            hugepages = is_vm_hugetlb_page(vma_area_init);
+        }
         mmap_read_unlock(curr_mm);
-        ret_val = -EFAULT;
-        goto out;
     }
-    int hugepages = is_vm_hugetlb_page(vma_area_init);
-    mmap_read_unlock(curr_mm);
     struct tlb_metadata *tlb_meta = hugepages ? bd_data->ltlb_meta : bd_data->stlb_meta;
 
     // Align to a page boundary and calculate the number of pages bust on the buffer lenght (in bytes)
@@ -214,6 +213,11 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
         }
     } else {
         dbg_info("map not present\n");
+        // Only mapped user memory can be pinned (kernel buffers are entered via tlb_get_kernel_buffers)
+        if (!vma_found) {
+            ret_val = -EFAULT;
+            goto out;
+        }
         user_pg = tlb_get_user_pages(device, &pf_desc, hpid, curr_task, curr_mm, mem_block, lazy_card_alloc);
         if(!user_pg) {
             pr_err("user pages could not be obtained\n");
@@ -247,7 +251,8 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
     }
 
 out:
-    mmput(curr_mm);
+    if (curr_mm)
+        mmput(curr_mm);
     put_task_struct(curr_task);
     return ret_val;
 }
@@ -410,6 +415,44 @@ int tlb_unmap_gup(struct vfpga_dev *device, struct user_pages *user_pg, pid_t hp
     }
     atomic_set(&device->wait_invldt, FLAG_CLR);
     return 0;
+}
+
+void tlb_get_kernel_buffers(struct vfpga_dev *device, uint64_t vaddr, uint64_t paddr, int32_t ctid, size_t buffer_size) {
+    // Allocate the struct that describes the meta information of the buffer 
+    struct user_pages *user_pg = kzalloc(sizeof(struct user_pages), GFP_KERNEL);
+    BUG_ON(!user_pg);
+
+    // Calculate the number of pages based on the size of the buffer and the assumption that all the kernel buffer pages are regular sized 
+    int n_pages = __KERNEL_DIV_ROUND_UP(buffer_size, 4096);
+
+    // Allocate the meta information of the pages 
+    user_pg->pages = vmalloc(n_pages * sizeof(*user_pg->pages));
+    BUG_ON(!user_pg->pages);
+    for (int i = 0; i < n_pages - 1; i++) {
+        user_pg->pages[i] = NULL;
+    }
+
+    // Allocate the hpage array for address translation 
+    user_pg->hpages = vmalloc(n_pages * sizeof(uint64_t));
+    BUG_ON(!user_pg->hpages);
+
+    // We don't need to pin the pages or flush the cache as they are kernel pages. Also, we can keep the pages struct empty 
+
+    // Fill the hpages array with the physical addresses of the pages
+    for (int i = 0; i < n_pages; i++) {
+        user_pg->hpages[i] = paddr + (i * 4096);
+    }
+    
+    // We don't need to allocate card pages as kernel buffers are always in host memory
+
+    // Populate metadata and store to hash table
+    user_pg->vaddr = vaddr;
+    user_pg->n_pages = n_pages;
+    user_pg->ctid = ctid;
+    user_pg->huge = false;
+    user_pg->host = HOST_ACCESS;
+    
+    hash_add(user_buff_map[device->id][ctid], &user_pg->entry, vaddr);
 }
 
 struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligned_desc *pf_desc, pid_t hpid, struct task_struct *curr_task, struct mm_struct *curr_mm, int32_t mem_block, bool lazy_card_alloc) {
