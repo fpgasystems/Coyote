@@ -706,6 +706,22 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
     vfpga_interrupts_enable(bd_data);
     read_interrupts(bd_data);
 
+    // Set up network devices, if enabled
+    #ifdef EN_SCENIC
+        ret_val = setup_scenic_rdma_device(bd_data, &pdev->dev);
+        if (ret_val) {
+            dev_err(&pdev->dev, "could not set up scenic rdma device\n");
+            goto err_irq;
+        }
+
+        ret_val = setup_scenic_net_device(bd_data);
+        if (ret_val) {
+            dev_err(&pdev->dev, "could not set up scenic net device\n");
+            release_scenic_rdma_device(bd_data, &pdev->dev);
+            goto err_irq;
+        }
+    #endif
+
     if (ret_val == 0)
         goto end;
 
@@ -742,6 +758,11 @@ end:
 
 void pci_remove(struct pci_dev *pdev) {
     struct bus_driver_data *bd_data = (struct bus_driver_data *) dev_get_drvdata(&pdev->dev);
+
+    #ifdef EN_SCENIC
+        release_scenic_net_device(bd_data);
+        release_scenic_rdma_device(bd_data, &pdev->dev);
+    #endif
 
     // A shell reconfiguration that timed out has already removed the shell
     if (!bd_data->reconfig_dev->shell_removed) {
