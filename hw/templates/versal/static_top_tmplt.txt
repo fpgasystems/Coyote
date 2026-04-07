@@ -94,6 +94,7 @@ module static_top (
 
     // AXI static config & control
     AXI4L #(.AXI4L_DATA_BITS(32), .AXI4L_ADDR_BITS(32)) axi_cnfg_int ();
+    AXI4L #(.AXI4L_DATA_BITS(32), .AXI4L_ADDR_BITS(32)) axi_cnfg_r ();
 
     // AXI shell config & control
     AXI4 axi_main_int ();
@@ -147,6 +148,7 @@ module static_top (
     hdma_stat_t hdma_stats_stat_1;
     logic [15:0] usr_irq_1;
     AXI4L #(.AXI4L_DATA_BITS(32), .AXI4L_ADDR_BITS(32)) axi_cnfg_int_1 ();
+    AXI4L #(.AXI4L_DATA_BITS(32), .AXI4L_ADDR_BITS(32)) axi_cnfg_r_1 ();
     AXI4 axi_main_int_1 ();
     logic [AXI_ADDR_BITS-1:0] lsb_araddr_1;
     logic [AXI_ADDR_BITS-1:0] lsb_awaddr_1;
@@ -669,6 +671,15 @@ module static_top (
     // ================-----------------------------------------------------------------   
 {% for s in range(1 + cnfg.pcie_bifurcated) %}
 {% set sfx = '_1' if s == 1 else '' %}
+    axil_reg_array #(
+        .N_STAGES(1)
+    ) inst_axi_cnfg_reg_slice{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
+        .s_axi(axi_cnfg_int{{ sfx }}),
+        .m_axi(axi_cnfg_r{{ sfx }})
+    );
+
     static_slave inst_static_slave{{ sfx }} (
         // Clock, reset
         .aclk(xclk{{ sfx }}),
@@ -706,7 +717,7 @@ module static_top (
         .s_hdma_stats(hdma_stats_stat{{ sfx }}),
 
         // AXI4-Lite input
-        .s_axi_ctrl(axi_cnfg_int{{ sfx }})
+        .s_axi_ctrl(axi_cnfg_r{{ sfx }})
     );
 
 {% endfor %}
