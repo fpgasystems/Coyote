@@ -23,7 +23,7 @@
 
 // A map holding information about all the reconfiguration buffers allocated
 // Data-type of each entry is reconfig_buff_metadata (see coyote_dev.h)
-struct hlist_head reconfig_buffs_map[1 << (RECONFIG_HASH_TABLE_ORDER)]; 
+struct hlist_head reconfig_buffs_map[MAX_FPGA_DEVICES][1 << (RECONFIG_HASH_TABLE_ORDER)];
 
 int alloc_reconfig_buffer(struct reconfig_dev *device, struct file *file, unsigned long n_pages, pid_t pid, uint32_t crid) {
     BUG_ON(!device);
@@ -150,7 +150,7 @@ struct reconfig_buff_metadata *reconfig_buff_get(struct reconfig_dev *device, ui
     struct reconfig_buff_metadata *buff;
 
     mutex_lock(&device->mem_lock);
-    hash_for_each_possible(reconfig_buffs_map, buff, entry, vaddr) {
+    hash_for_each_possible(reconfig_buffs_map[device->bd_data->dev_id], buff, entry, vaddr) {
         if (buff->device == device && buff->vaddr == vaddr && buff->pid == pid && buff->crid == crid) {
             kref_get(&buff->ref);
             mutex_unlock(&device->mem_lock);

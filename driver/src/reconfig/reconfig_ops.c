@@ -341,7 +341,7 @@ int reconfig_dev_mmap(struct file *file, struct vm_area_struct *vma) {
 
     // The mapping now holds the buffer. The last reconfig_buff_put() frees it
     device->curr_buff.n_pages = 0;
-    hash_add(reconfig_buffs_map, &new_buff->entry, vaddr);
+    hash_add(reconfig_buffs_map[device->bd_data->dev_id], &new_buff->entry, vaddr);
     vma->vm_private_data = new_buff;
     vma->vm_ops = &reconfig_vm_ops;
 

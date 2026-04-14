@@ -133,13 +133,13 @@ void vfpga_notify_handler(struct work_struct *work) {
         return;
     }
 
-    down(&user_notifier_lock[device->id][irq_not->ctid]);
+    down(&user_notifier_lock[device->bd_data->dev_id][device->id][irq_not->ctid]);
     dbg_info("notify vFPGA %d, notification value %d, ctid %d\n", device->id, irq_not->notification_value, irq_not->ctid);
 
     // Check an eventfd exists for this vFPGA and Coyote thread (must have been registered using vfpga_register_eventfd(...))
-    if (!user_notifier[device->id][irq_not->ctid]) {
+    if (!user_notifier[device->bd_data->dev_id][device->id][irq_not->ctid]) {
         pr_warn("dropped notify event because there is no recpient\n");
-        up(&user_notifier_lock[device->id][irq_not->ctid]);
+        up(&user_notifier_lock[device->bd_data->dev_id][device->id][irq_not->ctid]);
         kfree(irq_not);
         return;
     }
@@ -152,8 +152,8 @@ void vfpga_notify_handler(struct work_struct *work) {
     // the eventfd counter by 1. This removes the possibility of passing the interrupt value
     // directly via the event. Instead, we now only use the event to notify the user-space
     // process.
-    interrupt_value[device->id][irq_not->ctid] = irq_not->notification_value;
-    atomic_set(&notification_pending[device->id][irq_not->ctid], 1);
+    interrupt_value[device->bd_data->dev_id][device->id][irq_not->ctid] = irq_not->notification_value;
+    atomic_set(&notification_pending[device->bd_data->dev_id][device->id][irq_not->ctid], 1);
 
     // Write the notification value to the eventfd; the value is polled on in the user-space (see bThread.cpp)
     
@@ -161,12 +161,12 @@ void vfpga_notify_handler(struct work_struct *work) {
         // In recent kernel versions, the function signature of eventfd_signal changed.
         // The function is now a void and automatically increments the eventfd
         // counter by 1 instead of by a provided value.
-        eventfd_signal(user_notifier[device->id][irq_not->ctid]);
+        eventfd_signal(user_notifier[device->bd_data->dev_id][device->id][irq_not->ctid]);
         int ret_val = 1;
     #else
         // Note, the return value is equal to the value written.
         // For polling in user-space to work, this value must be non-zero;
-        int ret_val = eventfd_signal(user_notifier[device->id][irq_not->ctid], 1);
+        int ret_val = eventfd_signal(user_notifier[device->bd_data->dev_id][device->id][irq_not->ctid], 1);
     #endif
 
     if (ret_val != 1) {
