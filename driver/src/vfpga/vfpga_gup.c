@@ -22,7 +22,7 @@
 #include "vfpga_gup.h"
 
 /// A map of allocated user buffers, per vFPGA and Coyote thread
-struct hlist_head user_buff_map[MAX_N_REGIONS][N_CTID_MAX][1 << (USER_HASH_TABLE_ORDER)]; // main alloc
+struct hlist_head user_buff_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX][1 << (USER_HASH_TABLE_ORDER)]; // main alloc
 
 /*
  * Translates the memory block requested by the user (mem_block, -1 if none) into the memory block
@@ -257,7 +257,7 @@ struct user_pages* map_present(struct vfpga_dev *device, struct pf_aligned_desc 
     struct user_pages *tmp_entry;
 
     // Iterate through the hash table to find a matching user page
-    hash_for_each(user_buff_map[device->id][pf_desc->ctid], bkt, tmp_entry, entry) {
+    hash_for_each(user_buff_map[device->bd_data->dev_id][device->id][pf_desc->ctid], bkt, tmp_entry, entry) {
         if(pf_desc->vaddr >= tmp_entry->vaddr && pf_desc->vaddr < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Hit
             if(pf_desc->vaddr + pf_desc->n_pages > tmp_entry->vaddr + tmp_entry->n_pages)
@@ -538,7 +538,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
     }
 
     // Store to hash table
-    hash_add(user_buff_map[device->id][pf_desc->ctid], &user_pg->entry, pf_desc->vaddr);
+    hash_add(user_buff_map[device->bd_data->dev_id][device->id][pf_desc->ctid], &user_pg->entry, pf_desc->vaddr);
 
     return user_pg;
 
@@ -593,7 +593,7 @@ int tlb_put_user_pages(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, p
 
     struct user_pages *tmp_entry;
     struct hlist_node *tmp_next;
-    hash_for_each_possible_safe(user_buff_map[device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
+    hash_for_each_possible_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
         if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Unmap from TLB
             if (tlb_unmap_gup(device, tmp_entry, hpid)) {
@@ -672,7 +672,7 @@ int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, 
     struct bus_driver_data *bd_data = device->bd_data;
     BUG_ON(!bd_data);
 
-    hash_for_each_safe(user_buff_map[device->id][ctid], bkt, tmp_next, tmp_entry, entry) {
+    hash_for_each_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_next, tmp_entry, entry) {
         // Unmap from TLB
         if (tlb_unmap_gup(device, tmp_entry, hpid)) {
             // The FPGA may still reach these pages: leak them, pinned and mapped, rather than release them
@@ -784,7 +784,7 @@ int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, i
 
     struct user_pages *tmp_entry;
     while (vaddr_tmp <= vaddr_last) {
-        hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
+        hash_for_each_possible(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, entry, vaddr_tmp) {
             if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
                 struct pf_aligned_desc pf_desc;
                 pf_desc.vaddr = tmp_entry->vaddr;
@@ -831,7 +831,7 @@ int sync_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int3
     // Iterate, until all the pages have been synced
     struct user_pages *tmp_entry;
     while (vaddr_tmp <= vaddr_last) {
-        hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
+        hash_for_each_possible(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, entry, vaddr_tmp) {
             if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
                 struct pf_aligned_desc pf_desc;
                 pf_desc.vaddr = tmp_entry->vaddr;
@@ -883,7 +883,7 @@ void p2p_move_notify(struct dma_buf_attachment *attach) {
     pid_t hpid = device->pid_array[ctid];
     struct user_pages *tmp_entry;
 
-    hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
+    hash_for_each_possible(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, entry, vaddr_tmp) {
         if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Unmap any previous entry from TLB
             if (tlb_unmap_gup(device, tmp_entry, hpid)) {
@@ -1023,7 +1023,7 @@ int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int
     }
 
     // Add mapped entry to the user buff map
-    hash_add(user_buff_map[device->id][ctid], &user_pg->entry, user_pg->vaddr);
+    hash_add(user_buff_map[device->bd_data->dev_id][device->id][ctid], &user_pg->entry, user_pg->vaddr);
 
     // Map to TLB
     struct pf_aligned_desc pf_desc;
@@ -1064,7 +1064,7 @@ int p2p_detach_dma_buf(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, i
 
     struct user_pages *tmp_entry;
     struct hlist_node *tmp_next;
-    hash_for_each_possible_safe(user_buff_map[device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
+    hash_for_each_possible_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
         if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Unmap from TLB
             if (tlb_unmap_gup(device, tmp_entry, hpid)) {
