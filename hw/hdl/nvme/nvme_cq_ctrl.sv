@@ -33,18 +33,22 @@ import lynxTypes::*;
 /**
  * @brief   NVMe CQ controller
  *
- * Single AXI port for all devices; CQE BRAM indexed by {dev_id, CID}. The FSM
+ * Single AXI port for all devices; CQE BRAM indexed by {dev_id, CQ ring slot}. The FSM
  * round-robins across devices, polling each device's CQ head for completions.
  */
 module nvme_cq_ctrl #(
     parameter int unsigned CQ_ADDR_BITS = 6,
-    parameter int unsigned N_NVME_BITS  = N_NVME_BITS,
-    parameter int unsigned READ_LATENCY = 1
+    parameter int unsigned N_NVME_BITS  = lynxTypes::N_NVME_BITS,
+    parameter int unsigned READ_LATENCY = 2
 )(
     input  logic        aclk,
     input  logic        aresetn,
 
-    metaIntf.m          m_cqe,       // nvme_cqe_t {dev_id, status[14:0], phase}
+    input logic queue_reset,
+    input logic [N_NVME_BITS-1:0] queue_reset_dev,
+    output logic [15:0] m_sq_head,
+    output logic m_cid_in_range,
+    metaIntf.m          m_cqe,       // existing nvme_cqe_t
     AXI4.s              s_axi_nvme_cq
 );
 
@@ -156,71 +160,63 @@ module nvme_cq_ctrl #(
         .bram_we_a        (bram_we_a)
     );
 
-    // CQE Write Detection
-    // DW3 = {status[31:17], phase[16], cid[15:0]}
-    // dev_id extracted from AXI byte address: addr[N_NVME_BITS+11:12]
-    //   (each device = 4KB = 2^12 bytes)
-    logic                      cqe_wr_detect;
-    logic [31:0]               dw3;
-    logic [N_NVME_BITS-1:0]    wr_dev_id;
-    logic [CQ_ADDR_BITS-1:0]   wr_cid;
+    // Store DW2 (SQHD/SQID) and DW3 (CID/phase/status) at the actual
+    // CQ-ring address. Byte masks assemble CQEs split across AXI writes.
+    logic cqe_wr_detect;
+    logic [31:0] dw3;
+    logic [N_NVME_BITS-1:0] wr_dev_id;
+    logic [CQ_ADDR_BITS-1:0] wr_slot;
+    logic [15:0] wr_cid;
+    logic a_en;
+    logic [7:0] a_we;
+    logic [CQ_TOTAL_BITS-1:0] a_addr, b_addr;
+    logic [63:0] a_data_in, a_data_out, b_data_out;
+    logic [7:0] cqe_written [N_NVME][CQ_DEPTH];
+    logic [CQ_DEPTH-1:0] cqe_valid_bits [N_NVME];
 
-    assign cqe_wr_detect = bram_en_a && (|bram_we_a);
-    assign dw3           = bram_wrdata_a[127:96];
-    assign wr_dev_id     = bram_addr_a[N_NVME_BITS+11:12];
-    assign wr_cid        = dw3[CQ_ADDR_BITS-1:0];
+    assign wr_dev_id = bram_addr_a[N_NVME_BITS+11:12];
+    assign wr_slot = bram_addr_a[4 +: CQ_ADDR_BITS];
+    assign dw3 = bram_wrdata_a[127:96];
+    assign wr_cid = dw3[15:0];
+    assign cqe_wr_detect = bram_en_a && (|bram_we_a[15:8]);
+    assign a_en = cqe_wr_detect && !(queue_reset && queue_reset_dev == wr_dev_id);
+    assign a_we = bram_we_a[15:8];
+    assign a_addr = {wr_dev_id, wr_slot};
+    assign a_data_in = bram_wrdata_a[127:64];
 
-    // CQ Table BRAM: indexed by {dev_id, CID}
-    //   Port A : Write (from NVMe completions)
-    //   Port B : Read  (polling by FSM)
-    logic                       a_en;
-    logic [1:0]                 a_we;
-    logic [CQ_TOTAL_BITS-1:0]   a_addr;
-    logic [15:0]                a_data_in;
-    logic [15:0]                a_data_out;
-
-    logic                       b_en;
-    logic [CQ_TOTAL_BITS-1:0]   b_addr;
-    logic [15:0]                b_data_out;
-
-    assign a_en      = cqe_wr_detect;
-    assign a_we      = cqe_wr_detect ? 2'b11 : 2'b00;
-    assign a_addr    = {wr_dev_id, wr_cid};
-    assign a_data_in = {dw3[31:17], dw3[16]};  // {status[14:0], phase}
-    assign b_en      = 1'b1;
-
-    ram_tp_c #(
-        .ADDR_BITS (CQ_TOTAL_BITS),
-        .DATA_BITS (16)
-    ) inst_cq_table (
-        .clk        (aclk),
-        .a_en       (a_en),
-        .a_we       (a_we),
-        .a_addr     (a_addr),
-        .a_data_in  (a_data_in),
-        .a_data_out (a_data_out),
-        .b_en       (b_en),
-        .b_addr     (b_addr),
-        .b_data_out (b_data_out)
+    ram_tp_c #(.ADDR_BITS(CQ_TOTAL_BITS), .DATA_BITS(64)) inst_cq_table (
+        .clk(aclk), .a_en(a_en), .a_we(a_we), .a_addr(a_addr),
+        .a_data_in(a_data_in), .a_data_out(a_data_out),
+        .b_en(1'b1), .b_addr(b_addr), .b_data_out(b_data_out)
     );
 
-    // Last-written CQE latch (for AXI read-back)
-    logic [15:0]              last_cqe_data_r;
-    logic [CQ_ADDR_BITS-1:0]  last_cqe_cid_r;
-    logic [31:0]              last_cqe_word;
-
+    // Preserve the historical last-CQE AXI debug readback layout. Full CID
+    // and SQHD are available in the expanded ILA probes below.
+    logic [63:0] last_cqe_data_r;
+    logic [31:0] last_cqe_word;
     always_ff @(posedge aclk) begin
-        if (!aresetn) begin
+        if (!aresetn)
             last_cqe_data_r <= '0;
-            last_cqe_cid_r  <= '0;
-        end else if (a_en && (|a_we)) begin
-            last_cqe_data_r <= a_data_in;
-            last_cqe_cid_r  <= wr_cid;
+        else if (a_en)
+            for (int b = 0; b < 8; b++)
+                if (a_we[b]) last_cqe_data_r[b*8 +: 8] <= a_data_in[b*8 +: 8];
+    end
+    assign last_cqe_word = {{(16-CQ_ADDR_BITS){1'b0}},
+                           last_cqe_data_r[32 +: CQ_ADDR_BITS], last_cqe_data_r[63:48]};
+    assign bram_rddata_a = {4{last_cqe_word}};
+
+    for (genvar d = 0; d < N_NVME; d++) begin : gen_valid
+        for (genvar c = 0; c < CQ_DEPTH; c++) begin : gen_slot
+            assign cqe_valid_bits[d][c] = &cqe_written[d][c];
         end
     end
 
-    assign last_cqe_word = {{(16-CQ_ADDR_BITS){1'b0}}, last_cqe_cid_r, last_cqe_data_r};
-    assign bram_rddata_a = {4{last_cqe_word}};
+`ifndef SYNTHESIS
+    initial begin
+        assert (READ_LATENCY >= 2) else $fatal(1, "CQ ram_tp_c has two read registers");
+        assert (CQ_ADDR_BITS <= 8) else $fatal(1, "CQ must fit the per-device 4 KiB aperture");
+    end
+`endif
 
     // Reader FSM types and registers (declared before use)
     typedef enum logic [2:0] {
@@ -233,26 +229,26 @@ module nvme_cq_ctrl #(
 
     cq_state_e                state_r, state_n;
     logic [N_NVME_BITS-1:0]   poll_dev_r, poll_dev_n;    // current device being polled
-    logic [15:0]              cqe_word_r, cqe_word_n;
+    logic [63:0]              cqe_word_r, cqe_word_n;
 
     // Per-device state
     logic [CQ_ADDR_BITS-1:0] cq_head_r    [N_NVME];
     logic                    exp_phase_r  [N_NVME];
-    logic [CQ_DEPTH-1:0]     cqe_valid_bits [N_NVME];
 
-    // Valid Bit Management (per device)
-    always_ff @(posedge aclk) begin
-        if (!aresetn) begin
-            for (int d = 0; d < N_NVME; d++)
-                cqe_valid_bits[d] <= '0;
-        end else begin
-            // Set on SSD write
-            if (cqe_wr_detect) begin
-                cqe_valid_bits[wr_dev_id][wr_cid] <= 1'b1;
-            end
-            // Clear on FSM output
-            if (state_r == ST_OUT && m_cqe.valid && m_cqe.ready) begin
-                cqe_valid_bits[poll_dev_r][cq_head_r[poll_dev_r]] <= 1'b0;
+    // RAM contents need no reset; a slot is eligible only after its required
+    // bytes have been written since reset/previous consumption.
+    // Constant slot indices keep each byte-mask feedback path local instead
+    // of reading the whole bitmap through a device/slot mux before updating.
+    for (genvar d = 0; d < N_NVME; d++) begin : gen_written_dev
+        for (genvar c = 0; c < CQ_DEPTH; c++) begin : gen_written_slot
+            always_ff @(posedge aclk) begin
+                if (!aresetn || (queue_reset && queue_reset_dev == N_NVME_BITS'(d)))
+                    cqe_written[d][c] <= '0;
+                else if (a_en && wr_dev_id == N_NVME_BITS'(d) && wr_slot == CQ_ADDR_BITS'(c))
+                    cqe_written[d][c] <= cqe_written[d][c] | a_we;
+                else if (m_cqe.valid && m_cqe.ready && poll_dev_r == N_NVME_BITS'(d) &&
+                         cq_head_r[d] == CQ_ADDR_BITS'(c))
+                    cqe_written[d][c] <= '0;
             end
         end
     end
@@ -267,13 +263,18 @@ module nvme_cq_ctrl #(
 
     // Output
     always_comb begin
-        m_cqe.valid        = (state_r == ST_OUT);
+        m_cqe.valid        = (state_r == ST_OUT) &&
+                             !(queue_reset && queue_reset_dev == poll_dev_r);
         m_cqe.data         = '0;
         m_cqe.data.dev_id  = poll_dev_r;
-        m_cqe.data.cid     = cq_head_r[poll_dev_r];
-        m_cqe.data.status  = cqe_word_r[15:1];
-        m_cqe.data.phase   = cqe_word_r[0];
+        m_cqe.data.cid     = cqe_word_r[32 +: CQ_ADDR_BITS];
+        m_cqe.data.status  = cqe_word_r[63:49];
+        m_cqe.data.phase   = cqe_word_r[48];
     end
+
+    assign m_sq_head = cqe_word_r[15:0];
+    // Do not truncate a malformed full CID into a different, live command.
+    assign m_cid_in_range = (cqe_word_r[47:32] < CQ_DEPTH);
 
     // Sequential
     always_ff @(posedge aclk) begin
@@ -292,7 +293,13 @@ module nvme_cq_ctrl #(
             cqe_word_r  <= cqe_word_n;
             wait_cnt_r  <= wait_cnt_n;
 
-            // Advance cq_head on successful output
+            if (queue_reset) begin
+                cq_head_r[queue_reset_dev] <= '0;
+                exp_phase_r[queue_reset_dev] <= 1'b1;
+                if (queue_reset_dev == poll_dev_r) state_r <= ST_NEXT_DEV;
+            end
+
+            // Advance physical CQ head on successful output
             if (state_r == ST_OUT && m_cqe.valid && m_cqe.ready) begin
                 if (cq_head_r[poll_dev_r] == (CQ_DEPTH-1)) begin
                     cq_head_r[poll_dev_r]   <= '0;
@@ -342,7 +349,7 @@ module nvme_cq_ctrl #(
 
             ST_CHECK: begin
                 cqe_word_n = b_data_out;
-                state_n    = ST_OUT;
+                state_n = (b_data_out[48] == exp_phase_r[poll_dev_r]) ? ST_OUT : ST_NEXT_DEV;
             end
 
             ST_OUT: begin
@@ -371,7 +378,7 @@ module nvme_cq_ctrl #(
         .clk    (aclk),
         .probe0 (cqe_wr_detect),                        // 1
         .probe1 (wr_dev_id),                            // N_NVME_BITS (4)
-        .probe2 (wr_cid),                               // CQ_ADDR_BITS (6)
+        .probe2 (wr_cid),                               // full SSD CID (16)
         .probe3 (m_cqe.valid),                          // 1
         .probe4 (m_cqe.ready),                          // 1
         .probe5 (m_cqe.data.dev_id),                    // N_NVME_BITS (4)
@@ -381,8 +388,12 @@ module nvme_cq_ctrl #(
         .probe9 (poll_dev_r),                           // N_NVME_BITS (4)
         .probe10(dbg_cq_head_cur),                      // CQ_ADDR_BITS (6)
         .probe11(dbg_cqe_valid_bits_cur),               // 8
-        .probe12(b_data_out),                           // 16
-        .probe13(cqe_word_r)                            // 16
+        .probe12(b_data_out),                           // DW3:DW2 (64)
+        .probe13(cqe_word_r),                           // DW3:DW2 (64)
+        .probe14(wr_slot),                              // physical CQ slot (6)
+        .probe15(cqe_word_r[47:32]),                    // retired full CID (16)
+        .probe16(m_sq_head),                            // SQHD (16)
+        .probe17(exp_phase_r[poll_dev_r])               // expected CQ phase (1)
     );
 `endif
 

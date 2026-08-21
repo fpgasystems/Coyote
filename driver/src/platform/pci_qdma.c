@@ -21,8 +21,28 @@
 
 #include <linux/idr.h>
 #include "pci_qdma.h"
+#include "coyote_nvme.h"
 
 static DEFINE_IDA(device_ids);
+
+/*
+ * Only PL-connected NVMe is owned by the Versal/QDMA shell lifecycle. Keep the
+ * existing host-connected behavior untouched while ensuring the PL manager and
+ * config mapping cannot outlive a shell or PCI teardown.
+ */
+static void release_pl_nvme(struct bus_driver_data *bd_data) {
+    if (!bd_data || !bd_data->en_nvme ||
+        bd_data->nvme_type != COYOTE_NVME_TYPE_PL) {
+        return;
+    }
+
+    nvme_mgr_free(bd_data);
+    if (bd_data->nvme_cnfg_regs) {
+        iounmap((void *) bd_data->nvme_cnfg_regs);
+        bd_data->nvme_cnfg_regs = NULL;
+    }
+    dbg_info("PL-connected NVMe manager released\n");
+}
 
 int assign_device_id(struct bus_driver_data *bd_data) {
     int id = ida_alloc_max(&device_ids, MAX_FPGA_DEVICES - 1, GFP_KERNEL);
@@ -733,6 +753,7 @@ err_card_alloc:
     remove_sysfs_entry(bd_data);
 err_sysfs:
 err_read_shell_cnfg:
+    release_pl_nvme(bd_data);
 end:
     dbg_info("shell load returning %d\n", ret_val);
     return ret_val;
@@ -759,6 +780,9 @@ void shell_pci_remove(struct bus_driver_data *bd_data) {
     // Deallocate card memory resources
     free_card_resources(bd_data);
     dbg_info("card memory resources released\n");
+
+    // Release PL-connected NVMe software state; design_plnvme owns the controller
+    release_pl_nvme(bd_data);
 
     // Remove sysfs entry
     remove_sysfs_entry(bd_data);
@@ -956,6 +980,7 @@ err_card_alloc:
     remove_sysfs_entry(bd_data);
 err_sysfs:
 err_read_shell_cnfg:
+    release_pl_nvme(bd_data);
     // Disable queues
     disable_queues(bd_data);
     
@@ -1002,6 +1027,17 @@ void pci_remove(struct pci_dev *pdev) {
     teardown_reconfig_device(bd_data);
     free_reconfig_device(bd_data);
     dbg_info("reconfig device released\n");
+
+    // Deallocate card resources
+    free_card_resources(bd_data);
+    dbg_info("card memory resources released\n");
+
+    // Release PL-connected NVMe software state; design_plnvme owns the controller
+    release_pl_nvme(bd_data);
+
+    // Remove sysfs entry
+    remove_sysfs_entry(bd_data);
+    dbg_info("sysfs remove\n");
 
     // Disable QDMA queues
     disable_queues(bd_data);
