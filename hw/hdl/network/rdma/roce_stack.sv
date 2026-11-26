@@ -278,7 +278,7 @@ metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) rdma_mem_wr_cmd (.aclk(nclk), .arese
 `else 
     always_comb begin
         // Commands 
-        m_rdma_mem_rd_cmd.valid = 1'b0;
+        m_rdma_mem_rd_cmd.valid = rdma_mem_rd_cmd.valid;
         m_rdma_mem_rd_cmd.data = rdma_mem_rd_cmd.data;
         rdma_mem_rd_cmd.ready = m_rdma_mem_rd_cmd.ready;
 
@@ -293,11 +293,11 @@ metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) rdma_mem_wr_cmd (.aclk(nclk), .arese
         axis_rdma_rd_retrans.tlast = s_axis_rdma_mem_rd.tlast;
         s_axis_rdma_mem_rd.tready = axis_rdma_rd_retrans.tready;
 
-        axis_rdma_wr_retrans.tvalid = m_axis_rdma_mem_wr.tvalid;
-        axis_rdma_wr_retrans.tdata = m_axis_rdma_mem_wr.tdata;
-        axis_rdma_wr_retrans.tkeep = m_axis_rdma_mem_wr.tkeep;
-        axis_rdma_wr_retrans.tlast = m_axis_rdma_mem_wr.tlast;
-        m_axis_rdma_mem_wr.tready = axis_rdma_wr_retrans.tready;
+        m_axis_rdma_mem_wr.tvalid = axis_rdma_wr_retrans.tvalid;
+        m_axis_rdma_mem_wr.tdata = axis_rdma_wr_retrans.tdata;
+        m_axis_rdma_mem_wr.tkeep = axis_rdma_wr_retrans.tkeep;
+        m_axis_rdma_mem_wr.tlast = axis_rdma_wr_retrans.tlast;
+        axis_rdma_wr_retrans.tready = m_axis_rdma_mem_wr.tready;
     end
 
 `endif 
