@@ -382,6 +382,16 @@ always_ff @(posedge aclk) begin
         slv_reg[ISR_REG][7:0] <= 0;
         slv_reg[OFFL_CTRL_REG][31:0] <= 0;
         slv_reg[SYNC_CTRL_REG][31:0] <= 0;
+        slv_reg[CTRL_REG_2][31:0] <= 0;
+        slv_reg[OFFL_STAT_REG] <= 0;
+        slv_reg[SYNC_STAT_REG] <= 0;
+        slv_reg[STAT_SENT_LOCAL_RD_REG] <= 0;
+        slv_reg[STAT_SENT_LOCAL_WR_REG] <= 0;
+        slv_reg[STAT_SENT_REMOTE_RD_REG] <= 0;
+        slv_reg[STAT_SENT_REMOTE_WR_REG] <= 0;
+        slv_reg[STAT_INVLDT_REG] <= 0;
+        slv_reg[STAT_PFAULT_REG] <= 0;
+        slv_reg[STAT_NOTIFY_REG] <= 0;
 
         local_post <= 1'b0;
         remote_post <= 1'b0;
@@ -413,7 +423,7 @@ always_ff @(posedge aclk) begin
 
 `ifdef EN_NET
         m_arp_lookup_request.valid <= 1'b0;
-        m_arp_lookup_request.data <= 0;
+        m_arp_lookup_request.data <= 'X;
 `endif
 
 `ifdef EN_RDMA
@@ -1597,7 +1607,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_awready <= 1'b0;
-      axi_awaddr <= 0;
+      axi_awaddr <= 'X;
       aw_en <= 1'b1;
     end 
   else
@@ -1625,7 +1635,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_arready <= 1'b0;
-      axi_araddr  <= 0;
+      axi_araddr  <= 'X;
     end 
   else
     begin    
@@ -1646,7 +1656,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_bvalid  <= 0;
-      axi_bresp   <= 2'b0;
+      axi_bresp   <= 'X;
     end 
   else
     begin    
@@ -1689,7 +1699,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_rvalid <= 0;
-      axi_rresp  <= 0;
+      axi_rresp  <= 'X;
     end 
   else
     begin    
