@@ -1109,6 +1109,19 @@ module design_user_wrapper_{{ c_reg }} (
     AXI4SR axis_host_networking_sink_rx_user (.*); 
     AXI4SR axis_host_networking_src_tx_user (.*); 
 
+    // Host networking 
+    assign axis_host_networking_src_tx_int.tvalid = axis_host_networking_src_tx_user.tvalid; 
+    assign axis_host_networking_src_tx_int.tdata = axis_host_networking_src_tx_user.tdata; 
+    assign axis_host_networking_src_tx_int.tkeep = axis_host_networking_src_tx_user.tkeep;
+    assign axis_host_networking_src_tx_int.tlast = axis_host_networking_src_tx_user.tlast;
+    assign axis_host_networking_src_tx_user.tready = axis_host_networking_src_tx_int.tready;
+
+    assign axis_host_networking_sink_rx_user.tvalid = axis_host_networking_sink_rx_int.tvalid; 
+    assign axis_host_networking_sink_rx_user.tdata = axis_host_networking_sink_rx_int.tdata; 
+    assign axis_host_networking_sink_rx_user.tkeep = axis_host_networking_sink_rx_int.tkeep; 
+    assign axis_host_networking_sink_rx_user.tlast = axis_host_networking_sink_rx_int.tlast; 
+    assign axis_host_networking_sink_rx_int.tready = axis_host_networking_sink_rx_user.tready; 
+
 {% endif %}
 {% if cnfg.en_tcp and cnfg.en_rdma %}
     `META_ASSIGN(remote_sq_wr, remote_sq_wr_rdma)
@@ -1164,202 +1177,6 @@ module design_user_wrapper_{{ c_reg }} (
         .aclk(aclk),
         .aresetn(aresetn)
     );
-{% elif cnfg.en_rdma and cnfg.en_tcp and cnfg.en_host_networking %}
-    dreq_mux_net_1_2 inst_dreq_mux (
-        .s_req(remote_sq_wr),
-        .m_req_0(remote_sq_wr_rdma),
-        .m_req_2(remote_sq_wr_tcp),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-
-    remote_credits_rd #(
-        .N_DESTS(N_RDMA_AXI)  
-    ) inst_remote_credits_rd (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_rd),
-        .m_req(remote_cred_rd_rdma),
-        .s_rq(rdma_rq_wr_int),
-        .m_rq(rdma_rq_wr_cred_int),
-        .s_axis(axis_rdma_sink_int),
-        .m_axis_recv(axis_rdma_recv_int),
-        .m_axis_resp(axis_rdma_resp_int)
-    );
-
-    remote_credits_wr_rdma #(
-        .N_DESTS(N_RDMA_AXI)  
-    ) inst_remote_credits_wr_rdma (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_wr_rdma),
-        .m_req(remote_cred_wr_rdma),
-        .s_axis(axis_rdma_send_req_int),
-        .m_axis(axis_rdma_src_req_int)
-    );
-
-    remote_resp_rd #(
-        .N_DESTS(N_RDMA_AXI)
-    ) inst_remote_resp_rd (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_rq(rdma_rq_rd),
-        .m_rq(user_rq_rd_int),
-        .s_axis(axis_rdma_send_rsp_int),
-        .m_axis(axis_rdma_src_rsp_int)
-    );
-
-    dreq_arb_2_1 inst_dreq_arb_rdma (
-        .s_req_0(remote_cred_rd_rdma),
-        .s_req_1(remote_cred_wr_rdma),
-        .m_req(rdma_sq_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-
-    remote_credits_wr_tcp #(
-        .N_DESTS(N_TCP_AXI)  
-    ) inst_remote_credits_wr_tcp (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_wr_tcp),
-        .m_req(tcp_sq_int),
-        .s_axis(axis_tcp_send_int),
-        .m_axis(axis_tcp_src_int)
-    );
-
-    axis_mux_user_tcp inst_axis_tcp_mux (
-        .s_rq(tcp_rq_int),
-        .m_rq(tcp_rq_wr_int)
-        .s_axis(axis_tcp_sink_int),
-        .m_axis(axis_tcp_recv_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-
-    req_arb_2_1 inst_rq_arbiter (
-        .s_req_0(rdma_rq_wr_cred_int),
-        .s_req_1(tcp_rq_wr_int),
-        .m_req(user_rq_wr_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-
-    // Host networking 
-    assign axis_host_networking_src_tx_int.tvalid = axis_host_networking_src_tx_user.tvalid; 
-    assign axis_host_networking_src_tx_int.tdata = axis_host_networking_src_tx_user.tdata; 
-    assign axis_host_networking_src_tx_int.tkeep = axis_host_networking_src_tx_user.tkeep;
-    assign axis_host_networking_src_tx_int.tlast = axis_host_networking_src_tx_user.tlast;
-    assign axis_host_networking_src_tx_user.tready = axis_host_networking_src_tx_int.tready;
-
-    assign axis_host_networking_sink_rx_user.tvalid = axis_host_networking_sink_rx_int.tvalid; 
-    assign axis_host_networking_sink_rx_user.tdata = axis_host_networking_sink_rx_int.tdata; 
-    assign axis_host_networking_sink_rx_user.tkeep = axis_host_networking_sink_rx_int.tkeep; 
-    assign axis_host_networking_sink_rx_user.tlast = axis_host_networking_sink_rx_int.tlast; 
-    assign axis_host_networking_sink_rx_int.tready = axis_host_networking_sink_rx_user.tready; 
-
-
-
-{% elif cnfg.en_rdma and cnfg.en_host_networking %}
-
-    `META_ASSIGN(remote_sq_wr, remote_sq_wr_rdma)
-
-    remote_credits_rd #(
-        .N_DESTS(N_RDMA_AXI)  
-    ) inst_remote_credits_rd (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_rd),
-        .m_req(remote_cred_rd_rdma),
-        .s_rq(rdma_rq_wr_int),
-        .m_rq(rdma_rq_wr_cred_int),
-        .s_axis(axis_rdma_sink_int),
-        .m_axis_recv(axis_rdma_recv_int),
-        .m_axis_resp(axis_rdma_resp_int)
-    );
-    `META_ASSIGN(rdma_rq_wr_cred_int, user_rq_wr_int)
-
-    remote_credits_wr_rdma #(
-        .N_DESTS(N_RDMA_AXI)  
-    ) inst_remote_credits_wr_rdma (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_wr_rdma),
-        .m_req(remote_cred_wr_rdma),
-        .s_axis(axis_rdma_send_req_int),
-        .m_axis(axis_rdma_src_req_int)
-    );
-
-    remote_resp_rd #(
-        .N_DESTS(N_RDMA_AXI)
-    ) inst_remote_resp_rd (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_rq(rdma_rq_rd),
-        .m_rq(user_rq_rd_int),
-        .s_axis(axis_rdma_send_rsp_int),
-        .m_axis(axis_rdma_src_rsp_int)
-    );
-
-    dreq_arb_2_1 inst_dreq_arb_rdma (
-        .s_req_0(remote_cred_rd_rdma),
-        .s_req_1(remote_cred_wr_rdma),
-        .m_req(rdma_sq_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-
-    // Host networking 
-    assign axis_host_networking_src_tx_int.tvalid = axis_host_networking_src_tx_user.tvalid; 
-    assign axis_host_networking_src_tx_int.tdata = axis_host_networking_src_tx_user.tdata; 
-    assign axis_host_networking_src_tx_int.tkeep = axis_host_networking_src_tx_user.tkeep;
-    assign axis_host_networking_src_tx_int.tlast = axis_host_networking_src_tx_user.tlast;
-    assign axis_host_networking_src_tx_user.tready = axis_host_networking_src_tx_int.tready;
-
-    assign axis_host_networking_sink_rx_user.tvalid = axis_host_networking_sink_rx_int.tvalid; 
-    assign axis_host_networking_sink_rx_user.tdata = axis_host_networking_sink_rx_int.tdata; 
-    assign axis_host_networking_sink_rx_user.tkeep = axis_host_networking_sink_rx_int.tkeep; 
-    assign axis_host_networking_sink_rx_user.tlast = axis_host_networking_sink_rx_int.tlast; 
-    assign axis_host_networking_sink_rx_int.tready = axis_host_networking_sink_rx_user.tready; 
-
-{% elif cnfg.en_tcp and cnfg.en_host_networking %}
-
-    `META_ASSIGN(remote_sq_wr, remote_sq_wr_tcp)
-    assign remote_sq_rd.ready = 1'b1;
-
-    remote_credits_wr_tcp #(
-        .N_DESTS(N_TCP_AXI)  
-    ) inst_remote_credits_wr_tcp (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_wr_tcp),
-        .m_req(tcp_sq_int),
-        .s_axis(axis_tcp_send_int),
-        .m_axis(axis_tcp_src_int)
-    );
-
-    axis_mux_user_tcp inst_axis_tcp_mux (
-        .s_rq(tcp_rq_int),
-        .m_rq(tcp_rq_wr_int)
-        .s_axis(axis_tcp_sink_int),
-        .m_axis(axis_tcp_recv_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-    `META_ASSIGN(tcp_rq_wr_int, user_rq_wr_int)
-
-    // Host networking 
-    assign axis_host_networking_src_tx_int.tvalid = axis_host_networking_src_tx_user.tvalid; 
-    assign axis_host_networking_src_tx_int.tdata = axis_host_networking_src_tx_user.tdata; 
-    assign axis_host_networking_src_tx_int.tkeep = axis_host_networking_src_tx_user.tkeep;
-    assign axis_host_networking_src_tx_int.tlast = axis_host_networking_src_tx_user.tlast;
-    assign axis_host_networking_src_tx_user.tready = axis_host_networking_src_tx_int.tready;
-
-    assign axis_host_networking_sink_rx_user.tvalid = axis_host_networking_sink_rx_int.tvalid; 
-    assign axis_host_networking_sink_rx_user.tdata = axis_host_networking_sink_rx_int.tdata; 
-    assign axis_host_networking_sink_rx_user.tkeep = axis_host_networking_sink_rx_int.tkeep; 
-    assign axis_host_networking_sink_rx_user.tlast = axis_host_networking_sink_rx_int.tlast; 
-    assign axis_host_networking_sink_rx_int.tready = axis_host_networking_sink_rx_user.tready; 
 
 
 {% elif cnfg.en_rdma %}
@@ -1416,21 +1233,6 @@ module design_user_wrapper_{{ c_reg }} (
     assign remote_sq_wr.ready = 1'b1;
 
     `META_ASSIGN(tcp_rq_wr_int, user_rq_wr_int)
-
-{% elif cnfg.en_host_networking %}
-
-    // Host networking 
-    assign axis_host_networking_src_tx_int.tvalid = axis_host_networking_src_tx_user.tvalid; 
-    assign axis_host_networking_src_tx_int.tdata = axis_host_networking_src_tx_user.tdata; 
-    assign axis_host_networking_src_tx_int.tkeep = axis_host_networking_src_tx_user.tkeep;
-    assign axis_host_networking_src_tx_int.tlast = axis_host_networking_src_tx_user.tlast;
-    assign axis_host_networking_src_tx_user.tready = axis_host_networking_src_tx_int.tready;
-
-    assign axis_host_networking_sink_rx_user.tvalid = axis_host_networking_sink_rx_int.tvalid; 
-    assign axis_host_networking_sink_rx_user.tdata = axis_host_networking_sink_rx_int.tdata; 
-    assign axis_host_networking_sink_rx_user.tkeep = axis_host_networking_sink_rx_int.tkeep; 
-    assign axis_host_networking_sink_rx_user.tlast = axis_host_networking_sink_rx_int.tlast; 
-    assign axis_host_networking_sink_rx_int.tready = axis_host_networking_sink_rx_user.tready; 
 
 {% endif %}
 {% endif %}
