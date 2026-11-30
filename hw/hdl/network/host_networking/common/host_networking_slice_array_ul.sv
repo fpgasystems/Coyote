@@ -30,9 +30,9 @@ import lynxTypes::*;
 `include "lynx_macros.svh"
 
 /**
- * @brief   RDMA slice array
+ * @brief   Host networking slice array
  *
- * RDMA slicing
+ * Host networking slicing
  *
  */
 module host_networking_slice_array_ul #(
@@ -96,5 +96,3 @@ module host_networking_slice_array_ul #(
         );
     end 
 endmodule 
-
-// Yeah!

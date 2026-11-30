@@ -140,7 +140,7 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
 {% endif %}
 {% if cnfg.en_host_networking %}
 //always_comb axis_host_networking_rx.tie_off_s(); 
-//always_comb axis_host_networkung_tx.tie_off_m(); 
+//always_comb axis_host_networking_tx.tie_off_m();
 {% endif %}
 
 /* ---------------------------------------------------------------------- */

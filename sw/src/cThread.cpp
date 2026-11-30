@@ -1298,7 +1298,7 @@ void cThread::writeQpContext(uint32_t port) {
  * Args for selectively writing only RKey and Remote PSN 
  */
 void cThread::writeQpCtx(bool write_rpsn, bool write_rkey) {
-    DBG3("cThread: Called writeQpContext"); 
+    DBG3("cThread: Called writeQpCtx");
 
     uint64_t offs[3];
     uint64_t fake_vaddr = 0x0; 
@@ -1344,13 +1344,13 @@ void cThread::writeQpCtx(bool write_rpsn, bool write_rkey) {
  * Function to just write the QP connection context to the RDMA stack, nothing else 
  */
 void cThread::writeQpConnection(uint32_t port) {
-    DBG3("cThread: Called writeQpContext"); 
+    DBG3("cThread: Called writeQpConnection");
 
     uint64_t offs[3];
     if (fcnfg.en_rdma) {
         auto guard = lockMgmt();
 
-                // Write connection context - port (given as function argument), local and remote QPN, GID etc. to the config registers 
+        // Write connection context - port (given as function argument), local and remote QPN, GID etc. to the config registers
         offs[0] = ((static_cast<uint64_t>(port) & 0xffff) << CONN_CONTEXT_PORT_OFFS) | 
                   ((static_cast<uint64_t>(qpair->remote.qpn) & 0xffffff) << CONN_CONTEXT_RQPN_OFFS) | 
                   ((static_cast<uint64_t>(qpair->local.qpn) & 0xffff) << CONN_CONTEXT_LQPN_OFFS);

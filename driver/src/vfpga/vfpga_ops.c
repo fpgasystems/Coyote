@@ -399,7 +399,7 @@ long vfpga_dev_ioctl_impl(struct vfpga_dev *device, unsigned int command, unsign
             break;
 
         // Map (attach) DMA Buffer
-        // Args: DMA Buffer file descriptor (fd), virtual address, Coyote thread ID (ctid)
+        // Args: DMA Buffer file descriptor (fd), virtual address, Coyote thread ID (ctid), target memory block (applicable only to Versal devices)
         case IOCTL_MAP_DMABUF:
             #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
             if (from_kernel) {

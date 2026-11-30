@@ -1326,7 +1326,7 @@ struct bus_driver_data {
 #define SCENIC_MAX_NUM_SGES 32
 
 /** 
- * Copy over some constants from sw/include/cDefs.hpp for consistency while reimplementing parts of the controller logic for READ / WRITE ops 
+ * Copies of constants from sw/include/coyote/cDefs.hpp and cOps.hpp, used to issue READ / WRITE ops from the kernel; keep them in sync
 */
 
 // Data source/destination stream in the vFPGA; e.g., axis_host_(recv|send). axis_card_(recv|send)
@@ -1361,7 +1361,7 @@ typedef enum {
     STAT_DMA_REG = 64
 } CnfgAvxRegs;
 
-// Sleep time in nanoseconds for buszy wait loops; used while waiting for hardware to complete
+// Sleep time in nanoseconds for busy wait loops; used while waiting for hardware to complete
 extern const long SLEEP_TIME;
 
 // Various Coyote operations that allow users to move data from/to host memory, FPGA memory and remote nodes
@@ -1439,7 +1439,7 @@ struct localSg {
     /// Buffer stream: HOST or CARD
     uint32_t stream;
 
-    /// Target destination stream in the vFPGA; a value of i will use the to axis_(host|card)_(recv|send)[i] in the vFPGA
+    /// Target destination stream in the vFPGA; a value of i will use axis_(host|card)_(recv|send)[i] in the vFPGA
     uint32_t dest;
 };
 #define LOCAL_SG_INIT ((struct localSg){ .addr = NULL, .len = 0, .stream = STRM_HOST, .dest = 0 })
@@ -1456,16 +1456,16 @@ struct rdmaSg {
     /// Source buffer stream: HOST or CARD
     uint32_t local_stream;
 
-    /// Target source stream in the vFPGA; a value of i will write pull data for the RDMA operation from axis_(host|card)_recv[i] in the vFPGA
+    /// Target source stream in the vFPGA; a value of i will pull data for the RDMA operation from axis_(host|card)_recv[i] in the vFPGA
     uint32_t local_dest;
 
     // Offset for the remote buffer to which the data is sent; in case the buffer to be sent doesn't need to start from the exchanged virtual address
     uint64_t remote_offs;
 
-    /// Target destination stream; a value of i will write write data to axis_(host|card)_send[i] in the remote vFPGA
+    /// Target destination stream; a value of i will write data to axis_(host|card)_send[i] in the remote vFPGA
     uint32_t remote_dest;
 
-    /// Lenght of the RDMA transfer, in bytes
+    /// Length of the RDMA transfer, in bytes
     uint32_t len;
 };
 #define RDMA_SG_INIT ((struct rdmaSg){ .local_offs = 0, .local_stream = STRM_HOST, .local_dest = 0, .remote_offs = 0, .remote_dest = 0, .len = 0 })
@@ -1555,7 +1555,7 @@ struct scenic_ib_device {
     struct scenic_rdma_device *rdma_dev;
 };
 
-// New struct for the IB device (RDMA driver)
+// SCENIC RDMA device, one per FPGA
 struct scenic_rdma_device {
     // Key: Contains the global ib_device struct (wrapper with return pointer to scenic_rdma_device)
     struct scenic_ib_device *scenic_ib_dev; 

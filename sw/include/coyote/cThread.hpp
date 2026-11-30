@@ -202,7 +202,7 @@ protected:
 	public:
 
 	/**
-	 * @brief Wrapper arounds the destructor to be called from C interface 
+	 * @brief Wrapper around the destructor to be called from the C interface
 	 */
 	void destructor();
 
