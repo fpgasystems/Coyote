@@ -1310,6 +1310,8 @@ void cThread::writeQpCtx(uint32_t port, bool write_rpsn, bool write_rkey) {
     }
 
     if (fcnfg.en_rdma) {
+        auto guard = lockMgmt();
+
         // Derive register values from QP number, rkey, PSN and virtual address 
         offs[0] = ((static_cast<uint64_t>(qpair->local.qpn) & 0xffffff) << QP_CONTEXT_QPN_OFFS) |
                   ((static_cast<uint64_t>(qpair->remote.rkey) & 0xffffffff) << QP_CONTEXT_RKEY_OFFS);
@@ -1346,6 +1348,8 @@ void cThread::writeQpConnection(uint32_t port) {
 
     uint64_t offs[3];
     if (fcnfg.en_rdma) {
+        auto guard = lockMgmt();
+
                 // Write connection context - port (given as function argument), local and remote QPN, GID etc. to the config registers 
         offs[0] = ((static_cast<uint64_t>(port) & 0xffff) << CONN_CONTEXT_PORT_OFFS) | 
                   ((static_cast<uint64_t>(qpair->remote.qpn) & 0xffffff) << CONN_CONTEXT_RQPN_OFFS) | 
