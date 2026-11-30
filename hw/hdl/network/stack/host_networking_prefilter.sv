@@ -144,8 +144,18 @@ module host_networking_prefilter (
     assign m_axis_rx.tkeep = s_axis_rx.tkeep;
     assign m_axis_rx.tlast = s_axis_rx.tlast;
 
-    // Also ARPs are handed to the offloaded Hardware in this case... 
-    assign m_axis_offloaded_rx.tvalid = s_axis_rx.tvalid && (rx_filter_dropping || rx_filter_dropped || rx_arp);
+    // ARP frames (EtherType checked on the first beat only) also go to the offloaded hardware
+    logic rx_arp_first, rx_arp_frame;
+    assign rx_arp_first = ~rx_pkt_further_chunks && rx_arp;
+    always_ff @(posedge nclk) begin
+        if(!nresetn) begin
+            rx_arp_frame <= 1'b0;
+        end else if(s_axis_rx.tvalid && s_axis_rx.tready) begin
+            rx_arp_frame <= s_axis_rx.tlast ? 1'b0 : (rx_arp_frame || rx_arp_first);
+        end
+    end
+
+    assign m_axis_offloaded_rx.tvalid = s_axis_rx.tvalid && (rx_filter_dropping || rx_filter_dropped || rx_arp_first || rx_arp_frame);
     assign m_axis_offloaded_rx.tdata = s_axis_rx.tdata;
     assign m_axis_offloaded_rx.tkeep = s_axis_rx.tkeep;
     assign m_axis_offloaded_rx.tlast = s_axis_rx.tlast;
