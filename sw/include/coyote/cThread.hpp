@@ -297,12 +297,11 @@ protected:
 
 	/**
 	 * @brief Write only the QP Ctx to the RDMA stack, allows to selectively write only RKey and Remote PSN 
-	 * @param port RDMA port number
 	 * @param write_rpsn If true, only the remote PSN is written
 	 * @param write_rkey If true, only the remote RKey is written
 	 * If both are false or true, the full QP context is written
 	 */
-	void writeQpCtx(uint32_t port, bool write_rpsn, bool write_rkey);
+	void writeQpCtx(bool write_rpsn, bool write_rkey);
 
 	/**
 	 * @brief Writes only the QP connection context to the RDMA stack 

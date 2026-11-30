@@ -1297,7 +1297,7 @@ void cThread::writeQpContext(uint32_t port) {
  * Function to just write the QP Context to the RDMA stack, nothing else 
  * Args for selectively writing only RKey and Remote PSN 
  */
-void cThread::writeQpCtx(uint32_t port, bool write_rpsn, bool write_rkey) {
+void cThread::writeQpCtx(bool write_rpsn, bool write_rkey) {
     DBG3("cThread: Called writeQpContext"); 
 
     uint64_t offs[3];
