@@ -31,7 +31,7 @@
 
 ```
 cd driver && make TARGET_PLATFORM=<ultrascale_plus|versal>   # default: ultrascale_plus
-sudo insmod build/coyote_driver.ko ip_addr=<hex> mac_addr=<hex> [eost=<cycles>]
+sudo insmod build/coyote_driver.ko ip_addr=<hex>[,<hex>...] mac_addr=<hex>[,<hex>...] [eost=<cycles>]
 ```
 - [Makefile](../../driver/Makefile) copies `src/`, `include/`, `Makefile` into `driver/build/`, runs `make -C $(KERNELDIR) M=build modules` (`KERNELDIR` defaults to `/lib/modules/$(uname -r)/build`), then deletes the copies. Output: `driver/build/coyote_driver.ko`.
 - `TARGET_PLATFORM=versal` -> `-DPLATFORM_VERSAL`, objects `pci_qdma.o`; `ultrascale_plus` -> `-DPLATFORM_ULTRASCALE_PLUS`, `pci_xdma.o`. Anything else is a hard `$(error)`. Must match the board and the built shell.
@@ -42,8 +42,8 @@ Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), all perm
 
 | Param | Type / default | Use |
 |---|---|---|
-| `ip_addr` | charp `"0B01D4D1"` | hex IP; parsed with `kstrtol(...,16)` in `read_shell_config`, written to `shell_cnfg->net_ip` if RDMA/TCP enabled |
-| `mac_addr` | charp `"000A35029DE5"` | hex MAC -> `shell_cnfg->net_mac` |
+| `ip_addr` | charp array `[MAX_FPGA_DEVICES]`, `{"0B01D4D1"}` | hex IP per device (`dev_id` order, comma-separated); a missing entry falls back to entry 0. Parsed with `kstrtol(...,16)` in `read_shell_config`, written to `shell_cnfg->net_ip` if RDMA/TCP enabled |
+| `mac_addr` | charp array, `{"000A35029DE5"}` | hex MAC per device, same rules -> `shell_cnfg->net_mac` |
 | `eost` | long `1000000` | end-of-startup cycles written to `stat_cnfg->reconfig_eost` if `en_pr` (needed on U55C: no bitstream-done detect) |
 | `en_hmm` | bool `false` | only meaningful with `-DHMM_KERNEL=1` (legacy); DRV-10 |
 
@@ -68,7 +68,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 `coyote_init` ([coyote_driver.c](../../driver/src/coyote_driver.c)) -> `pci_init` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)) -> `pci_register_driver` with ID table (vendor `0x10ee`; US+: a discrete list `0x9011, 0x9012, 0x9014, 0x9018, 0x901F, 0x9021, ...`, `0x8011, ...`, `0x7011, ...` - see `pci_ids[]`; Versal: `0xB03F, 0xB13F, 0xB23F, 0xB33F`). `pci_probe` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c), [pci_qdma.c](../../driver/src/platform/pci_qdma.c)):
 
 1. `devm_kzalloc` `bus_driver_data`; `dev_set_drvdata`.
-2. `pci_enable_device`; `assign_device_id` (static counter `current_device++` -> `dev_id`; names `coyote_fpga_<id>` and `coyote_fpga_<id>_reconfig`).
+2. `pci_enable_device`; `assign_device_id` (`ida_alloc_max` -> `dev_id` < `MAX_FPGA_DEVICES`=4, freed by `release_device_id` on remove; a fifth card fails probe; names `coyote_fpga_<id>` and `coyote_fpga_<id>_reconfig`). Per-device global tables (`user_buff_map`, `hpid_ctid_map`, `user_notifier`, ...) have a leading `[MAX_FPGA_DEVICES]` dimension indexed by `dev_id`.
 3. PCIe tuning: relaxed ordering, extended tags, `pcie_set_readrq(512)`, `pci_set_master`.
 4. `pci_check_msix`: `pci_alloc_irq_vectors(MSIX)` - US+: 6 engine + 16 user = 22 vectors; Versal: `QDMA_N_MAX_IRQ`=16.
 5. `pci_request_regions`; `map_bars`: maps the first `CYT_BARS`=3 non-empty BARs (physical BAR0, BAR2, BAR4, 64-bit) into logical `bar[0..2]` = `BAR_STAT_CONFIG` (AXI-Lite static), `BAR_DMA_CONFIG` (XDMA/QDMA regs), `BAR_SHELL_CONFIG` (AXI4 bypass -> shell). Lengths capped to `INT_MAX`. Below, "BAR0/BAR1/BAR2" mean these logical `bar[]` indices.
@@ -264,7 +264,7 @@ Changing a register in RTL requires the matching struct edit here and the `CnfgA
 **RTL counterpart**: [services/network.md](services/network.md) (CMAC, ARP, RoCE/RDMA, TCP; regs `NET_*`, `RDMA_*`, `TCP_*` in `cnfg_slave*.sv`, `NET_IPADDR_REG`/`NET_MACADDR_REG` in `shell_slave.sv`).
 - Driver involvement is limited to IP/MAC and statistics (RTL regs `NET_IPADDR_REG`=32, `NET_MACADDR_REG`=33, stats `NET_STAT_*`=96-104 in `shell_slave.sv`): module params -> `read_shell_config`; `IOCTL_{SET,GET}_{IP,MAC}_ADDRESS` (the setters write `shell_cnfg->net_ip/net_mac`, cached copies returned by getters); sysfs `cyt_attr_ip/mac` (rw), `cyt_attr_nstats` (RX/TX, ARP, ICMP, TCP, RoCE, IBV, PSN drops, retransmissions, TCP sessions), `IOCTL_SHELL_NET_STATS`.
 - QP context / connection context / ARP lookups are written by user space directly into mmapped `cnfg_slave*` registers (`cThread::writeQpContext`, `doArpLookup`); the driver is not on that path. `en_rdma`/`en_tcp`/`qsfp` come from `rdma_cnfg`/`tcp_cnfg`.
-- `qsfp` (port index) is read from `rdma_cnfg` bit 1; IP/MAC module params apply to every card the module probes.
+- `qsfp` (port index) is read from `rdma_cnfg` bit 1; IP/MAC module params are per card (`ip_addr[dev_id]`, falling back to entry 0, so multiple cards need distinct entries). `en_net = en_rdma | en_tcp`: a shell with only the sniffer or host networking gets no IP/MAC (NET-07).
 - SW: `cThread::initRDMA` etc. -> [software.md#networking](software.md#networking).
 
 ## User interrupts

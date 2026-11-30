@@ -57,7 +57,7 @@ Present-conditions come from [user_logic_tmplt.txt](../../../hw/templates/common
 | `sq_rd`, `sq_wr` | `metaIntf.m` of `req_t` | master | always | vFPGA-initiated read / write requests (send queues) |
 | `cq_rd`, `cq_wr` | `metaIntf.s` of `ack_t` | slave | always | completions (for host- *and* vFPGA-initiated requests) |
 | `rq_rd` | `metaIntf.s` of `req_t` | slave | `EN_RDMA` | incoming remote READ request (fetch local data for response) |
-| `rq_wr` | `metaIntf.s` of `req_t` | slave | `EN_NET` (RDMA, TCP or SNIFFER builds) | incoming remote WRITE/SEND/READ-response (place payload); TCP: one `{sid,len}` per received segment (`strm=STRM_TCP`) |
+| `rq_wr` | `metaIntf.s` of `req_t` | slave | `EN_NET` (RDMA, TCP, SNIFFER or host-networking builds) | incoming remote WRITE/SEND/READ-response (place payload); TCP: one `{sid,len}` per received segment (`strm=STRM_TCP`) |
 | `axis_host_recv[N_STRM_AXI]` / `axis_host_send[...]` | `AXI4SR.s` / `AXI4SR.m` | host->vFPGA / vFPGA->host | `EN_STRM` | host-memory data |
 | `axis_card_recv[N_CARD_AXI]` / `axis_card_send[...]` | `AXI4SR` | card mem <-> vFPGA | `EN_MEM` | HBM/DDR data |
 | `axis_rreq_recv/send[N_RDMA_AXI]` | `AXI4SR` | requester side of RDMA | `EN_RDMA` | `rreq_send`: payload of *our* WRITE/SEND; `rreq_recv`: payload of READ responses to *our* READs |
@@ -66,6 +66,7 @@ Present-conditions come from [user_logic_tmplt.txt](../../../hw/templates/common
 | `axis_tcp_send[N_TCP_AXI]` | `AXI4SR.m` | TCP TX payload | `EN_TCP` | data of TCP `sq_wr` (`strm=STRM_TCP`, `sid`, `len`, `dest`): exactly `len` bytes, `tlast`/`tkeep` ignored; `cq_wr` if `last` (see [network.md](../services/network.md#5-per-vfpga-multiplexing-and-ids)) |
 | `axis_rx_sniffer`, `axis_tx_sniffer` | `AXI4S.s` (512-bit net) | slave | `EN_SNIFFER` and `SNIFFER_VFPGA_ID == vfid` | raw RX/TX Ethernet frames |
 | `filter_config` | `metaIntf.m` of `logic[63:0]` | master | same | sniffer filter word |
+| `axis_host_networking_rx` / `axis_host_networking_tx` | `AXI4SR.s` / `AXI4SR.m` (512-bit net, no `tid`) | network <-> vFPGA | `EN_HOST_NETWORKING` (all vFPGAs; only vFPGA 0 is connected, the others see `tvalid=0` / `tready=0`) | raw Ethernet frames the offloaded stacks do not take; TX: complete frames ([network.md](../services/network.md#52-host-networking-en_host_networking)) |
 | `aclk`, `aresetn` | `input wire` | | always | **`aclk` is `uclk` when `EN_UCLK=1`** |
 
 Interface definitions ([axi_intf.sv](../../../hw/hdl/pkg/axi_intf.sv), [lynx_intf.sv](../../../hw/hdl/pkg/lynx_intf.sv)):
@@ -105,7 +106,7 @@ Constants: `PMTU_BYTES` (default 4096), `N_OUTSTANDING` (default 8), `QUEUE_DEPT
   - `metaIntf.tie_off_s` -> `ready=1` (drains). `AXI4S/AXI4SR.tie_off_s` -> **`tready=0`** (stalls). `AXI4L.tie_off_s` -> all ready/valid 0 (a host CSR access to a tied-off `axi_ctrl` never completes).
 - Macros ([axi_macros.svh](../../../hw/hdl/pkg/axi_macros.svh), [lynx_macros.svh](../../../hw/hdl/pkg/lynx_macros.svh)): `` `AXISR_ASSIGN(s, m) `` (incl. `tid`), `` `AXIS_ASSIGN ``, `` `AXIL_ASSIGN ``, `` `META_ASSIGN(s, m) ``, `` `AXIS_TIE_OFF_M/S ``, `` `AXIS_TIE_ACTIVE_M/S `` (`TIE_OFF_S` sets `tready=1`), `` `AXISR_ASSIGN_FIRST ``. These are **`assign`-based macros** (use at module scope, not inside `always_comb`); `` `AXIS_TIE_OFF_M `` leaves `tid` undriven on an `AXI4SR` (add `assign m.tid = 0`), unlike `x.tie_off_m()` which clears it.
 - Helper RTL usable in apps (in project include path): `axisr_reg`, `axis_reg`, `meta_reg`, `queue_meta`, `axisr_arbiter` (see [hw/hdl/common/](../../../hw/hdl/common/)); example 01 uses `axisr_reg`, example 08 `axisr_arbiter`.
-- `ifdef` guards from `lynxTypes`: `EN_STRM EN_MEM EN_RDMA EN_TCP EN_NET EN_SNIFFER EN_UCLK EN_PR EN_AVX EN_WB ...` (use e.g. `` `ifdef EN_STRM `` as example 04 does).
+- `ifdef` guards from `lynxTypes`: `EN_STRM EN_MEM EN_RDMA EN_TCP EN_NET EN_SNIFFER EN_HOST_NETWORKING NET_DCMAC EN_UCLK EN_PR EN_AVX EN_WB ...` (use e.g. `` `ifdef EN_STRM `` as example 04 does).
 
 ## 3. Data streams, `dest`, `tid`
 
@@ -306,9 +307,10 @@ Deploy: program bitstream, `insmod coyote_driver.ko`, run (see [examples/README.
 | `N_REGIONS` (1, max 15) | number of vFPGAs; one `cThread vfid` per region |
 | `EN_STRM` (1), `N_STRM_AXI` (1) | host streams `axis_host_*[N_STRM_AXI]` |
 | `EN_MEM` (0), `N_CARD_AXI` (1) | card streams `axis_card_*[N_CARD_AXI]`, enables sync/offload |
-| `EN_RDMA` (0), `N_RDMA_AXI` (1) | `rq_rd`, `rq_wr`, `axis_rreq_*`, `axis_rrsp_*` (US+ only) |
+| `EN_RDMA` (0), `N_RDMA_AXI` (1) | `rq_rd`, `rq_wr`, `axis_rreq_*`, `axis_rrsp_*` (V80: no retransmission, NET-20) |
 | `EN_TCP` (0), `N_TCP_AXI` (1), `TCP_RX_QUEUE_BYTES` (262080) | TCP `rq_wr`/`sq_rd`/`cq_rd`/`sq_wr`/`cq_wr`, `axis_tcp_recv[N_TCP_AXI]`, `axis_tcp_send[N_TCP_AXI]`; per-vFPGA RX queue size |
-| `EN_SNIFFER` (0), `SNIFFER_VFPGA_ID` (0) | sniffer ports on that vFPGA only; setting it forces `EN_NET=1` (cmake: `EN_RDMA OR EN_TCP OR EN_SNIFFER`), which exposes `rq_wr`. Sniffer-only builds (no RDMA/TCP) leave the wrapper's remote sinks/`user_rq_wr_int` undriven (NET-07); example 11 sets `EN_RDMA=1` |
+| `EN_SNIFFER` (0), `SNIFFER_VFPGA_ID` (0) | sniffer ports on that vFPGA only; setting it forces `EN_NET=1` (cmake: `EN_RDMA OR EN_TCP OR EN_SNIFFER OR EN_HOST_NETWORKING`), which exposes `rq_wr`. Sniffer-only builds (no RDMA/TCP) leave the wrapper's remote sinks/`user_rq_wr_int` undriven (NET-07); example 11 sets `EN_RDMA=1` |
+| `EN_HOST_NETWORKING` (0) | `axis_host_networking_rx/tx` on every vFPGA, connected only on vFPGA 0; needs `EN_RDMA` or `EN_TCP` too (NET-07) |
 | `DATA_DEST_BITS` (4) | width of `dest`/`vfid` fields |
 | `VADDR_BITS` (48) | `vaddr` width |
 | `EN_UCLK` (0), `UCLK_F` (250), `ACLK_F` (250) | user clock |

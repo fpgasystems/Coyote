@@ -44,7 +44,7 @@
 | `N_NET_CHAN + 1 + i*N_CARD_AXI + j` | vFPGA `i`, card stream `j` (`inst_cdma` + `inst_strp`) | dynamic_top_tmplt.txt |
 
 The shell hands `axi_mem[N_NET_CHAN +: 1+N_REGIONS*N_CARD_AXI]` to `design_dynamic_top.m_axi_ddr` (shell_top_tmplt.txt).
-- Versal has no networking (CMake `FATAL_ERROR` on `EN_NET` for Versal), so channel 0 is always the sync/offload channel; it is the only NoC **PL** port (see 5.2). vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}` -> HBM NMU `HBM{k}_AXI`.
+- On Versal, `axi_hbm_in_0` is the only NoC **PL** port (see 5.2) and `axi_hbm_in_{k}` (k >= 1) go to HBM NMUs `HBM{k-1}_AXI`. Without RDMA/TCP, channel 0 is the sync/offload channel and vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}`. With RDMA/TCP the network channels come first (as on US+), so the PL port carries a network channel (idle for RDMA on V80, NET-20) and sync/offload moves to an NMU.
 - vFPGA-side mapping: `dest` field of `localSg` (SW) -> `axis_card_recv/send[dest]` and `m_rd/wr_CDMA_card[i*N_CARD_AXI+dest]` in [mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv) (`inst_ddma_assign_rd/wr`). `CTRL_DEST_MASK=0xf` caps `dest` at 16.
 - `N_CARD_AXI > 1` sets `MULT_CARD_AXI` (more card streams per vFPGA).
 
@@ -213,7 +213,7 @@ Driver constants (coyote_defs.h):
 | `card_reg_offs` / `card_huge_offs` | 0 / `N_SMALL_CHUNKS*4KiB` (4 GiB) | 0 / 256 MiB (within each 512 MiB block) |
 
 ## 9. Gotchas
-- **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The statement "channel 0 = sync/offload" holds on Versal only (no net).
+- **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The same holds on Versal with RDMA/TCP; "channel 0 = sync/offload" holds only without them.
 - **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
 - **`MEM_START` is only a driver-side offset on US+** (not programmed in HW): the first 256 MiB are never allocated to user buffers.
 - **Stripe fragment must divide transfers sensibly:** requests are split at `STRIPE_FRAG_SIZE`-aligned boundaries; very small `STRIPE_FRAG_SIZE` raises outstanding counts (`NUM_*_OUTSTANDING = N_OUTSTANDING*PMTU/FRAG` on Versal) and FIFO depth.

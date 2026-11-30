@@ -55,7 +55,7 @@ shell_top
  ├─ shell_split_data         -> only if N_CHAN > N_SCHAN (never true with current CMake: N_SCHAN = 2 >= N_CHAN)
  ├─ debug_bridge_dynamic     -> US+ only: demux of the shell BSCAN chain into N_REGIONS user chains
  ├─ shell_slave              -> axi_cnfg regs (probe, config readback, IP/MAC, decouple, DMA/net stats)
- ├─ network_top              -> if EN_NET (RDMA / TCP / sniffer); see ../services/network.md
+ ├─ network_top              -> if EN_NET (RDMA / TCP / sniffer / host networking); see ../services/network.md
  ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc)   -> if EN_CARD; see ../services/memory.md
  ├─ design_dynamic_top (dynamic_top_tmplt)
  │    ├─ dcpl_select, decoupling of all vFPGA-facing interfaces (axis/dma/axil/meta decouplers)
@@ -75,7 +75,7 @@ shell_top
 | `N_REGIONS` (`n_reg`, max 15) | #vFPGAs: `axi_ctrl[i]`, `axim_ctrl[i]`, `dyn_crossbar_i`, `cnfg_slave[_avx]` i, `design_user_wrapper_i`, BSCAN masters. Limit 15 because `usr_irq` is 15 bits and IRQ vector 15 is the PR/reconfig IRQ |
 | `EN_STRM` (`en_strm`), `N_STRM_AXI` | host streaming path in dynamic_top; `m_host_dma_*`, `axis_host`; channel index `STRM_CHAN` (0 if enabled) |
 | `EN_MEM` (`en_mem`), `N_CARD_AXI` | card path (cdma, stripe, `m_axi_ddr[1+N_REGIONS*N_CARD_AXI]`); channel `CARD_CHAN` (0 or 1); needs `EN_CARD` (HBM/DDR) |
-| `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces through dynamic_top, `net_stats`, per-stack DDR/HBM AXI (`axi_ddr_rdma/tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). Versal: network not supported (CMake fatal) |
+| `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_HOST_NETWORKING`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces and host-networking streams through dynamic_top, `net_stats`, per-stack DDR/HBM AXI (`axi_ddr_rdma/tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). Versal: DCMAC on QSFP 0 only, no `vio_shell_nstats` |
 | `EN_AVX` (`en_avx`) | `axim_ctrl` ports on `design_ctrl`/dynamic_top; `mmu_top` uses `cnfg_slave_avx`; `axi_ctrl_cnfg` of the crossbar is tied off |
 | `EN_WB` (`en_wb`), `N_WBS` (2, or 4 with RDMA) | writeback FIFOs in `cnfg_slave*`, `m_wback` through `shell_data_cc` to static layer (host-memory completion counters) |
 | `EN_PR` (`en_pr`) | vFPGA decoupling is meaningful; `CLOCK_BUFFER_TYPE NONE` on user `aclk` ([user_clk](../../../hw/templates/common/user_clk_tmplt.txt)); Versal: debug hub goes to vFPGA instead of shell |
@@ -273,7 +273,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 |---|---|---|---|
 | `xclk`/`xresetn` | static layer (US+: XDMA 250 MHz fixed; Versal: `SCLK_F`, V80 shell/app flows force 333 MHz) | `SCLK_F` (Versal only) | `axi_main`, `shell_data_cc` static side, interconnect S side, Versal debug hub |
 | `aclk`/`aresetn` | `clk_wiz` out1 | `ACLK_F` (250 default) | shell logic: `shell_slave`, `cnfg_slave*`, `dynamic_top`, `mmu_top`, memory stack, network control; `axi_cnfg/ctrl/axim` |
-| `nclk`/`nresetn` | `clk_wiz` out2 | `NCLK_F`, gated by `EN_NCLK` (`CROSS_EARLY`) | network stack core (CMAC side); [../services/network.md](../services/network.md) |
+| `nclk`/`nresetn` | `clk_wiz` out2 | `NCLK_F`, gated by `EN_NCLK` | network stack core (MAC side; without `EN_NCLK` the stack runs on the CMAC clock (US+) or `aclk` (Versal)); [../services/network.md](../services/network.md) |
 | `uclk`/`uresetn` | `clk_wiz` out3 | `UCLK_F`, gated by `EN_UCLK` | vFPGA user logic only (`user_wrapper` clocked by `uclk` if `EN_UCLK` else `aclk`) |
 | `hclk` (HBM) | US+: `IBUFDS0_inst` from the board `hbm_clk_clk_p/n` pins, `hresetn = lckresetn` ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt), `logic hresetn`, `assign hresetn = lckresetn`) into `design_hbm`; Versal: `clk_gen_hbm` from `aclk` | `HCLK_F`: u55c/u280 450 MHz, u200/u250 1 (no HBM), v80 400 (per-device `set(HCLK_F ...)` in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)); Versal recommend `2*ACLK_F` | HBM AXI ports (US+: CDC inside `design_hbm`; Versal: width converter 512->256 + CDC `hbm_cc_dwc_i` in shell_top) |
 | `dclk` | static (US+, 100 MHz) / Versal: `xclk` | - | debug bridge, BSCAN, network init clock |
@@ -281,7 +281,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 CDC points:
 - **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
 - **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
-- **aclk <-> nclk**: inside `network_top` (`CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`).
+- **aclk <-> nclk**: inside `network_top` (US+: `CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`; Versal: `CROSS_EARLY=0`, `CROSS_LATE=EN_NCLK`, the DCMAC BD crosses into nclk itself).
 - User constraint file ([user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt)): `create_clock -period uclk_p [get_ports aclk]` of the user wrapper (`uclk_p` falls back to `aclk` period when `EN_UCLK=0`, [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)); `CLOCK_BUFFER_TYPE NONE` on `aclk` when `EN_PR` (Vivado AR 73360: no clock buffers across PR boundaries); US+ also constrains `dclk` 10 ns and wires the user debug core `inst_debug_bridge_user` to it.
 
 ---
@@ -293,7 +293,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | Aspect | UltraScale+ | Versal |
 |---|---|---|
 | Shell BD interconnect | `axi_interconnect` 2.1 + regslices, address segments with `create_bd_addr_seg`; `arregion/awregion` used | `smartconnect` 1.0, `NUM_CLKS=2`; no region signals (template ifdefs them out); `ADVANCED_PROPERTIES` disable low-area mode (wrap/narrow bursts supported on S00) |
-| Clock generator | `clk_wiz` 6.0 (MMCM) | `clk_wizard` 1.0 (BUFG outputs), `PRIM_IN_FREQ = SCLK_F`; XDC `shell_clk` generated (`create_clock xclk`, `CLOCK_BUFFER_TYPE NONE`, placeholder GT refclk constraints for DCMAC) |
+| Clock generator | `clk_wiz` 6.0 (MMCM) | `clk_wizard` 1.0 (BUFG outputs), `PRIM_IN_FREQ = SCLK_F`; XDC `shell_clk` generated (`create_clock xclk`, `CLOCK_BUFFER_TYPE NONE`); the DCMAC refclk `gt0_refclk_p` is constrained in the V80 static/shell XDCs |
 | Per-region crossbar | `dyn_crossbar_<i>` `axi_crossbar` IP; `M0k_A00_ADDR_WIDTH=16` only sizes the decoded region, it does **not** remap or mask: [template](../../../hw/templates/ultrascale_plus/dynamic_xbar_tmplt.txt) passes `araddr/awaddr` through unmasked, so slaves see the full BAR offset (e.g. `0x12_0000+offs` for region 0 user CSRs) and must decode only low bits | SmartConnect BD `dyn_crossbar_<i>`; template masks every output address with `& 64'hFFFF`, so slaves see offsets from 0 |
 | `axi_main` source | XDMA bypass AXI | CPM bridge; interrupts via `qdma_interrupt_wrapper`; QDMA queues > `3*N_OUTSTANDING` constraint |
 | Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead |

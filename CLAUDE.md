@@ -10,7 +10,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - Known bugs: docs/agents/known_issues.md. Check it before assuming a feature works or before "fixing" behaviour that other code depends on.
 
 ## Stack
-- HW: SystemVerilog, Vitis HLS and Tcl scripts driven by CMake. Top-level modules are implemented Jinja templates in `hw/templates/`, rendered at `make project`. `hw/services/network` is a git submodule containing the network stacks (HLS RoCE/TCP/IP). Supported Vivado versions: ≥ 2022.1 for UltraScale+, ≥ 2024.2 for Versal.
+- HW: SystemVerilog, Vitis HLS and Tcl scripts driven by CMake. Top-level modules are implemented Jinja templates in `hw/templates/`, rendered at `make project`. `hw/services/network` is a git submodule containing the network stacks (HLS RoCE/TCP/IP). Supported Vivado versions: ≥ 2022.1 for UltraScale+, ≥ 2024.2 for Versal (≥ 2025.1 with networking).
 - Driver: Linux kernel module, C (GPL-2.0; the rest of the repo is MIT).
 - SW: C++17 (libcoyote, `sw/`), with Boost. Minimum CMake version is 3.16.
 
@@ -46,7 +46,8 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 
 ## Gotchas
 - The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`.
-- Networking (`EN_RDMA`/`EN_TCP`/`EN_SNIFFER`) is a CMake fatal error on Versal. The sniffer needs `EN_RDMA`.
+- Networking on Versal (V80) uses the DCMAC (200G) on QSFP 0 only (`EN_NET_1` is a CMake fatal error), needs Vivado ≥ 2025.1 and has no RDMA retransmission (NET-20). The sniffer and host networking need `EN_RDMA` or `EN_TCP` (NET-07).
+- Host networking (`EN_HOST_NETWORKING`) is hard-wired to vFPGA 0; with `EN_TCP` all IPv4 TCP goes to the TOE, not to the host (NET-21).
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.
 - In the app flow (`BUILD_APP`), shell parameters from `export.cmake` override any `-D` you pass.
 - `N_REGIONS` ≤ 15: MSI-X vector 15 is reserved for reconfiguration.

@@ -9,7 +9,7 @@
 - Coyote provides OS-like abstractions on the FPGA, packaged as a reusable **shell**:
   - **Processes/threads →** vFPGAs (spatially partitioned app regions, optionally reconfigurable) + software `cThread`s (up to `N_CTID_MAX=64` SW threads per vFPGA, distinguished in HW by `ctid`).
   - **Virtual memory →** per-vFPGA MMU/TLBs, shared virtual address space with the host process (host memory, FPGA card memory, GPU memory via dmabuf); TLB misses are served by the driver.
-  - **Services →** host DMA, card memory (HBM/DDR, striping), 100G RoCEv2 RDMA, TCP/IP (RX DDR bypass only, UltraScale+ only), packet sniffer (requires `EN_RDMA`).
+  - **Services →** host DMA, card memory (HBM/DDR, striping), RoCEv2 RDMA (100G CMAC on UltraScale+, 200G DCMAC on V80), TCP/IP (RX DDR bypass only), host networking (raw Ethernet frames to vFPGA 0), packet sniffer (requires `EN_RDMA`).
   - **Execution environment / ABI →** one *unified user logic interface* per vFPGA (AXI4-Lite CSRs, send/completion queues, AXI4-Stream data to host/card/network, interrupts).
   - **Reconfiguration →** run-time shell reconfiguration (swap services + apps) and app reconfiguration of single vFPGAs, without taking the device offline.
 - v2 vs v1 (OSDI'20 / thesis): services moved from the static layer into the reconfigurable shell (three layers), unified interface with multiple parallel streams, multithreading, FPGA-initiated DMA, generic interrupts, QDMA/Versal support, GPU P2P.
@@ -28,7 +28,7 @@ FPGA
   SHELL (reconfigurable) = DYNAMIC (SERVICE) LAYER + APPLICATION LAYER
     shell_ctrl_cc: clocks aclk/nclk/uclk + AXI xbar; shell_slave regs
     per region: cnfg_slave(_avx), user_wrapper, MMU (TLBs, credits, arbiters)
-    card memory: HBM/DDR, striping, CDMA | network: CMAC + RoCEv2/TCP, sniffer
+    card memory: HBM/DDR, striping, CDMA | network: CMAC/DCMAC + RoCEv2/TCP, sniffer, host networking
     vFPGA_0 .. vFPGA_{N_REGIONS-1} (N_REGIONS <= 15)
 ```
 - **Shell** = dynamic + application layer, built against a locked static checkpoint ([hw/checkpoints/](../../hw/checkpoints/)). PR nesting differs per architecture, see the [summary](#ultrascale-vs-versal-summary).
@@ -73,11 +73,11 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR nesting | shell PR + nested vFPGA PR | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
 | Card memory | u55c/u280: HBM IP (u280 DDR needs CMake edit); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); DDR unsupported |
-| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set |
+| Networking | CMAC 100G, QSFP 0 or 1; RoCEv2 RDMA, TCP, sniffer, host networking | DCMAC 200G (`NET_DCMAC`), QSFP 0 only (`EN_NET_1` fatal); no RDMA retransmission (NET-20); RDMA + host networking is the configuration used by SCENIC ([network.md](services/network.md#ultrascale-vs-versal)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`) |
 | Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma.c`) |
-| Vivado | ≥ 2022.1 | ≥ 2024.2 (older requires rebuilding static) |
+| Vivado | ≥ 2022.1 | ≥ 2024.2 (older requires rebuilding static); ≥ 2025.1 with networking (DCMAC 3.0, 3.1 from 2025.2) |
 
 Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ultrascale_plus,versal}/`, `{% if cnfg.fpga_arch == ... %}` blocks in common templates, and `#ifdef PLATFORM_*` in the driver.
 
@@ -86,7 +86,7 @@ Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ul
 |---|---|
 | Flow | `FDEV_NAME`, `BUILD_STATIC` / `BUILD_SHELL` (default) / `BUILD_APP` |
 | Regions / PR | `N_REGIONS` (≤15), `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `EN_SHELL_PBLOCK` |
-| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP` (broken), `EN_SNIFFER` (needs `EN_RDMA`), `EN_NET_0/1` (QSFP, one at a time) |
+| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP` (broken), `EN_SNIFFER` (needs `EN_RDMA`), `EN_HOST_NETWORKING`, `EN_NET_0/1` (QSFP, one at a time; V80: `EN_NET_0` only) |
 | Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `SCLK_F`/`PCIE_GEN` (Versal) |
 | Features | `EN_AVX`, `EN_WB`, `EN_STATS`, `HBM_SPLIT` (US+), `HBM_IMPL` (Versal), `TLBS_*`/`TLBL_*` (TLB sizes) |
 

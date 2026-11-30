@@ -16,7 +16,7 @@ Code is the source of truth: everything below was derived from `hw/constraints/*
 | [u55c/dynamic/impl/](../../../hw/constraints/u55c/dynamic/impl) | Pins owned by the shell: HBM refclk, QSFP0/1, `fpga_burn` |
 | [u280/dynamic/impl/u280_shell_ddr_0.xdc](../../../hw/constraints/u280/dynamic/impl/u280_shell_ddr_0.xdc) | DDR4 pins/IOSTANDARDs (U280 has `ddr_0`, `ddr_1`; U250 and U200 have `ddr_0..3`) |
 | [u55c/shell/synth/u55c_shell_base.xdc](../../../hw/constraints/u55c/shell/synth/u55c_shell_base.xdc) | Shell out-of-context synthesis clocks (synth only) |
-| [v80/dynamic/impl/empty.xdc](../../../hw/constraints/v80/dynamic/impl/empty.xdc) | Placeholder so the folder exists in git (V80: no network/DDR yet) |
+| [v80/dynamic/impl/v80_shell_net_0.xdc](../../../hw/constraints/v80/dynamic/impl/v80_shell_net_0.xdc) | V80 QSFP 0 (DCMAC): refclk and 4 GT lane pins; there is no `net_1` file (`EN_NET_1` is rejected on Versal) |
 | [examples/10_app_reconfiguration/hw/floorplans/](../../../examples/10_app_reconfiguration/hw/floorplans) | Example vFPGA floorplans: `example_fplan_u55c.xdc`, `example_fplan_v80.xdc` |
 | [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Params `FPLAN_PATH`, `EN_SHELL_PBLOCK`, `EN_PR`, `N_REGIONS`, `STATIC_PATH`, validation |
 | [scripts/impl/link.tcl.in](../../../scripts/impl/link.tcl.in) | Static/shell flow: adds constraints folders, `SCOPED_TO_CELLS`, `link_design -reconfig_partitions` |
@@ -52,7 +52,7 @@ This is the full layout for U200/U250/U280/U55C only; not every board has every 
 | U55C | `static/impl` has base/pcie/debug; `dynamic/impl` has `shell_{hbm,net_0,net_1,burn}`; no DDR files |
 | U280 | `dynamic/impl` has `shell_{hbm,ddr_0,ddr_1,net_0,net_1}`; `fpga_burn` is in `static/impl/u280_static_base.xdc` |
 | U250, U200 | `dynamic/impl` has `shell_{ddr_0..3,net_0,net_1}`, no HBM; `shell/synth/<board>_shell_base.xdc` has only `xclk` + CMAC clocks (no `dclk`); debug files target `pclk` (static) / `inst_shell/dclk` (shell) |
-| V80 | Only `static/impl/v80_static_base.xdc` and `static/synth/v80_static_synth.xdc` carry content (PCIe `pcie_ref_clk`, power, compress). `shell/synth`, `shell/impl`, `dynamic/impl` each contain only `empty.xdc`; no `*_pcie`, `*_debug`. `xclk` comes from the generated `shell_clk.xdc` (below) |
+| V80 | Only `static/impl/v80_static_base.xdc` and `static/synth/v80_static_synth.xdc` carry content (PCIe `pcie_ref_clk`, power, compress). Plus `gt0_refclk_p` (DCMAC) in both static files and in `shell/synth/v80_shell_base.xdc`; `dynamic/impl/v80_shell_net_0.xdc` has the QSFP 0 pins; `shell/impl` contains only `empty.xdc`; no `*_pcie`, `*_debug`. `xclk` comes from the generated `shell_clk.xdc` (below) |
 
 Naming caveat: the folder called `dynamic/` holds **shell-level pin constraints** (the "dynamic layer" = shell, see [shell_top.md](../shell/shell_top.md)); it is *not* the vFPGA floorplan. The file `fplan/*_static_floorplan.xdc` is also misleadingly named: it floorplans the **shell** (`inst_shell`), the static layer is simply "everything outside" (there is no explicit static pblock on any board).
 
@@ -95,7 +95,7 @@ Mechanics worth knowing:
 All timing XDC is minimal and lives in the `*_base`/`*_synth` files:
 - **Clock definitions** (ports only; internal clocks are derived from XDMA/QDMA/clocking wizards/IPs):
   - `pcie_clk_clk_p` 10.000 ns (100 MHz) all boards; `hbm_clk_clk_p` 10.000 ns (U55C/U280).
-  - `gt{0,1}_refclk_p`: 6.206 ns (U55C; U280 static synth+impl), 6.4 ns (U250, U200), **3.103 ns** (U280 `shell/synth` only; BLD-07). V80: the XDC lines are commented out, but the generated `shell_clk.xdc` ([template](../../../hw/templates/versal/shell_clk_tmplt.txt)) creates active `gt0/1_refclk_p` clocks at 6.206 ns as placeholders (no V80 networking yet).
+  - `gt{0,1}_refclk_p`: 6.206 ns (U55C; U280 static synth+impl), 6.4 ns (U250, U200), **3.103 ns** (U280 `shell/synth` only; BLD-07). V80: `gt0_refclk_p` 3.103 ns (322.265625 MHz DCMAC refclk) in `static/synth`, `static/impl` and `shell/synth`; no `gt1`.
   - Shell OOC: `xclk` 4.000 ns (250 MHz = XDMA user clock, US+) in all US+ `*_shell_base.xdc`; `dclk` 10.000 ns (debug) only in U55C/U280 (U250/U200 have no `dclk` there). Versal: `xclk` period = `SCLK_F` from generated `shell_clk.xdc` (`CLOCK_BUFFER_TYPE NONE`, Vivado AR 73360: no clock buffers across PR boundaries).
   - vFPGA OOC: `create_clock -period <uclk_p> [get_ports aclk]` from [user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt); `uclk_p = 1000/UCLK_F` if `EN_UCLK` else `1000/ACLK_F` ([write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)). With `EN_PR=1`, `CLOCK_BUFFER_TYPE NONE` on `aclk`; with Versal+PR, `dclk` at `SCLK_F`.
 - **CDC**: no `set_false_path`/`set_max_delay` for internal CDC in `hw/constraints`. CDCs are RTL-handled (XPM CDC, enabled via `xpm_libraries XPM_CDC XPM_MEMORY` in project scripts; clock crossing wrappers per `EN_NCLK/EN_UCLK/EN_HCLK`). The only `set_false_path` are U250/U200 QSFP sideband outputs.
