@@ -456,11 +456,13 @@ if {$cfg(fpga_arch) eq "versal"} {
         # Create ports
         set aresetn [ create_bd_port -dir I -type rst aresetn ]
 
+        # The stack runs on aclk if EN_NCLK=0
+        set net_f [expr {$cnfg(en_nclk) ? $cnfg(nclk_f) : $cnfg(aclk_f)}]
         set cmd "set aclk \[ create_bd_port -dir I -type clk aclk ]
         set_property -dict \[ list \
             CONFIG.ASSOCIATED_BUSIF {S00_AXIS:S01_AXIS:M00_AXIS} \
             CONFIG.ASSOCIATED_RESET {aresetn} \
-            CONFIG.FREQ_HZ {$cnfg(nclk_f)000000} \
+            CONFIG.FREQ_HZ {${net_f}000000} \
         ] \$aclk"
         eval $cmd
 
@@ -551,11 +553,13 @@ if {$cfg(fpga_arch) eq "versal"} {
         # Create ports
         set aresetn [ create_bd_port -dir I -type rst aresetn ]
 
+        # The stack runs on aclk if EN_NCLK=0
+        set net_f [expr {$cnfg(en_nclk) ? $cnfg(nclk_f) : $cnfg(aclk_f)}]
         set cmd "set aclk \[ create_bd_port -dir I -type clk aclk ]
         set_property -dict \[ list \
             CONFIG.ASSOCIATED_BUSIF {S00_AXIS:S01_AXIS:S02_AXIS:S03_AXIS:M00_AXIS} \
             CONFIG.ASSOCIATED_RESET {aresetn} \
-            CONFIG.FREQ_HZ {$cnfg(nclk_f)000000} \
+            CONFIG.FREQ_HZ {${net_f}000000} \
         ] \$aclk"
         eval $cmd
 
