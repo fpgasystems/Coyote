@@ -64,14 +64,23 @@ create_ip -name axi_bram_ctrl -vendor xilinx.com -library ip -version 4.1 -modul
 set_property -dict [list CONFIG.DATA_WIDTH {128} CONFIG.SINGLE_PORT_BRAM {1} CONFIG.PROTOCOL {AXI4} CONFIG.MEM_DEPTH {4096} ] [get_ips nvme_cq_axi_bram_ctrl]
 
 # ============================================================================
+# Card window clock crossing (xclk to aclk, UltraScale+)
+# ============================================================================
+
+if {$cfg(en_nvme_host) eq 1 && $cfg(en_nvme_card) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
+    create_ip -name axi_clock_converter -vendor xilinx.com -library ip -version 2.1 -module_name axi_clock_converter_nvme_card
+    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.ID_WIDTH {6}] [get_ips axi_clock_converter_nvme_card]
+}
+
+# ============================================================================
 # ILA Debug Cores (instantiated only when EN_ILA_NVME_* defines are active)
 # ============================================================================
 
 # These legacy ILA 6.2 definitions are not available for the V80 part. Their
 # corresponding RTL instantiations are all disabled by default, so omit the IP
-# definitions only for the PL-connected flow. The existing UltraScale+/HOST
+# definitions on the V80. The existing UltraScale+/HOST
 # project continues to create exactly the same optional debug cores as before.
-if {$cfg(en_nvme_host) eq 1} {
+if {$cfg(en_nvme_host) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_top
 set_property -dict [list \

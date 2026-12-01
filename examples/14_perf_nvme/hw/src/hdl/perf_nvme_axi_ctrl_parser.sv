@@ -33,32 +33,34 @@ import lynxTypes::*;
  * Register Map (AXIL_DATA_BITS-wide registers, byte offset = index * AXIL_DATA_BITS/8):
  *   0 (W1S) : CTRL            - bit0=READ, bit1=WRITE (self-clearing after one cycle)
  *   1 (RO)  : SENT            - Total NVMe SQ commands issued across all active devices
- *   2 (RO)  : DONE            - Total NVMe completions received across all active devices
+ *   2 (RO)  : DONE            - Total NVMe completions and rejections across all active devices
  *   3 (RO)  : TIMER           - Clock cycles since go pulse (max across active devices)
- *   4 (WR)  : VADDR           - Card memory base address shared by all devices
+ *   4 (WR)  : VADDR           - Buffer base address shared by all devices
  *   5 (WR)  : CHUNK_SIZE      - Bytes per NVMe command
  *   6 (WR)  : N_REPS          - Number of NVMe commands per device
  *   7 (WR)  : LBA             - Starting LBA byte offset (shared)
  *   8 (WR)  : DEV_MASK        - Bitmask of active NVMe devices (e.g., 0x000F for 4 devices)
  *   9 (WR)  : NSID            - Namespace ID (shared)
  *  10 (WR)  : MAX_OUTSTANDING - Max concurrent NVMe commands per device
- *  11 (RO)  : ERROR           - Last NVMe command response error code (0x0000 on success)
+ *  11 (RO)  : ERROR           - Last local error, or {1, NVMe status} (0x0000 on success)
+ *  12 (WR)  : PID             - Coyote thread ID of the buffer
  *
  * @param[in] aclk Clock signal
  * @param[in] aresetn Active low reset signal
  * @param[in/out] axi_ctrl AXI-Lite control signal, from/to the host via PCIe and XDMA / QDMA
  * @param[out] bench_ctrl Bit0=start READ benchmark, bit1=start WRITE benchmark
- * @param[out] bench_vaddr Card memory base virtual address
+ * @param[out] bench_vaddr Buffer base virtual address
  * @param[out] bench_chunk_size Per-command transfer size in bytes
  * @param[out] bench_n_reps Number of commands to issue per device
  * @param[out] bench_lba Starting LBA byte offset
  * @param[out] bench_dev_mask Per-device participation mask
  * @param[out] bench_nsid NVMe namespace identifier
  * @param[out] bench_max_outstanding Maximum in-flight commands per device
+ * @param[out] bench_pid Coyote thread ID (ctid) that owns the buffer
  * @param[in] bench_sent Total commands issued so far
  * @param[in] bench_done Total completions received so far
  * @param[in] bench_timer Clock cycles since go pulse
- * @param[in] last_error Last error code observed on cq_rsp; sticky until next go pulse
+ * @param[in] last_error Last local error or {1, NVMe status}, kept until the next go pulse
  */
 module perf_nvme_axi_ctrl_parser (
     input  logic                        aclk,
@@ -75,6 +77,7 @@ module perf_nvme_axi_ctrl_parser (
     output logic [15:0]                 bench_dev_mask,
     output logic [63:0]                 bench_nsid,
     output logic [31:0]                 bench_max_outstanding,
+    output logic [PID_BITS-1:0]         bench_pid,
 
     // Inputs from the benchmark engine (software-readable)
     input  logic [31:0]                 bench_sent,
@@ -86,7 +89,7 @@ module perf_nvme_axi_ctrl_parser (
 /////////////////////////////////////
 //          CONSTANTS             //
 ///////////////////////////////////
-localparam integer N_REGS = 12;
+localparam integer N_REGS = 13;
 localparam integer ADDR_MSB = $clog2(N_REGS);
 localparam integer ADDR_LSB = $clog2(AXIL_DATA_BITS/8);
 localparam integer AXI_ADDR_BITS = ADDR_LSB + ADDR_MSB;
@@ -125,6 +128,7 @@ localparam integer BENCH_DEV_MASK_REG        = 8;
 localparam integer BENCH_NSID_REG            = 9;
 localparam integer BENCH_MAX_OUTSTANDING_REG = 10;
 localparam integer BENCH_ERROR_REG           = 11;
+localparam integer BENCH_PID_REG             = 12;
 
 /////////////////////////////////////
 //         WRITE PROCESS          //
@@ -148,7 +152,8 @@ always_ff @(posedge aclk) begin
                 BENCH_LBA_REG,
                 BENCH_DEV_MASK_REG,
                 BENCH_NSID_REG,
-                BENCH_MAX_OUTSTANDING_REG: begin
+                BENCH_MAX_OUTSTANDING_REG,
+                BENCH_PID_REG: begin
                     for (int i = 0; i < (AXIL_DATA_BITS/8); i++) begin
                         if (axi_ctrl.wstrb[i])
                             ctrl_reg[axi_awaddr[ADDR_LSB+:ADDR_MSB]][(i*8)+:8] <= axi_ctrl.wdata[(i*8)+:8];
@@ -200,6 +205,7 @@ always_comb begin
     bench_dev_mask        = ctrl_reg[BENCH_DEV_MASK_REG][15:0];
     bench_nsid            = ctrl_reg[BENCH_NSID_REG];
     bench_max_outstanding = ctrl_reg[BENCH_MAX_OUTSTANDING_REG][31:0];
+    bench_pid             = ctrl_reg[BENCH_PID_REG][PID_BITS-1:0];
 end
 
 /////////////////////////////////////

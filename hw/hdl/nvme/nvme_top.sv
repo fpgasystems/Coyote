@@ -41,19 +41,24 @@ module nvme_top (
     input  logic        aclk,
     input  logic        aresetn,
 
-    // Per-region user interfaces (req_t with strm=STRM_NVME)
-    metaIntf.s          s_nvme_user_req [N_REGIONS],  // req_t
+    // Per-region user interfaces
+    metaIntf.s          s_nvme_user_req [N_REGIONS],  // nvme_req_t
     metaIntf.m          m_nvme_user_rsp [N_REGIONS],  // device[15:12], CID[11:4], local error[3:0]
     metaIntf.m          m_nvme_cpl      [N_REGIONS],  // nvme_cqe_t
 
-    // MMU interface (req_t with strm=STRM_NVME → bpss_rd_sq path)
-    metaIntf.m          m_nvme_rd_sq,     // req_t
+    // MMU
+    metaIntf.m          m_nvme_rd_sq,     // nvme_mmu_req_t
     metaIntf.s          s_nvme_rd_rsp,    // nvme_mmu_rsp_t
 
 `ifdef EN_NVME_HOST
     // Host-connected NVMe: doorbell DMA write (merged upstream via arbiter)
     dmaIntf.m           m_db_wr_req,
     AXI4S.m             m_db_wr_data,
+
+    // Card window page table writes
+    output logic                            m_card_tbl_valid,
+    output logic [NVME_CARD_TBL_BITS-1:0]   m_card_tbl_idx,
+    output logic [NVME_CARD_PAGE_BITS-1:0]  m_card_tbl_page,
 `elsif EN_NVME_PL
     // PL-connected NVMe: doorbell AXI-MM path to design_plnvme
     AXI4.m              m_axi_nvme_mmio,
@@ -99,23 +104,26 @@ module nvme_top (
     // Config signals
     logic [63:0] fpga_bar_base;
     logic [63:0] fpga_prp_bar_base;
+    logic        card_window_en;
     assign fpga_prp_bar_base = fpga_bar_base + PRP_OFFSET;
 
     // Arbitrated user interfaces (N_REGIONS → 1)
-    metaIntf #(.STYPE(req_t)) user_req_arb   ();
-    metaIntf #(.STYPE(req_t)) user_req_arb_q ();
+    metaIntf #(.STYPE(nvme_req_t)) user_req_arb   ();
+    metaIntf #(.STYPE(nvme_req_t)) user_req_arb_q ();
     // CID → region map for completion routing
     logic [N_REGIONS_BITS-1:0]  cid_region [N_NVME][1 << NVME_QUEUE_BITS];
     logic [(1 << NVME_QUEUE_BITS)-1:0] cid_live [N_NVME];
 `ifdef MULT_REGIONS
     // Per-(region,device) NVMe outstanding credits (multi-region)
     logic [7:0]                 credit_cnt [N_REGIONS][N_NVME];
+    // Response credit
+    logic [$clog2(NVME_N_OUTSTANDING*N_NVME+1)-1:0] rsp_cnt [N_REGIONS];
 `endif
 
     // Pipeline internal signals
     metaIntf #(.STYPE(nvme_info_req_t))    tbl_req       ();
     metaIntf #(.STYPE(nvme_info_rsp_t))    tbl_rsp       ();
-    metaIntf #(.STYPE(req_t))    cmd_parsed        ();
+    metaIntf #(.STYPE(nvme_req_t))         cmd_parsed    ();
     metaIntf #(.STYPE(nvme_prp_req_t))     prp_req       ();
     metaIntf #(.STYPE(nvme_prp_req_t))     prp_req_q     ();
     metaIntf #(.STYPE(nvme_prp_rsp_t))     prp_rsp       ();
@@ -132,7 +140,7 @@ module nvme_top (
     metaIntf #(.STYPE(update_tbl_t))       update_tbl_int();
     metaIntf #(.STYPE(nvme_perm_update_t)) perm_update   ();
     metaIntf #(.STYPE(cq_head_update_t))   cq_head_upd   ();
-    metaIntf #(.STYPE(req_t))              mmu_req_int   ();
+    metaIntf #(.STYPE(nvme_mmu_req_t))     mmu_req_int   ();
 
     metaIntf #(.STYPE(nvme_user_rsp_t))    user_rsp_pre  ();
     logic [15:0] cmd_error;
@@ -208,8 +216,8 @@ module nvme_top (
     // N_REGIONS -> 1
 `ifdef MULT_REGIONS
     // Per-region credit check + arbiter (fair admission across regions)
-    metaIntf #(.STYPE(req_t)) user_req_arb_pre ();
-    metaIntf #(.STYPE(req_t)) user_req_cred [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_req_t)) user_req_arb_pre ();
+    metaIntf #(.STYPE(nvme_req_t)) user_req_cred [N_REGIONS] ();
     logic [N_REGIONS_BITS-1:0] arb_id;
 
     for (genvar i = 0; i < N_REGIONS; i++) begin : gen_user_req_cred
@@ -220,9 +228,10 @@ module nvme_top (
             && nvme_pl_ready
 `endif
             ;
-        assign user_req_cred[i].valid  = s_nvme_user_req[i].valid && cred_ok;
+        wire rsp_ok = (rsp_cnt[i] < NVME_N_OUTSTANDING*N_NVME);
+        assign user_req_cred[i].valid  = s_nvme_user_req[i].valid && cred_ok && rsp_ok;
         assign user_req_cred[i].data   = s_nvme_user_req[i].data;
-        assign s_nvme_user_req[i].ready = user_req_cred[i].ready && cred_ok;
+        assign s_nvme_user_req[i].ready = user_req_cred[i].ready && cred_ok && rsp_ok;
     end
 
     nvme_credit_arbiter #(
@@ -258,7 +267,7 @@ module nvme_top (
 `endif
 
     // Completion/terminal-error drain handshakes (per region, per device)
-    logic [N_REGIONS-1:0]   cpl_pop, rsp_pop;
+    logic [N_REGIONS-1:0]   cpl_pop, rsp_pop, rsp_acc;
     logic [N_NVME_BITS-1:0] cpl_dev [N_REGIONS];
     logic [N_NVME_BITS-1:0] rsp_dev [N_REGIONS];
 
@@ -327,6 +336,7 @@ module nvme_top (
         assign rsp_pop[i] = rsp_out[i].valid && rsp_out[i].ready &&
                             (rsp_out[i].data.error[NVME_RSP_ERROR_BITS-1:0] != 0);
         assign rsp_dev[i] = rsp_out[i].data.dev_id;
+        assign rsp_acc[i] = rsp_out[i].valid && rsp_out[i].ready;
     end
     assign user_rsp_pre.ready = rsp_fin_rdy[rsp_region];
 
@@ -345,6 +355,19 @@ module nvme_top (
                         + ((grant_fire && (arb_id == r) && (user_req_arb.data.dev_id == d)) ? 1'b1 : 1'b0)
                         - ((cpl_pop[r] && (cpl_dev[r] == d)) ? 1'b1 : 1'b0)
                         - ((rsp_pop[r] && (rsp_dev[r] == d)) ? 1'b1 : 1'b0);
+        end
+    end
+
+    // Response credit
+    always_ff @(posedge aclk) begin
+        if (!aresetn) begin
+            for (int r = 0; r < N_REGIONS; r++) rsp_cnt[r] <= '0;
+        end
+        else begin
+            for (int r = 0; r < N_REGIONS; r++)
+                rsp_cnt[r] <= rsp_cnt[r]
+                    + ((grant_fire && (arb_id == r)) ? 1'b1 : 1'b0)
+                    - (rsp_acc[r] ? 1'b1 : 1'b0);
         end
     end
 `endif
@@ -406,7 +429,17 @@ module nvme_top (
         .s_nvme_mmu_rsp       (s_nvme_rd_rsp),
         .m_nvme_prp_write_req (prp_write_strm),
         .FPGA_BAR_BASE        (fpga_bar_base),
-        .FPGA_PRP_BAR_BASE    (fpga_prp_bar_base)
+        .FPGA_PRP_BAR_BASE    (fpga_prp_bar_base),
+        .CARD_WINDOW_EN       (card_window_en),
+`ifdef EN_NVME_HOST
+        .m_card_tbl_valid     (m_card_tbl_valid),
+        .m_card_tbl_idx       (m_card_tbl_idx),
+        .m_card_tbl_page      (m_card_tbl_page)
+`else
+        .m_card_tbl_valid     (),
+        .m_card_tbl_idx       (),
+        .m_card_tbl_page      ()
+`endif
     );
 
     // Stage 2: Combine cmd_dispatched + prp_rsp → SQE + doorbell
@@ -482,7 +515,8 @@ module nvme_top (
 `endif
         .m_update_tbl      (update_tbl),
         .m_perm_update     (perm_update),
-        .fpga_bar_base     (fpga_bar_base)
+        .fpga_bar_base     (fpga_bar_base),
+        .card_window_en    (card_window_en)
     );
 
     // SQ Doorbell Writer

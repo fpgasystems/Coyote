@@ -29,38 +29,62 @@
 import lynxTypes::*;
 
 /**
- * @brief   NVMe / bpss read request priority mux
- *
- * Merges NVMe MMU requests into region 0's bpss_rd_sq path for the shared
- * tlb_fsm. The NVMe source takes priority over the bpss read stream.
+ * @brief   Stream queue in distributed RAM, entries not reset
  */
-module nvme_mmu_arb (
-    input  logic    aclk,
-    input  logic    aresetn,
+module axi_stripe_nvme_buf #(
+    parameter type QTYPE = logic[63:0],
+    parameter integer QDEPTH = 32
+) (
+    input  logic        aclk,
+    input  logic        aresetn,
 
-    // NVMe MMU request (req_t, strm=STRM_NVME); priority source
-    metaIntf.s      s_nvme,
+    input  logic        val_snk,
+    output logic        rdy_snk,
+    input  QTYPE        data_snk,
 
-    // Bypass (bpss) read submission queue from the user region; lower priority
-    metaIntf.s      s_bpss,
-
-    // Merged stream forwarded into mmu_top's per-region bpss_rd_sq[0]
-    metaIntf.m      m_merged
+    output logic        val_src,
+    input  logic        rdy_src,
+    output QTYPE        data_src
 );
 
-always_comb begin
-    if (s_nvme.valid) begin
-        m_merged.valid = 1'b1;
-        m_merged.data  = s_nvme.data;
-        s_nvme.ready   = m_merged.ready;
-        s_bpss.ready   = 1'b0;
+localparam integer PNTR_BITS = $clog2(QDEPTH);
+
+(* ram_style = "distributed" *) logic [$bits(QTYPE)-1:0] mem [QDEPTH];
+
+logic [PNTR_BITS-1:0]   wr_pntr, rd_pntr;
+logic [PNTR_BITS:0]     n_entries;
+logic                   wr, rd;
+
+assign rdy_snk = (n_entries != QDEPTH);
+assign val_src = (n_entries != 0);
+
+assign wr = val_snk && rdy_snk;
+assign rd = val_src && rdy_src;
+
+always_ff @(posedge aclk) begin
+    if (wr)
+        mem[wr_pntr] <= data_snk;
+end
+
+always_ff @(posedge aclk) begin
+    if (!aresetn) begin
+        wr_pntr   <= '0;
+        rd_pntr   <= '0;
+        n_entries <= '0;
     end
     else begin
-        m_merged.valid = s_bpss.valid;
-        m_merged.data  = s_bpss.data;
-        s_bpss.ready   = m_merged.ready;
-        s_nvme.ready   = 1'b0;
+        if (wr)
+            wr_pntr <= wr_pntr + 1;
+        if (rd)
+            rd_pntr <= rd_pntr + 1;
+
+        if (wr && !rd)
+            n_entries <= n_entries + 1;
+        else if (rd && !wr)
+            n_entries <= n_entries - 1;
     end
 end
+
+assign data_src = mem[rd_pntr];
 
 endmodule

@@ -103,7 +103,7 @@ namespace coyote {
 // Claim an NVMe SSD, set up admin/I/O queues and allocate an LBA range for this region
 #define IOCTL_NVME_INIT                     _IOWR('F', 20, unsigned long)
 
-// Release the LBA range previously allocated to this region
+// Release this region's permission and LBA range on an NVMe device
 #define IOCTL_NVME_CLOSE                    _IOW('F', 21, unsigned long)
 
 // Test whether an NVMe device matching the given identifier is already registered to this region
@@ -314,8 +314,6 @@ constexpr auto const MAX_USER_ARGS = 32;
 constexpr unsigned long const STRM_CARD = 0;
 constexpr unsigned long const STRM_HOST = 1;
 constexpr unsigned long const STRM_RDMA = 2;
-constexpr unsigned long const STRM_TCP  = 3;
-constexpr unsigned long const STRM_NVME = 4;
 
 // Maximum number of NVMe SSDs that can be claimed by the FPGA; matches the driver-side MAX_NVME_DEVICES
 constexpr int const MAX_NVME_DEVICES = 16;
@@ -339,6 +337,7 @@ struct nvmeInitIoctl {
     uint64_t sq_doorbell_addr;
     uint64_t cq_doorbell_addr;
     uint32_t mdts;                          /**< Maximum data transfer size, bytes */
+    uint32_t queue_depth;                   /**< I/O queue entries (NVME_QUEUE_DEPTH) */
 } __attribute__((packed));
 
 // Default port for remote connections

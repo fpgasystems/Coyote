@@ -444,8 +444,8 @@ module shell_top (
     AXI4 axi_nvme_sq ();
     AXI4 axi_nvme_cq ();
     {% endif %}
-    {% if cnfg.en_mem or cnfg.en_nvme_pl %}
-    {% if cnfg.en_mem %}
+    {% if cnfg.en_nvme_card or cnfg.en_nvme_pl %}
+    {% if cnfg.en_nvme_card %}
     // NVMe card-memory traffic is routed to one dedicated HBM channel.
     {% else %}
     // Placeholder for design_plnvme's disabled card-memory DMA master.
@@ -494,6 +494,61 @@ module shell_top (
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
 
+{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+    // NVMe card window split (axi_main is on xclk)
+    AXI4 s_axi_main_r ();
+    AXI4 axi_main_ctrl ();
+    AXI4 axi_nvme_card_win ();
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    AXI4 axi_nvme_card_x ();
+    {% endif %}
+    logic                           nvme_card_tbl_valid;
+    logic [NVME_CARD_TBL_BITS-1:0]  nvme_card_tbl_idx;
+    logic [NVME_CARD_PAGE_BITS-1:0] nvme_card_tbl_page;
+
+    axi_reg_array #(.N_STAGES(1)) inst_main_reg (
+        .aclk(xclk),
+        .aresetn(xresetn),
+        .s_axi(s_axi_main),
+        .m_axi(s_axi_main_r)
+    );
+
+    nvme_card_split inst_nvme_card_split (
+        .aclk(xclk),
+        .aresetn(xresetn),
+        .s_axi(s_axi_main_r),
+        .m_axi_ctrl(axi_main_ctrl),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+        .m_axi_card(axi_nvme_card_x)
+    );
+
+    // Card window to aclk
+    nvme_card_ccross inst_nvme_card_ccross (
+        .xclk(xclk),
+        .xresetn(xresetn),
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(axi_nvme_card_x),
+        .m_axi(axi_nvme_card_win)
+    );
+    {% else %}
+        // aclk is xclk (cmake)
+        .m_axi_card(axi_nvme_card_win)
+    );
+    {% endif %}
+
+    // Card window to card memory
+    nvme_card_xlat inst_nvme_card_xlat (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .tbl_valid(nvme_card_tbl_valid),
+        .tbl_idx(nvme_card_tbl_idx),
+        .tbl_page(nvme_card_tbl_page),
+        .s_axi(axi_nvme_card_win),
+        .m_axi(axi_nvme_card_mem)
+    );
+
+{% endif %}
     shell_ctrl_cc inst_shell_ctrl_cc (
         .xclk(xclk),
         .xresetn(xresetn),
@@ -510,16 +565,17 @@ module shell_top (
         .axi_debug_hub(s_axi_debug_hub),
         {% endif %}
 
+{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+        .axi_main(axi_main_ctrl),
+{% else %}
         .axi_main(s_axi_main),
+{% endif %}
         .axi_cnfg(axi_cnfg),
         .axi_ctrl(axi_ctrl),
 {% if cnfg.en_nvme_host %}
         .axi_nvme_prp(axi_nvme_prp),
         .axi_nvme_sq(axi_nvme_sq),
         .axi_nvme_cq(axi_nvme_cq),
-    {% if cnfg.en_mem %}
-        .axi_card_mem(axi_nvme_card_mem),
-    {% endif %}
 {% endif %}
         .axim_ctrl(axim_ctrl) 
     );
@@ -841,7 +897,7 @@ module shell_top (
     always_comb axi_nvme_host.tie_off_s();
 {% endif %}
 
-{% if not cnfg.en_mem %}
+{% if not cnfg.en_nvme_card %}
     // Card-memory DMA is unavailable when EN_MEM=0, as in the HOST-NVMe flow.
     // Keep the BD port present but disconnected until card memory is enabled.
     always_comb axi_nvme_card_mem.tie_off_s();
@@ -1357,7 +1413,21 @@ module shell_top (
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
 
-{% if cnfg.en_nvme and cnfg.en_mem %}
+{% if cnfg.en_nvme_card and cnfg.nvme_num_mem_chan > 1 %}
+    // NVMe card memory channels
+    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_NUM_MEM_CHAN] ();
+
+    axi_stripe_nvme_multi #(.N_STAGES(N_REG_DYN_CARD_S0), .N_CHAN(NVME_NUM_MEM_CHAN)) inst_strp_nvme_card (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(axi_nvme_card_mem),
+        .m_axi(axi_nvme_mem)
+    );
+
+{% for i in range(0, cnfg.nvme_num_mem_chan) %}
+    `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_NUM_MEM_CHAN+{{ i }}])
+{% endfor %}
+{% elif cnfg.en_nvme_card %}
     // Keep the same HBM address mapping as Coyote's other memory paths while
     // using NVMe-safe AXI fragment and response bookkeeping.
     axi_stripe_nvme inst_strp_nvme_card (
@@ -2026,6 +2096,11 @@ module shell_top (
         .s_axi_nvme_prp(axi_nvme_prp),
         .s_axi_nvme_sq(axi_nvme_sq),
         .s_axi_nvme_cq(axi_nvme_cq),
+{% endif %}
+{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+        .m_nvme_card_tbl_valid(nvme_card_tbl_valid),
+        .m_nvme_card_tbl_idx(nvme_card_tbl_idx),
+        .m_nvme_card_tbl_page(nvme_card_tbl_page),
 {% endif %}
 {% if cnfg.en_nvme_pl %}
         .m_axi_nvme_mmio(axi_nvme_mmio),

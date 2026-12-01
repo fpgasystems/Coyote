@@ -47,10 +47,13 @@ void nvme_mgr_free(struct bus_driver_data *bd_data);
 /// Initialize NVMe access for a region; HOST uses BDF discovery, while PL consumes the block-design discovery registers
 long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req);
 
-/// Release the LBA range previously allocated to this region; tears down the device if no regions remain
+/// Revoke this region's permission for dev_id (all devices if dev_id >= MAX_NVME_DEVICES) and free its LBA range
 long vfpga_nvme_close(struct vfpga_dev *device, uint32_t dev_id);
 
-/// Test whether an NVMe device matching *req is already registered to this region; populates the output fields when found
+/// Check whether the NVMe device (bdf, nsid) is registered to this region and return its LBA range
 long vfpga_nvme_is_registered(struct vfpga_dev *device, struct nvme_init_ioctl *req);
+
+/// Close every NVMe device of this region, on the last release of the vFPGA device
+void vfpga_nvme_release_region(struct vfpga_dev *device);
 
 #endif // _COYOTE_NVME_H_

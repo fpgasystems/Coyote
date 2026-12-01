@@ -104,6 +104,12 @@ module design_dynamic_top #(
     AXI4.s                                      s_axi_nvme_prp,
     AXI4.s                                      s_axi_nvme_sq,
     AXI4.s                                      s_axi_nvme_cq,
+{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+    // NVMe card window page table writes
+    output logic                                m_nvme_card_tbl_valid,
+    output logic [NVME_CARD_TBL_BITS-1:0]       m_nvme_card_tbl_idx,
+    output logic [NVME_CARD_PAGE_BITS-1:0]      m_nvme_card_tbl_page,
+{% endif %}
 {% if cnfg.en_nvme_pl %}
     // PL-connected NVMe doorbell MMIO path and pipelined discovery result.
     AXI4.m                                      m_axi_nvme_mmio,
@@ -1260,12 +1266,55 @@ module design_dynamic_top #(
     // ================-----------------------------------------------------------------
 
     // User interfaces
-    metaIntf #(.STYPE(req_t))        nvme_req_user_ul [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_req_t))   nvme_req_user [N_REGIONS] ();
+    metaIntf #(.STYPE(logic [15:0])) nvme_rsp_user [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_cqe_t))   nvme_cpl_user [N_REGIONS] ();
+
+    // Clock crossing (if enabled)
+    metaIntf #(.STYPE(nvme_req_t))   nvme_req_user_s0 [N_REGIONS] ();
+    metaIntf #(.STYPE(logic [15:0])) nvme_rsp_user_s0 [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_cqe_t))   nvme_cpl_user_s0 [N_REGIONS] ();
+
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+{% if cnfg.en_uclk %}
+        meta_ccross #(.DATA_BITS($bits(nvme_req_t))) (.s_aclk(uclk), .s_aresetn(uresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_meta(nvme_req_user_s0[i]), .m_meta(nvme_req_user[i]));
+        meta_ccross #(.DATA_BITS(16)) (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(uclk), .m_aresetn(uresetn), .s_meta(nvme_rsp_user[i]), .m_meta(nvme_rsp_user_s0[i]));
+        meta_ccross #(.DATA_BITS($bits(nvme_cqe_t))) (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(uclk), .m_aresetn(uresetn), .s_meta(nvme_cpl_user[i]), .m_meta(nvme_cpl_user_s0[i]));
+{% else %}
+        `META_ASSIGN(nvme_req_user_s0[i], nvme_req_user[i])
+        `META_ASSIGN(nvme_rsp_user[i], nvme_rsp_user_s0[i])
+        `META_ASSIGN(nvme_cpl_user[i], nvme_cpl_user_s0[i])
+{% endif %}
+    end
+
+    // Slice
+    metaIntf #(.STYPE(nvme_req_t))   nvme_req_user_s1 [N_REGIONS] ();
+    metaIntf #(.STYPE(logic [15:0])) nvme_rsp_user_s1 [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_cqe_t))   nvme_cpl_user_s1 [N_REGIONS] ();
+
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+{% if cnfg.en_uclk %}
+        meta_reg_array #(.DATA_BITS($bits(nvme_req_t)), .N_STAGES(N_REG_DYN_HOST_S1)) (.aclk(uclk), .aresetn(uresetn), .s_meta(nvme_req_user_s1[i]), .m_meta(nvme_req_user_s0[i]));
+        meta_reg_array #(.DATA_BITS(16), .N_STAGES(N_REG_DYN_HOST_S1)) (.aclk(uclk), .aresetn(uresetn), .s_meta(nvme_rsp_user_s0[i]), .m_meta(nvme_rsp_user_s1[i]));
+        meta_reg_array #(.DATA_BITS($bits(nvme_cqe_t)), .N_STAGES(N_REG_DYN_HOST_S1)) (.aclk(uclk), .aresetn(uresetn), .s_meta(nvme_cpl_user_s0[i]), .m_meta(nvme_cpl_user_s1[i]));
+{% else %}
+        meta_reg_array #(.DATA_BITS($bits(nvme_req_t)), .N_STAGES(N_REG_DYN_HOST_S1)) (.aclk(aclk), .aresetn(aresetn), .s_meta(nvme_req_user_s1[i]), .m_meta(nvme_req_user_s0[i]));
+        meta_reg_array #(.DATA_BITS(16), .N_STAGES(N_REG_DYN_HOST_S1)) (.aclk(aclk), .aresetn(aresetn), .s_meta(nvme_rsp_user_s0[i]), .m_meta(nvme_rsp_user_s1[i]));
+        meta_reg_array #(.DATA_BITS($bits(nvme_cqe_t)), .N_STAGES(N_REG_DYN_HOST_S1)) (.aclk(aclk), .aresetn(aresetn), .s_meta(nvme_cpl_user_s0[i]), .m_meta(nvme_cpl_user_s1[i]));
+{% endif %}
+    end
+
+    // Decoupling
+    metaIntf #(.STYPE(nvme_req_t))   nvme_req_user_ul [N_REGIONS] ();
     metaIntf #(.STYPE(logic [15:0])) nvme_rsp_user_ul [N_REGIONS] ();
     metaIntf #(.STYPE(nvme_cqe_t))   nvme_cpl_user_ul [N_REGIONS] ();
 
-    // NVMe MMU request (req_t, strm=STRM_NVME) and response
-    metaIntf #(.STYPE(req_t))            nvme_mmu_req ();
+    meta_decoupler (.decouple(decouple_uclk), .s_meta(nvme_req_user_ul), .m_meta(nvme_req_user_s1));
+    meta_decoupler (.decouple(decouple_uclk), .s_meta(nvme_rsp_user_s1), .m_meta(nvme_rsp_user_ul));
+    meta_decoupler (.decouple(decouple_uclk), .s_meta(nvme_cpl_user_s1), .m_meta(nvme_cpl_user_ul));
+
+    // NVMe translations
+    metaIntf #(.STYPE(nvme_mmu_req_t))   nvme_mmu_req ();
     metaIntf #(.STYPE(nvme_mmu_rsp_t))   nvme_mmu_rsp ();
 
 {% if cnfg.en_nvme_host %}
@@ -1277,14 +1326,19 @@ module design_dynamic_top #(
     nvme_top inst_nvme_top (
         .aclk(aclk),
         .aresetn(aresetn),
-        .s_nvme_user_req(nvme_req_user_ul),
-        .m_nvme_user_rsp(nvme_rsp_user_ul),
-        .m_nvme_cpl(nvme_cpl_user_ul),
+        .s_nvme_user_req(nvme_req_user),
+        .m_nvme_user_rsp(nvme_rsp_user),
+        .m_nvme_cpl(nvme_cpl_user),
         .m_nvme_rd_sq(nvme_mmu_req),
         .s_nvme_rd_rsp(nvme_mmu_rsp),
 {% if cnfg.en_nvme_host %}
         .m_db_wr_req(nvme_db_wr_req),
         .m_db_wr_data(nvme_db_wr_data),
+{% if cnfg.en_nvme_card %}
+        .m_card_tbl_valid(m_nvme_card_tbl_valid),
+        .m_card_tbl_idx(m_nvme_card_tbl_idx),
+        .m_card_tbl_page(m_nvme_card_tbl_page),
+{% endif %}
 {% elif cnfg.en_nvme_pl %}
         .m_axi_nvme_mmio(m_axi_nvme_mmio),
         .nvme_pl_ready(nvme_pl_ready),
@@ -1322,47 +1376,6 @@ module design_dynamic_top #(
     // m_axi_nvme_mmio into design_plnvme's NVMe-endpoint BAR window. The fixed
     // queue/stride limitation is documented alongside the PL doorbell writer.
 {% endif %}
-
-{% if cnfg.mult_regions %}
-    // Multi-region: route each NVMe MMU request to its region's TLB (by vfid)
-    metaIntf #(.STYPE(req_t)) bpss_rd_sq_mmu  [N_REGIONS] ();
-    metaIntf #(.STYPE(req_t)) nvme_mmu_demux  [N_REGIONS] ();
-    logic [N_REGIONS_BITS-1:0]  nvme_mmu_vfid;
-    logic [N_REGIONS-1:0]       nvme_mmu_demux_rdy;
-
-    assign nvme_mmu_vfid = nvme_mmu_req.data.vfid[N_REGIONS_BITS-1:0];
-
-    for (genvar i = 0; i < N_REGIONS; i++) begin : gen_nvme_mmu_route
-        assign nvme_mmu_demux[i].valid = nvme_mmu_req.valid && (nvme_mmu_vfid == i);
-        assign nvme_mmu_demux[i].data  = nvme_mmu_req.data;
-        assign nvme_mmu_demux_rdy[i]   = nvme_mmu_demux[i].ready;
-
-        nvme_mmu_arb inst_nvme_mmu_arb (
-            .aclk     (aclk),
-            .aresetn  (aresetn),
-            .s_nvme   (nvme_mmu_demux[i]),
-            .s_bpss   (bpss_rd_sq[i]),
-            .m_merged (bpss_rd_sq_mmu[i])
-        );
-    end
-
-    always_comb begin
-        nvme_mmu_req.ready = 1'b0;
-        for (int i = 0; i < N_REGIONS; i++)
-            if (nvme_mmu_vfid == i) nvme_mmu_req.ready = nvme_mmu_demux_rdy[i];
-    end
-{% else %}
-    // Single region: NVMe MMU requests merge directly into region 0's bpss read path.
-    metaIntf #(.STYPE(req_t)) bpss_rd_sq_mmu [N_REGIONS] ();
-
-    nvme_mmu_arb inst_nvme_mmu_arb (
-        .aclk     (aclk),
-        .aresetn  (aresetn),
-        .s_nvme   (nvme_mmu_req),
-        .s_bpss   (bpss_rd_sq[0]),
-        .m_merged (bpss_rd_sq_mmu[0])
-    );
-{% endif %}
 {% endif %}
 
     // Dynamic management
@@ -1388,11 +1401,7 @@ module design_dynamic_top #(
 {% if cnfg.en_net %}
         .m_host_sq_remote(host_sq_remote),
 {% endif %}
-{% if cnfg.en_nvme %}
-        .s_bpss_rd_sq(bpss_rd_sq_mmu),
-{% else %}
         .s_bpss_rd_sq(bpss_rd_sq),
-{% endif %}
         .s_bpss_wr_sq(bpss_wr_sq),
         .m_bpss_rd_cq(bpss_rd_cq),
         .m_bpss_wr_cq(bpss_wr_cq),
@@ -1430,6 +1439,7 @@ module design_dynamic_top #(
         .m_wback(m_wback),
 {% endif %}
 {% if cnfg.en_nvme %}
+        .s_nvme_rd_sq(nvme_mmu_req),
         .m_nvme_rd_rsp(nvme_mmu_rsp),
 {% endif %}
         .usr_irq(m_usr_irq)

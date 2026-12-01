@@ -1224,11 +1224,6 @@ assign host_req.data.req_1.len          = slv_reg[CTRL_REG][CTRL_LEN_OFFS+:LEN_B
 assign host_req.data.req_1.offs         = 0;
 assign host_req.data.req_1.sid          = 0;
 assign host_req.data.req_1.rsrvd        = 0;
-// NVMe request is not handled here
-assign host_req.data.req_1.naddr        = 0;
-assign host_req.data.req_1.dev_id       = 0;
-assign host_req.data.req_1.nsid         = 0;
-assign host_req.data.req_1.writeRead    = 0;
 
 assign host_req.data.req_2.opcode       = slv_reg[CTRL_REG_2][CTRL_OPCODE_OFFS+:OPCODE_BITS];
 assign host_req.data.req_2.strm         = slv_reg[CTRL_REG_2][CTRL_STRM_OFFS+:STRM_BITS];
@@ -1243,11 +1238,6 @@ assign host_req.data.req_2.len          = slv_reg[CTRL_REG_2][CTRL_LEN_OFFS+:LEN
 assign host_req.data.req_2.offs         = 0;
 assign host_req.data.req_2.sid          = 0;
 assign host_req.data.req_2.rsrvd        = 0;
-// NVMe request is not handled here
-assign host_req.data.req_2.naddr        = 0;
-assign host_req.data.req_2.dev_id       = 0;
-assign host_req.data.req_2.nsid         = 0;
-assign host_req.data.req_2.writeRead    = 0;
 
 assign host_req.valid = local_post || remote_post;
 
@@ -1324,8 +1314,7 @@ end
 assign host_req.ready = 1'b1;
 
 `ifdef EN_STRM
-// Command queues
-axis_data_fifo_req_384_used inst_cmd_queue (
+axis_data_fifo_req_256_used inst_cmd_queue_host (
   .s_axis_aresetn(aresetn),
   .s_axis_aclk(aclk),
   .s_axis_tvalid(host_req_host.valid),
