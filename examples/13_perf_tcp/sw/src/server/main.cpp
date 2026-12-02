@@ -36,7 +36,7 @@
 #define DEFAULT_VFPGA_ID 0
 
 // Ctrl+C (SIGINT) or SIGTERM end the server loop, so the port is released before exiting; killing the process
-// without this would leave the port listened on in the TCP stack (it is not released when a process dies)
+// without this would leave the port listened on in the TCP stack
 static volatile std::sig_atomic_t stop_requested = 0;
 static void requestStop(int) { stop_requested = 1; }
 
@@ -53,8 +53,6 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Listen port: " << port << std::endl;
 
-    // Signal handlers first, so that Ctrl+C during listenTcp does not kill the process while it holds the
-    // vFPGA's connection management lock
     std::signal(SIGINT, requestStop);
     std::signal(SIGTERM, requestStop);
 

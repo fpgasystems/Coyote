@@ -141,10 +141,6 @@ protected:
 	/// Inter-process vFPGA lock, see lock() and unlock() functions for more details
 	boost::interprocess::named_mutex vlock;
 
-	/// Inter-process lock of the vFPGA's connection management registers (TCP listen/open, RDMA QP context), which
-	/// are shared by all threads of the vFPGA; held from writing a request until it has been completed
-	boost::interprocess::named_mutex mgmt_lock;
-
 	/// Set to true if the vFPGA lock is acquired by this cThread; used to release the lock in the destructor
 	bool lock_acquired = { false };
 	
@@ -234,11 +230,8 @@ protected:
 	/// Writes a TCP request register
 	void writeTcpReg(CnfgLegRegs reg_leg, CnfgAvxRegs reg_avx, uint64_t val);
 
-	/// Closes a TCP session once the previous close was accepted; mgmt_lock must be held
+	/// Closes a TCP session once the previous close was accepted; the management lock must be held
 	void closeTcpSession(uint16_t session_id);
-
-	/// Takes mgmt_lock, waiting at most TCP_MGMT_TIMEOUT_MS; throws if it is held longer (e.g. left by a killed process)
-	boost::interprocess::scoped_lock<boost::interprocess::named_mutex> lockMgmt();
 	
 
 	/**
@@ -417,9 +410,9 @@ protected:
 	/**
 	 * @brief Tell the TCP stack to listen on a port.
 	 *
-	 * Under mgmt_lock, waits until no earlier listen request is outstanding, writes the port to TCP_OPEN_PORT_REG
-	 * and polls TCP_OPEN_PORT_STAT_REG until the TCP stack answers. Throws if the port is rejected, on timeout,
-	 * or if mgmt_lock cannot be taken within TCP_MGMT_TIMEOUT_MS.
+	 * Under the vFPGA's management lock, waits until no earlier listen request is outstanding, writes the port to
+	 * TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG until the TCP stack answers. Throws if the port is
+	 * rejected or on timeout.
 	 *
 	 * @param port TCP port number to listen on
 	 * @param timeout_ms Time to wait for the TCP stack's answer; on timeout an error is printed and an exception thrown
@@ -441,10 +434,10 @@ protected:
 	/**
 	 * @brief Open an outbound TCP connection and return the session ID.
 	 *
-	 * Under mgmt_lock, writes {port[15:0], ip_addr[31:0]} to TCP_OPEN_CONN_REG, then polls
+	 * Under the vFPGA's management lock, writes {port[15:0], ip_addr[31:0]} to TCP_OPEN_CONN_REG, then polls
 	 * TCP_OPEN_CONN_STAT_REG until the TCP stack returns a session ID. If an open of an earlier call that
 	 * timed out is still outstanding, it first waits for its answer and closes that session.
-	 * Throws if the shell has no TCP or if mgmt_lock cannot be taken within TCP_MGMT_TIMEOUT_MS.
+	 * Throws if the shell has no TCP.
 	 * The caller passes the returned session ID to the vFPGA user logic
 	 * (e.g. via a CSR register), which uses it as req_t.sid in its sq_wr requests.
 	 *
@@ -459,9 +452,9 @@ protected:
 	/**
 	 * @brief Close an open TCP connection.
 	 *
-	 * Under mgmt_lock, waits until the previous close was accepted (busy bit of TCP_CLOSE_CONN_REG), then writes
-	 * the session ID to TCP_CLOSE_CONN_REG. Does not wait for the teardown itself. Throws if the shell has no TCP,
-	 * if the previous close is not accepted or if mgmt_lock cannot be taken within TCP_MGMT_TIMEOUT_MS.
+	 * Under the vFPGA's management lock, waits until the previous close was accepted (busy bit of
+	 * TCP_CLOSE_CONN_REG), then writes the session ID to TCP_CLOSE_CONN_REG. Does not wait for the teardown itself.
+	 * Throws if the shell has no TCP or if the previous close is not accepted.
 	 *
 	 * @param session_id Session ID returned by a prior openConnTcp call
 	 */

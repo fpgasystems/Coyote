@@ -26,8 +26,6 @@
 
 #include <coyote/cThread.hpp>
 
-#include <boost/date_time/posix_time/posix_time_types.hpp>
-
 #include <chrono>
 #include <string>
 #include <random>
@@ -38,6 +36,7 @@
 #include <netdb.h>
 #include <syslog.h>
 
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 #include <sys/epoll.h>
@@ -121,10 +120,28 @@ int eventHandler(int fd, int efd, int terminate_efd, std::function<void(int)> ui
 
 static unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
 
+// Lock of the vFPGA's connection management registers (TCP listen/open/close, RDMA QP context), shared by all
+// threads of the vFPGA: flock() on the vFPGA's file, which the kernel also releases if the holder dies
+namespace {
+class MgmtLock {
+public:
+    explicit MgmtLock(int fd) : fd(fd) {
+        while (flock(fd, LOCK_EX) == -1) {
+            if (errno != EINTR)
+                throw std::runtime_error("ERROR: cThread: could not take the connection management lock: " + std::string(strerror(errno)));
+        }
+    }
+    ~MgmtLock() { flock(fd, LOCK_UN); }
+    MgmtLock(const MgmtLock&) = delete;
+    MgmtLock& operator=(const MgmtLock&) = delete;
+private:
+    int fd;
+};
+}
+
 cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(int)> uisr):
   hpid(hpid), vfid(vfid),
   vlock(boost::interprocess::open_or_create, ("mutex_dev_" + std::to_string(device) + "_vfpa_" + std::to_string(vfid)).c_str()),
-  mgmt_lock(boost::interprocess::open_or_create, ("mutex_dev_" + std::to_string(device) + "_vfpa_" + std::to_string(vfid) + "_mgmt").c_str()),
   additional_state(nullptr) {
 	DBG1("cThread: opening vFPGA " << vfid << ", hpid " << hpid);
 
@@ -267,18 +284,24 @@ void cThread::releaseResources() noexcept {
 
     // Stop listening and close any TCP sessions left open by this thread (must happen before the cnfg registers are unmapped)
     if (fcnfg.en_tcp) {
-        try {
-            for (uint16_t port : tcp_ports) {
+        // Each port and session separately, so that one failure does not leave the others open
+        for (uint16_t port : tcp_ports) {
+            try {
                 tcpPortReq(port | TCP_STOP_LISTEN_BIT, TCP_MGMT_TIMEOUT_MS);
-            }
-            tcp_ports.clear();
+            } catch(const std::exception& e) {
+                std::cerr << "ERROR: releaseResources could not stop listening on port " << port << ": " << e.what() << std::endl;
+            } catch (...) {}
+        }
+        tcp_ports.clear();
 
-            while (!tcp_sessions.empty()) {
-                closeConnTcp(*tcp_sessions.begin());
-            }
-        } catch(const std::exception& e) {
-            std::cerr << "ERROR: releaseResources TCP cleanup failed: " << e.what() << std::endl;
-        } catch (...) {}
+        for (uint16_t sid : std::vector<uint16_t>(tcp_sessions.begin(), tcp_sessions.end())) {
+            try {
+                closeConnTcp(sid);
+            } catch(const std::exception& e) {
+                std::cerr << "ERROR: releaseResources could not close TCP session " << sid << ": " << e.what() << std::endl;
+            } catch (...) {}
+        }
+        tcp_sessions.clear();
     }
 
 	munmapFpga();
@@ -1171,7 +1194,7 @@ void cThread::writeQpContext(uint32_t port) {
 
     uint64_t offs[3];
     if (fcnfg.en_rdma) {
-        auto guard = lockMgmt();
+        MgmtLock guard(fd);
 
         // Derive register values from QP number, rkey, PSN and virtual address 
         offs[0] = ((static_cast<uint64_t>(qpair->local.qpn) & 0xffffff) << QP_CONTEXT_QPN_OFFS) |
@@ -1484,16 +1507,6 @@ void cThread::stopListenTcp(uint16_t port, uint32_t timeout_ms) {
         throw std::runtime_error("ERROR: cThread::stopListenTcp() port not listened on by this vFPGA");
 }
 
-boost::interprocess::scoped_lock<boost::interprocess::named_mutex> cThread::lockMgmt() {
-    auto deadline = boost::posix_time::microsec_clock::universal_time() + boost::posix_time::milliseconds(TCP_MGMT_TIMEOUT_MS);
-    boost::interprocess::scoped_lock<boost::interprocess::named_mutex> guard(mgmt_lock, deadline);
-    if (!guard.owns())
-        throw std::runtime_error("ERROR: cThread: connection management lock of vFPGA " + std::to_string(vfid) + " held for more than " +
-                                 std::to_string(TCP_MGMT_TIMEOUT_MS) + " ms; if no other process uses this vFPGA, it was left by a " +
-                                 "killed process: remove /dev/shm/*_vfpa_" + std::to_string(vfid) + "_mgmt");
-    return guard;
-}
-
 bool cThread::pollTcpStat(CnfgLegRegs reg_leg, [[maybe_unused]] CnfgAvxRegs reg_avx, uint64_t busy, uint32_t timeout_ms, uint64_t &stat) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     do {
@@ -1524,7 +1537,7 @@ void cThread::writeTcpReg(CnfgLegRegs reg_leg, [[maybe_unused]] CnfgAvxRegs reg_
 
 // A listen or open request is written only when no request is outstanding (busy clear), so the next answer is its own
 int cThread::tcpPortReq(uint16_t req, uint32_t timeout_ms) {
-    auto guard = lockMgmt();
+    MgmtLock guard(fd);
 
     uint64_t stat = 0;
     if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_PORT_STAT_REG, CnfgAvxRegs::TCP_OPEN_PORT_STAT_REG, TCP_PORT_STAT_BUSY, timeout_ms, stat)) {
@@ -1547,7 +1560,7 @@ int32_t cThread::openConnTcp(uint32_t ip_addr, uint16_t port, uint32_t timeout_m
     if (!fcnfg.en_tcp)
         throw std::runtime_error("ERROR: cThread::openConnTcp() called but shell not synthesised with TCP support");
 
-    auto guard = lockMgmt();
+    MgmtLock guard(fd);
 
     // An open of an earlier call that timed out may still be outstanding: wait for its answer and close its session
     uint64_t stat = 0;
@@ -1593,7 +1606,7 @@ void cThread::closeConnTcp(uint16_t session_id) {
     if (!fcnfg.en_tcp)
         throw std::runtime_error("ERROR: cThread::closeConnTcp() called but shell not synthesised with TCP support");
 
-    auto guard = lockMgmt();
+    MgmtLock guard(fd);
     closeTcpSession(session_id);
     tcp_sessions.erase(session_id);
 }
