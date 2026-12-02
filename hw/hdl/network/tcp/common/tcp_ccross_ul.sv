@@ -32,11 +32,10 @@ import lynxTypes::*;
 `include "lynx_macros.svh"
 
 /**
- * @brief   TCP clock crossing (network/aclk <-> user/uclk), data path only
+ * @brief   TCP clock crossing (network/aclk <-> user/uclk) of the TX and RX data streams
  *
- * The TCP management interfaces (listen, open, close) are NOT part of this crossing: they are driven by the MMU
- * (cnfg_slave) and stay in the aclk domain. RX data comes from tcp_rx with tid = dest; the descriptors
- * (rq_wr, sq_rd, cq_rd, sq_wr, cq_wr) use the generic meta crossings.
+ * RX data comes from tcp_rx with tid = dest; the descriptors (rq_wr, sq_rd, cq_rd, sq_wr, cq_wr) use the generic
+ * meta crossings.
  *
  */
 module tcp_ccross_ul (

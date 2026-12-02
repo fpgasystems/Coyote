@@ -32,8 +32,7 @@ import lynxTypes::*;
 /**
  * @brief   TCP slice array
  *
- * TCP slicing (user side, data path only). The TCP management interfaces (listen, open, close) are
- * not routed through here; they stay in the aclk domain between the MMU and the port/connection tables.
+ * Register slices of the TCP TX and RX data streams on the user side.
  *
  */
 module tcp_slice_array_ul #(

@@ -34,8 +34,7 @@ import lynxTypes::*;
  * Every data notification is read out of the TOE's shared FIFO at once, into its owner's data FIFO and,
  * with the last beat, a {len, sid} entry. The TOE admits segments only against the owner's credit (the queue
  * size in beats), so the queue always has room. Segments of an unknown owner (>= N_REGIONS) are discarded.
- * Credit is returned as beats leave the data FIFOs or are discarded. The rules for sq_rd are in
- * docs/agents/services/network.md.
+ * Credit is returned as beats leave the data FIFOs or are discarded.
  */
 module tcp_rx #(
     parameter integer ROUTE_QDEPTH = 32

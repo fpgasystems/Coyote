@@ -36,7 +36,7 @@ import lynxTypes::*;
  * space the TOE reported, and the round robin moves on. Each sent or dropped part goes into the send queue; the
  * data FSM moves its beats with its own tlast and tkeep, so the next meta overlaps the previous data. A completion
  * (last = 1) follows the chunk's last beat into the vFPGA's completion queue; a vFPGA is only picked while that
- * queue has room for all its completions in flight. The rules for sq_wr are in docs/agents/services/network.md.
+ * queue has room for all its completions in flight.
  */
 module tcp_tx #(
     parameter integer CQ_DEPTH   = 8,
