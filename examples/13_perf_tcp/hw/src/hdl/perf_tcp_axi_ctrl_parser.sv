@@ -78,6 +78,19 @@ logic [N_REGS-1:0][AXIL_DATA_BITS-1:0] ctrl_reg;
 logic ctrl_reg_rden;
 logic ctrl_reg_wren;
 
+// AXI Lite signals
+logic [AXI_ADDR_BITS-1:0] axi_awaddr;
+logic axi_awready;
+logic [AXI_ADDR_BITS-1:0] axi_araddr;
+logic axi_arready;
+logic [1:0] axi_bresp;
+logic axi_bvalid;
+logic axi_wready;
+logic [AXIL_DATA_BITS-1:0] axi_rdata;
+logic [1:0] axi_rresp;
+logic axi_rvalid;
+logic aw_en;
+
 /////////////////////////////////////
 //         REGISTER MAP           //
 ///////////////////////////////////
@@ -115,22 +128,6 @@ end
 
 assign sess_id_valid = sess_id_pending;
 assign sess_id_data  = sess_id_pending_data;
-
-/////////////////////////////////////
-//          REGISTERS             //
-///////////////////////////////////
-logic [AXI_ADDR_BITS-1:0] axi_awaddr;
-logic axi_awready;
-logic [AXI_ADDR_BITS-1:0] axi_araddr;
-logic axi_arready;
-logic [1:0] axi_bresp;
-logic axi_bvalid;
-logic axi_wready;
-logic [AXIL_DATA_BITS-1:0] axi_rdata;
-logic [1:0] axi_rresp;
-logic axi_rvalid;
-logic aw_en;
-
 
 /////////////////////////////////////
 //         WRITE PROCESS          //
