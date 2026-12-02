@@ -298,8 +298,6 @@
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote10CoyoteOper17REMOTE_RDMA_WRITEE">coyote::CoyoteOper::REMOTE_RDMA_WRITE (C++ enumerator)</a>
 </li>
-      <li><a href="api/sw.html#_CPPv4N6coyote10CoyoteOper15REMOTE_TCP_SENDE">coyote::CoyoteOper::REMOTE_TCP_SEND (C++ enumerator)</a>
-</li>
       <li><a href="api/sw.html#_CPPv4N6coyote6cRcnfgE">coyote::cRcnfg (C++ class)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote6cRcnfg6cRcnfgEj">coyote::cRcnfg::cRcnfg (C++ function)</a>
@@ -406,14 +404,14 @@
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote8cService11getInstanceENSt6stringEb7int32_t8uint32_tb8uint16_t">coyote::cService::getInstance (C++ function)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/sw.html#_CPPv4N6coyote8cService10initDaemonEv">coyote::cService::initDaemon (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote8cService10initSocketEv">coyote::cService::initSocket (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote8cService10is_runningE">coyote::cService::is_running (C++ member)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="api/sw.html#_CPPv4N6coyote8cService4portE">coyote::cService::port (C++ member)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote8cService15processRequestsEi">coyote::cService::processRequests (C++ function)</a>
@@ -498,6 +496,10 @@
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread9closeConnEv">coyote::cThread::closeConn (C++ function)</a>
 </li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread12closeConnTcpE8uint16_t">coyote::cThread::closeConnTcp (C++ function)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread15closeTcpSessionE8uint16_t">coyote::cThread::closeTcpSession (C++ function)</a>
+</li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread7cmd_cntE">coyote::cThread::cmd_cnt (C++ member)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread8cnfg_regE">coyote::cThread::cnfg_reg (C++ member)</a>
@@ -544,9 +546,11 @@
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread8initRDMAE8uint64_t8uint16_tPKcPv">coyote::cThread::initRDMA (C++ function)</a>
 </li>
-      <li><a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper5tcpSgb">coyote::cThread::invoke (C++ function)</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper6rdmaSgb">[1]</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper6syncSg">[2]</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper7localSg7localSgb">[3]</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper7localSgb">[4]</a>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper6rdmaSgb">coyote::cThread::invoke (C++ function)</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper6syncSg">[1]</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper7localSg7localSgb">[2]</a>, <a href="api/sw.html#_CPPv4N6coyote7cThread6invokeE10CoyoteOper7localSgb">[3]</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread12is_connectedE">coyote::cThread::is_connected (C++ member)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread9listenTcpE8uint16_t8uint32_t">coyote::cThread::listenTcp (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4NK6coyote7cThread13localCmdQueueE8uint64_t">coyote::cThread::localCmdQueue (C++ function)</a>
 </li>
@@ -559,6 +563,10 @@
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread8mmapFpgaEv">coyote::cThread::mmapFpga (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread10munmapFpgaEv">coyote::cThread::munmapFpga (C++ function)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread11openConnTcpE8uint32_t8uint16_t8uint32_t">coyote::cThread::openConnTcp (C++ function)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread11pollTcpStatE11CnfgLegRegs11CnfgAvxRegs8uint64_t8uint32_tR8uint64_t">coyote::cThread::pollTcpStat (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread7postCmdE8uint64_t8uint64_t8uint64_t8uint64_t">coyote::cThread::postCmd (C++ function)</a>
 </li>
@@ -580,6 +588,14 @@
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread6sockfdE">coyote::cThread::sockfd (C++ member)</a>
 </li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread13stopListenTcpE8uint16_t8uint32_t">coyote::cThread::stopListenTcp (C++ function)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread9tcp_portsE">coyote::cThread::tcp_ports (C++ member)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread12tcp_sessionsE">coyote::cThread::tcp_sessions (C++ member)</a>
+</li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread10tcpPortReqE8uint16_t8uint32_t">coyote::cThread::tcpPortReq (C++ function)</a>
+</li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread13terminate_efdE">coyote::cThread::terminate_efd (C++ member)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread6unlockEv">coyote::cThread::unlock (C++ function)</a>
@@ -596,6 +612,8 @@
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThread14writeQpContextE8uint32_t">coyote::cThread::writeQpContext (C++ function)</a>
 </li>
+      <li><a href="api/sw.html#_CPPv4N6coyote7cThread11writeTcpRegE11CnfgLegRegs11CnfgAvxRegs8uint64_t">coyote::cThread::writeTcpReg (C++ function)</a>
+</li>
       <li><a href="api/sw.html#_CPPv4N6coyote7cThreadD0Ev">coyote::cThread::~cThread (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote11isLocalReadE10CoyoteOper">coyote::isLocalRead (C++ function)</a>
@@ -609,8 +627,6 @@
       <li><a href="api/sw.html#_CPPv4N6coyote12isRemoteReadE10CoyoteOper">coyote::isRemoteRead (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote12isRemoteSendE10CoyoteOper">coyote::isRemoteSend (C++ function)</a>
-</li>
-      <li><a href="api/sw.html#_CPPv4N6coyote11isRemoteTcpE10CoyoteOper">coyote::isRemoteTcp (C++ function)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote13isRemoteWriteE10CoyoteOper">coyote::isRemoteWrite (C++ function)</a>
 </li>
@@ -645,14 +661,6 @@
       <li><a href="api/sw.html#_CPPv4N6coyote6syncSg4addrE">coyote::syncSg::addr (C++ member)</a>
 </li>
       <li><a href="api/sw.html#_CPPv4N6coyote6syncSg3lenE">coyote::syncSg::len (C++ member)</a>
-</li>
-      <li><a href="api/sw.html#_CPPv4N6coyote5tcpSgE">coyote::tcpSg (C++ struct)</a>
-</li>
-      <li><a href="api/sw.html#_CPPv4N6coyote5tcpSg4destE">coyote::tcpSg::dest (C++ member)</a>
-</li>
-      <li><a href="api/sw.html#_CPPv4N6coyote5tcpSg3lenE">coyote::tcpSg::len (C++ member)</a>
-</li>
-      <li><a href="api/sw.html#_CPPv4N6coyote5tcpSg6streamE">coyote::tcpSg::stream (C++ member)</a>
 </li>
       <li><a href="api/driver.html#_CPPv418create_sysfs_entryP15bus_driver_data">create_sysfs_entry (C++ function)</a>
 </li>

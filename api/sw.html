@@ -236,6 +236,10 @@
 <li class="toctree-l2"><a class="reference internal" href="#_CPPv4N6coyote7cThreadE"><code class="docutils literal notranslate"><span class="pre">coyote::cThread</span></code></a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread11doArpLookupE8uint32_t"><code class="docutils literal notranslate"><span class="pre">doArpLookup()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread14writeQpContextE8uint32_t"><code class="docutils literal notranslate"><span class="pre">writeQpContext()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread10tcpPortReqE8uint16_t8uint32_t"><code class="docutils literal notranslate"><span class="pre">tcpPortReq()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread11pollTcpStatE11CnfgLegRegs11CnfgAvxRegs8uint64_t8uint32_tR8uint64_t"><code class="docutils literal notranslate"><span class="pre">pollTcpStat()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread11writeTcpRegE11CnfgLegRegs11CnfgAvxRegs8uint64_t"><code class="docutils literal notranslate"><span class="pre">writeTcpReg()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread15closeTcpSessionE8uint16_t"><code class="docutils literal notranslate"><span class="pre">closeTcpSession()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread7cThreadE7int32_t5pid_t8uint32_tNSt8functionIFviEEE"><code class="docutils literal notranslate"><span class="pre">cThread()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThreadD0Ev"><code class="docutils literal notranslate"><span class="pre">~cThread()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread7userMapEPv8uint64_t7int32_tb"><code class="docutils literal notranslate"><span class="pre">userMap()</span></code></a></li>
@@ -248,12 +252,15 @@
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6invokeE10CoyoteOper7localSgb"><code class="docutils literal notranslate"><span class="pre">invoke()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6invokeE10CoyoteOper7localSg7localSgb"><code class="docutils literal notranslate"><span class="pre">invoke()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6invokeE10CoyoteOper6rdmaSgb"><code class="docutils literal notranslate"><span class="pre">invoke()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6invokeE10CoyoteOper5tcpSgb"><code class="docutils literal notranslate"><span class="pre">invoke()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4NK6coyote7cThread14checkCompletedE10CoyoteOper"><code class="docutils literal notranslate"><span class="pre">checkCompleted()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread14clearCompletedEv"><code class="docutils literal notranslate"><span class="pre">clearCompleted()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread8connSyncEb"><code class="docutils literal notranslate"><span class="pre">connSync()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread8initRDMAE8uint64_t8uint16_tPKcPv"><code class="docutils literal notranslate"><span class="pre">initRDMA()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread9closeConnEv"><code class="docutils literal notranslate"><span class="pre">closeConn()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread9listenTcpE8uint16_t8uint32_t"><code class="docutils literal notranslate"><span class="pre">listenTcp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread13stopListenTcpE8uint16_t8uint32_t"><code class="docutils literal notranslate"><span class="pre">stopListenTcp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread11openConnTcpE8uint32_t8uint16_t8uint32_t"><code class="docutils literal notranslate"><span class="pre">openConnTcp()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread12closeConnTcpE8uint16_t"><code class="docutils literal notranslate"><span class="pre">closeConnTcp()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread4lockEv"><code class="docutils literal notranslate"><span class="pre">lock()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6unlockEv"><code class="docutils literal notranslate"><span class="pre">unlock()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4NK6coyote7cThread7getVfidEv"><code class="docutils literal notranslate"><span class="pre">getVfid()</span></code></a></li>
@@ -285,6 +292,8 @@
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread5wbackE"><code class="docutils literal notranslate"><span class="pre">wback</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread12mapped_pagesE"><code class="docutils literal notranslate"><span class="pre">mapped_pages</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread14gpu_dmabuf_fdsE"><code class="docutils literal notranslate"><span class="pre">gpu_dmabuf_fds</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread12tcp_sessionsE"><code class="docutils literal notranslate"><span class="pre">tcp_sessions</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread9tcp_portsE"><code class="docutils literal notranslate"><span class="pre">tcp_ports</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6connfdE"><code class="docutils literal notranslate"><span class="pre">connfd</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread6sockfdE"><code class="docutils literal notranslate"><span class="pre">sockfd</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote7cThread12is_connectedE"><code class="docutils literal notranslate"><span class="pre">is_connected</span></code></a></li>
@@ -315,12 +324,6 @@
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote6syncSg3lenE"><code class="docutils literal notranslate"><span class="pre">len</span></code></a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="#_CPPv4N6coyote5tcpSgE"><code class="docutils literal notranslate"><span class="pre">coyote::tcpSg</span></code></a><ul>
-<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote5tcpSg6streamE"><code class="docutils literal notranslate"><span class="pre">stream</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote5tcpSg4destE"><code class="docutils literal notranslate"><span class="pre">dest</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote5tcpSg3lenE"><code class="docutils literal notranslate"><span class="pre">len</span></code></a></li>
-</ul>
-</li>
 <li class="toctree-l2"><a class="reference internal" href="#_CPPv46coyote"><code class="docutils literal notranslate"><span class="pre">coyote</span></code></a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote11bitstream_tE"><code class="docutils literal notranslate"><span class="pre">bitstream_t</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOperE"><code class="docutils literal notranslate"><span class="pre">CoyoteOper</span></code></a><ul>
@@ -333,7 +336,6 @@
 <li class="toctree-l4"><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOper16REMOTE_RDMA_READE"><code class="docutils literal notranslate"><span class="pre">REMOTE_RDMA_READ</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOper17REMOTE_RDMA_WRITEE"><code class="docutils literal notranslate"><span class="pre">REMOTE_RDMA_WRITE</span></code></a></li>
 <li class="toctree-l4"><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOper16REMOTE_RDMA_SENDE"><code class="docutils literal notranslate"><span class="pre">REMOTE_RDMA_SEND</span></code></a></li>
-<li class="toctree-l4"><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOper15REMOTE_TCP_SENDE"><code class="docutils literal notranslate"><span class="pre">REMOTE_TCP_SEND</span></code></a></li>
 </ul>
 </li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote15CoyoteAllocTypeE"><code class="docutils literal notranslate"><span class="pre">CoyoteAllocType</span></code></a><ul>
@@ -352,7 +354,6 @@
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote13isRemoteWriteE10CoyoteOper"><code class="docutils literal notranslate"><span class="pre">isRemoteWrite()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote12isRemoteSendE10CoyoteOper"><code class="docutils literal notranslate"><span class="pre">isRemoteSend()</span></code></a></li>
 <li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote19isRemoteWriteOrSendE10CoyoteOper"><code class="docutils literal notranslate"><span class="pre">isRemoteWriteOrSend()</span></code></a></li>
-<li class="toctree-l3"><a class="reference internal" href="#_CPPv4N6coyote11isRemoteTcpE10CoyoteOper"><code class="docutils literal notranslate"><span class="pre">isRemoteTcp()</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1789,6 +1790,55 @@ TODO:<ul class="simple">
 </dd></dl>
 
 <dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread10tcpPortReqE8uint16_t8uint32_t">
+<span id="_CPPv3N6coyote7cThread10tcpPortReqE8uint16_t8uint32_t"></span><span id="_CPPv2N6coyote7cThread10tcpPortReqE8uint16_t8uint32_t"></span><span id="coyote::cThread::tcpPortReq__uint16_t.uint32_t"></span><span class="target" id="classcoyote_1_1cThread_1ac1e712bdf491885f146022263bb66497"></span><span class="kt"><span class="pre">int</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">tcpPortReq</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">uint16_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">req</span></span>, <span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">timeout_ms</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread10tcpPortReqE8uint16_t8uint32_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Sends a listen request (port, or port with TCP_STOP_LISTEN_BIT set) and waits for the answer. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>req</strong> – Value written to TCP_OPEN_PORT_REG </p></li>
+<li><p><strong>timeout_ms</strong> – Time to wait for the answer </p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>1 if the TCP stack accepted the request, 0 if it rejected it, -1 on timeout </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread11pollTcpStatE11CnfgLegRegs11CnfgAvxRegs8uint64_t8uint32_tR8uint64_t">
+<span id="_CPPv3N6coyote7cThread11pollTcpStatE11CnfgLegRegs11CnfgAvxRegs8uint64_t8uint32_tR8uint64_t"></span><span id="_CPPv2N6coyote7cThread11pollTcpStatE11CnfgLegRegs11CnfgAvxRegs8uint64_t8uint32_tR8uint64_t"></span><span id="coyote::cThread::pollTcpStat__CnfgLegRegs.CnfgAvxRegs.uint64_t.uint32_t.uint64_tR"></span><span class="target" id="classcoyote_1_1cThread_1a52667d68c644ae5ce974674f788b761f"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">pollTcpStat</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">CnfgLegRegs</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">reg_leg</span></span>, <span class="n"><span class="pre">CnfgAvxRegs</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">reg_avx</span></span>, <span class="n"><span class="pre">uint64_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">busy</span></span>, <span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">timeout_ms</span></span>, <span class="n"><span class="pre">uint64_t</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">stat</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread11pollTcpStatE11CnfgLegRegs11CnfgAvxRegs8uint64_t8uint32_tR8uint64_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Polls a TCP register until its busy bit is clear. </p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>reg_leg</strong> – Register (legacy mapping) </p></li>
+<li><p><strong>reg_avx</strong> – Register (AVX mapping) </p></li>
+<li><p><strong>busy</strong> – Busy bit of the register </p></li>
+<li><p><strong>timeout_ms</strong> – Time to wait </p></li>
+<li><p><strong>stat</strong> – Value of the register </p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>false on timeout </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread11writeTcpRegE11CnfgLegRegs11CnfgAvxRegs8uint64_t">
+<span id="_CPPv3N6coyote7cThread11writeTcpRegE11CnfgLegRegs11CnfgAvxRegs8uint64_t"></span><span id="_CPPv2N6coyote7cThread11writeTcpRegE11CnfgLegRegs11CnfgAvxRegs8uint64_t"></span><span id="coyote::cThread::writeTcpReg__CnfgLegRegs.CnfgAvxRegs.uint64_t"></span><span class="target" id="classcoyote_1_1cThread_1ab10456a2d22a901b577ee220845a0579"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">writeTcpReg</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">CnfgLegRegs</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">reg_leg</span></span>, <span class="n"><span class="pre">CnfgAvxRegs</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">reg_avx</span></span>, <span class="n"><span class="pre">uint64_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">val</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread11writeTcpRegE11CnfgLegRegs11CnfgAvxRegs8uint64_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Writes a TCP request register. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread15closeTcpSessionE8uint16_t">
+<span id="_CPPv3N6coyote7cThread15closeTcpSessionE8uint16_t"></span><span id="_CPPv2N6coyote7cThread15closeTcpSessionE8uint16_t"></span><span id="coyote::cThread::closeTcpSession__uint16_t"></span><span class="target" id="classcoyote_1_1cThread_1a62a2ebee4199d81df899e905af24e675"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">closeTcpSession</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">uint16_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">session_id</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread15closeTcpSessionE8uint16_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Closes a TCP session once the previous close was accepted; the management lock must be held. </p>
+</dd></dl>
+
+<dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread7cThreadE7int32_t5pid_t8uint32_tNSt8functionIFviEEE">
 <span id="_CPPv3N6coyote7cThread7cThreadE7int32_t5pid_t8uint32_tNSt8functionIFviEEE"></span><span id="_CPPv2N6coyote7cThread7cThreadE7int32_t5pid_t8uint32_tNSt8functionIFviEEE"></span><span class="target" id="classcoyote_1_1cThread_1a76ed6bd35d3ad2a9a87be1faac2dfad0"></span><span class="sig-name descname"><span class="n"><span class="pre">cThread</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">vfid</span></span>, <span class="n"><span class="pre">pid_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">hpid</span></span>, <span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">device</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">function</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">void</span></span><span class="p"><span class="pre">(</span></span><span class="kt"><span class="pre">int</span></span><span class="p"><span class="pre">)</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">uisr</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">nullptr</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread7cThreadE7int32_t5pid_t8uint32_tNSt8functionIFviEEE" title="Link to this definition"></a><br /></dt>
 <dd><p>Default constructor for the <a class="reference internal" href="#classcoyote_1_1cThread"><span class="std std-ref">cThread</span></a>. </p>
@@ -1986,25 +2036,6 @@ TODO:<ul class="simple">
 </dd></dl>
 
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread6invokeE10CoyoteOper5tcpSgb">
-<span id="_CPPv3N6coyote7cThread6invokeE10CoyoteOper5tcpSgb"></span><span id="_CPPv2N6coyote7cThread6invokeE10CoyoteOper5tcpSgb"></span><span id="coyote::cThread::invoke__CoyoteOper.tcpSg.b"></span><span class="target" id="classcoyote_1_1cThread_1a268d7271eec83d99b361dacab0453daa"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">invoke</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOperE" title="coyote::CoyoteOper"><span class="n"><span class="pre">CoyoteOper</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">oper</span></span>, <a class="reference internal" href="#_CPPv4N6coyote5tcpSgE" title="coyote::tcpSg"><span class="n"><span class="pre">tcpSg</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">sg</span></span>, <span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">last</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">true</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread6invokeE10CoyoteOper5tcpSgb" title="Link to this definition"></a><br /></dt>
-<dd><p>Invokes a TCP operation with the specified scatter-gather list (sg) </p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>TCP operations aren’t fully stable in Coyote 0.2.1, to be updated in the future </p>
-</div>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>oper</strong> – Operation be invoked, in this case must be CoyoteOper::TCP_SEND </p></li>
-<li><p><strong>sg</strong> – Scatter-gather entry, specifying the TCP operation parameters </p></li>
-<li><p><strong>last</strong> – Indicates whether this is the last operation in a sequence (default: true)</p></li>
-</ul>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4NK6coyote7cThread14checkCompletedE10CoyoteOper">
 <span id="_CPPv3NK6coyote7cThread14checkCompletedE10CoyoteOper"></span><span id="_CPPv2NK6coyote7cThread14checkCompletedE10CoyoteOper"></span><span id="coyote::cThread::checkCompleted__CoyoteOperC"></span><span class="target" id="classcoyote_1_1cThread_1a734df61116eec19f153f190435c04f90"></span><span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">checkCompleted</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOperE" title="coyote::CoyoteOper"><span class="n"><span class="pre">CoyoteOper</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">oper</span></span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK6coyote7cThread14checkCompletedE10CoyoteOper" title="Link to this definition"></a><br /></dt>
 <dd><p>Returns the number of completed operations for a given Coyote operation type. </p>
@@ -2056,6 +2087,67 @@ TODO:<ul class="simple">
 <dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread9closeConnEv">
 <span id="_CPPv3N6coyote7cThread9closeConnEv"></span><span id="_CPPv2N6coyote7cThread9closeConnEv"></span><span id="coyote::cThread::closeConn"></span><span class="target" id="classcoyote_1_1cThread_1a57c347280978777cfd6b503c04d7ed49"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">closeConn</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread9closeConnEv" title="Link to this definition"></a><br /></dt>
 <dd><p>Opposite of initRDMA; releases the the out-of-band connection which was used to exchange QP. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread9listenTcpE8uint16_t8uint32_t">
+<span id="_CPPv3N6coyote7cThread9listenTcpE8uint16_t8uint32_t"></span><span id="_CPPv2N6coyote7cThread9listenTcpE8uint16_t8uint32_t"></span><span id="coyote::cThread::listenTcp__uint16_t.uint32_t"></span><span class="target" id="classcoyote_1_1cThread_1a63ce2764cf08bca58919f6b00e5f0e6a"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">listenTcp</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">uint16_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">port</span></span>, <span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">timeout_ms</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="n"><span class="pre">TCP_MGMT_TIMEOUT_MS</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread9listenTcpE8uint16_t8uint32_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Tell the TCP stack to listen on a port. </p>
+<p>Under the vFPGA’s management lock, waits until no earlier listen request is outstanding, writes the port to TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG until the TCP stack answers. Throws if the port is rejected or on timeout.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>port</strong> – TCP port number to listen on </p></li>
+<li><p><strong>timeout_ms</strong> – Time to wait for the TCP stack’s answer; on timeout an error is printed and an exception thrown </p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread13stopListenTcpE8uint16_t8uint32_t">
+<span id="_CPPv3N6coyote7cThread13stopListenTcpE8uint16_t8uint32_t"></span><span id="_CPPv2N6coyote7cThread13stopListenTcpE8uint16_t8uint32_t"></span><span id="coyote::cThread::stopListenTcp__uint16_t.uint32_t"></span><span class="target" id="classcoyote_1_1cThread_1a9345edf541c5ec29fd69451f70fd6837"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">stopListenTcp</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">uint16_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">port</span></span>, <span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">timeout_ms</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="n"><span class="pre">TCP_MGMT_TIMEOUT_MS</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread13stopListenTcpE8uint16_t8uint32_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Tell the TCP stack to stop listening on a port. </p>
+<p>Writes the port with bit 15 set to TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG, like listenTcp. Connections already accepted on the port are not affected. Listening ports belong to the vFPGA, so this also stops listening for other threads of the same vFPGA that listen on the port.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>port</strong> – TCP port number passed to a prior listenTcp call </p></li>
+<li><p><strong>timeout_ms</strong> – Time to wait for the TCP stack’s answer; on timeout an error is printed and an exception thrown </p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread11openConnTcpE8uint32_t8uint16_t8uint32_t">
+<span id="_CPPv3N6coyote7cThread11openConnTcpE8uint32_t8uint16_t8uint32_t"></span><span id="_CPPv2N6coyote7cThread11openConnTcpE8uint32_t8uint16_t8uint32_t"></span><span id="coyote::cThread::openConnTcp__uint32_t.uint16_t.uint32_t"></span><span class="target" id="classcoyote_1_1cThread_1ac93b090be1f213e0db10d69fdde4fa1b"></span><span class="n"><span class="pre">int32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">openConnTcp</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">ip_addr</span></span>, <span class="n"><span class="pre">uint16_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">port</span></span>, <span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">timeout_ms</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="n"><span class="pre">TCP_MGMT_TIMEOUT_MS</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread11openConnTcpE8uint32_t8uint16_t8uint32_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Open an outbound TCP connection and return the session ID. </p>
+<p>Under the vFPGA’s management lock, writes {port[15:0], ip_addr[31:0]} to TCP_OPEN_CONN_REG, then polls TCP_OPEN_CONN_STAT_REG until the TCP stack returns a session ID. If an open of an earlier call that timed out is still outstanding, it first waits for its answer and closes that session. Throws if the shell has no TCP. The caller passes the returned session ID to the vFPGA user logic (e.g. via a CSR register), which uses it as req_t.sid in its sq_wr requests.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ip_addr</strong> – Destination IP address (host byte order) </p></li>
+<li><p><strong>port</strong> – Destination port number </p></li>
+<li><p><strong>timeout_ms</strong> – Time to wait for the TCP stack’s answer </p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>TCP session ID assigned by the stack, or -1 if the connection was not established (refused, timed out in the TCP stack, or no answer within timeout_ms; an error is printed) </p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread12closeConnTcpE8uint16_t">
+<span id="_CPPv3N6coyote7cThread12closeConnTcpE8uint16_t"></span><span id="_CPPv2N6coyote7cThread12closeConnTcpE8uint16_t"></span><span id="coyote::cThread::closeConnTcp__uint16_t"></span><span class="target" id="classcoyote_1_1cThread_1aa13f738dbe1d9a9d3481b2697ee7c55f"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">closeConnTcp</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">uint16_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">session_id</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote7cThread12closeConnTcpE8uint16_t" title="Link to this definition"></a><br /></dt>
+<dd><p>Close an open TCP connection. </p>
+<p>Under the vFPGA’s management lock, waits until the previous close was accepted (busy bit of TCP_CLOSE_CONN_REG), then writes the session ID to TCP_CLOSE_CONN_REG. Does not wait for the teardown itself. Throws if the shell has no TCP or if the previous close is not accepted.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>session_id</strong> – Session ID returned by a prior openConnTcp call </p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="cpp function">
@@ -2281,6 +2373,18 @@ TODO:<ul class="simple">
 </dd></dl>
 
 <dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread12tcp_sessionsE">
+<span id="_CPPv3N6coyote7cThread12tcp_sessionsE"></span><span id="_CPPv2N6coyote7cThread12tcp_sessionsE"></span><span id="coyote::cThread::tcp_sessions__std::unordered_set:uint16_t:"></span><span class="target" id="classcoyote_1_1cThread_1ab7c16baeeeea640c835a3a71a4476767"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">unordered_set</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">uint16_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">tcp_sessions</span></span></span><a class="headerlink" href="#_CPPv4N6coyote7cThread12tcp_sessionsE" title="Link to this definition"></a><br /></dt>
+<dd><p>TCP session IDs opened by this thread via openConnTcp and not yet closed; closed in the destructor. </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread9tcp_portsE">
+<span id="_CPPv3N6coyote7cThread9tcp_portsE"></span><span id="_CPPv2N6coyote7cThread9tcp_portsE"></span><span id="coyote::cThread::tcp_ports__std::unordered_set:uint16_t:"></span><span class="target" id="classcoyote_1_1cThread_1ae97a83057f7587ad0bad8cc6468503f3"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">unordered_set</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">uint16_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">tcp_ports</span></span></span><a class="headerlink" href="#_CPPv4N6coyote7cThread9tcp_portsE" title="Link to this definition"></a><br /></dt>
+<dd><p>TCP ports this thread listens on via listenTcp; listening is stopped in the destructor. </p>
+</dd></dl>
+
+<dl class="cpp var">
 <dt class="sig sig-object cpp" id="_CPPv4N6coyote7cThread6connfdE">
 <span id="_CPPv3N6coyote7cThread6connfdE"></span><span id="_CPPv2N6coyote7cThread6connfdE"></span><span id="coyote::cThread::connfd__i"></span><span class="target" id="classcoyote_1_1cThread_1a80a4d99863e6a8460b063d6ce36f7be2"></span><span class="kt"><span class="pre">int</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">connfd</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="o"><span class="pre">-</span></span><span class="m"><span class="pre">1</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N6coyote7cThread6connfdE" title="Link to this definition"></a><br /></dt>
 <dd><p>Out-of-band connection file descriptor to a remote node This connection is primarily used for exchanging of QPs and syncing (barriers) between operations </p>
@@ -2434,32 +2538,6 @@ TODO:<ul class="simple">
 </div>
 </dd></dl>
 
-<dl class="cpp struct">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote5tcpSgE">
-<span id="_CPPv3N6coyote5tcpSgE"></span><span id="_CPPv2N6coyote5tcpSgE"></span><span id="coyote::tcpSg"></span><span class="target" id="structcoyote_1_1tcpSg"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">tcpSg</span></span></span><a class="headerlink" href="#_CPPv4N6coyote5tcpSgE" title="Link to this definition"></a><br /></dt>
-<dd><div class="docutils container">
-<em>#include &lt;<a class="reference internal" href="#cOps_8hpp"><span class="std std-ref">cOps.hpp</span></a>&gt;</em></div>
-<p>Scatter-gather entry for TCP operations (REMOTE_TCP_SEND) </p>
-<div class="breathe-sectiondef docutils container">
-<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote5tcpSg6streamE">
-<span id="_CPPv3N6coyote5tcpSg6streamE"></span><span id="_CPPv2N6coyote5tcpSg6streamE"></span><span id="coyote::tcpSg::stream__uint32_t"></span><span class="target" id="structcoyote_1_1tcpSg_1a07803227a6f54f3f448a92ca1262d145"></span><span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">stream</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="n"><span class="pre">STRM_TCP</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N6coyote5tcpSg6streamE" title="Link to this definition"></a><br /></dt>
-<dd></dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote5tcpSg4destE">
-<span id="_CPPv3N6coyote5tcpSg4destE"></span><span id="_CPPv2N6coyote5tcpSg4destE"></span><span id="coyote::tcpSg::dest__uint32_t"></span><span class="target" id="structcoyote_1_1tcpSg_1a0f4c01b435d24c63ca0b09646022a538"></span><span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">dest</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N6coyote5tcpSg4destE" title="Link to this definition"></a><br /></dt>
-<dd></dd></dl>
-
-<dl class="cpp var">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote5tcpSg3lenE">
-<span id="_CPPv3N6coyote5tcpSg3lenE"></span><span id="_CPPv2N6coyote5tcpSg3lenE"></span><span id="coyote::tcpSg::len__uint32_t"></span><span class="target" id="structcoyote_1_1tcpSg_1a381a35848d39c88c863c1e23ccf6fcbf"></span><span class="n"><span class="pre">uint32_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">len</span></span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="m"><span class="pre">0</span></span><span class="p"><span class="pre">}</span></span><a class="headerlink" href="#_CPPv4N6coyote5tcpSg3lenE" title="Link to this definition"></a><br /></dt>
-<dd></dd></dl>
-
-</div>
-</dd></dl>
-
 <dl class="cpp type">
 <dt class="sig sig-object cpp" id="_CPPv46coyote">
 <span id="_CPPv36coyote"></span><span id="_CPPv26coyote"></span><span id="coyote"></span><span class="target" id="namespacecoyote"></span><span class="k"><span class="pre">namespace</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">coyote</span></span></span><a class="headerlink" href="#_CPPv46coyote" title="Link to this definition"></a><br /></dt>
@@ -2531,12 +2609,6 @@ TODO:<ul class="simple">
 <dt class="sig sig-object cpp" id="_CPPv4N6coyote10CoyoteOper16REMOTE_RDMA_SENDE">
 <span id="_CPPv3N6coyote10CoyoteOper16REMOTE_RDMA_SENDE"></span><span id="_CPPv2N6coyote10CoyoteOper16REMOTE_RDMA_SENDE"></span><span class="target" id="namespacecoyote_1a9f67698555fcf817622bbc81db36cb4dab891972336a550b9f3eadd1510729763"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">REMOTE_RDMA_SEND</span></span></span><a class="headerlink" href="#_CPPv4N6coyote10CoyoteOper16REMOTE_RDMA_SENDE" title="Link to this definition"></a><br /></dt>
 <dd><p>Two-sided RDMA send operation. </p>
-</dd></dl>
-
-<dl class="cpp enumerator">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote10CoyoteOper15REMOTE_TCP_SENDE">
-<span id="_CPPv3N6coyote10CoyoteOper15REMOTE_TCP_SENDE"></span><span id="_CPPv2N6coyote10CoyoteOper15REMOTE_TCP_SENDE"></span><span class="target" id="namespacecoyote_1a9f67698555fcf817622bbc81db36cb4da3f46faf1f44bcc55cc22b4049b2388c1"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">REMOTE_TCP_SEND</span></span></span><a class="headerlink" href="#_CPPv4N6coyote10CoyoteOper15REMOTE_TCP_SENDE" title="Link to this definition"></a><br /></dt>
-<dd><p>TCP send operation; NOTE: Currently unsupported due to bugs; to be brought back in future releases of Coyote. </p>
 </dd></dl>
 
 </dd></dl>
@@ -2619,11 +2691,6 @@ TODO:<ul class="simple">
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N6coyote19isRemoteWriteOrSendE10CoyoteOper">
 <span id="_CPPv3N6coyote19isRemoteWriteOrSendE10CoyoteOper"></span><span id="_CPPv2N6coyote19isRemoteWriteOrSendE10CoyoteOper"></span><span id="coyote::isRemoteWriteOrSend__CoyoteOperCE"></span><span class="target" id="namespacecoyote_1ae114ea3f68fb7cd0b046801d72c159d2"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="k"><span class="pre">constexpr</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isRemoteWriteOrSend</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOperE" title="coyote::CoyoteOper"><span class="n"><span class="pre">CoyoteOper</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">oper</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote19isRemoteWriteOrSendE10CoyoteOper" title="Link to this definition"></a><br /></dt>
-<dd></dd></dl>
-
-<dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N6coyote11isRemoteTcpE10CoyoteOper">
-<span id="_CPPv3N6coyote11isRemoteTcpE10CoyoteOper"></span><span id="_CPPv2N6coyote11isRemoteTcpE10CoyoteOper"></span><span id="coyote::isRemoteTcp__CoyoteOperCE"></span><span class="target" id="namespacecoyote_1a50c72a6b06139c042e16628cfa03826a"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="k"><span class="pre">constexpr</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">isRemoteTcp</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="#_CPPv4N6coyote10CoyoteOperE" title="coyote::CoyoteOper"><span class="n"><span class="pre">CoyoteOper</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">oper</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N6coyote11isRemoteTcpE10CoyoteOper" title="Link to this definition"></a><br /></dt>
 <dd></dd></dl>
 
 </div>
@@ -2800,9 +2867,13 @@ TODO:<ul class="simple">
 <div class="docutils container">
 <em>#include &lt;unordered_map&gt;</em></div>
 <div class="docutils container">
+<em>#include &lt;unordered_set&gt;</em></div>
+<div class="docutils container">
 <em>#include &lt;unistd.h&gt;</em></div>
 <div class="docutils container">
 <em>#include &lt;boost/interprocess/sync/named_mutex.hpp&gt;</em></div>
+<div class="docutils container">
+<em>#include &lt;boost/interprocess/sync/scoped_lock.hpp&gt;</em></div>
 <div class="docutils container">
 <em>#include &lt;coyote/cDefs.hpp&gt;</em></div>
 <div class="docutils container">
