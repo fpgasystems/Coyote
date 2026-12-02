@@ -25,6 +25,8 @@ Coyote currently includes ten examples, covering the following concepts:
 - **Example 9: Using the FPGA as a SmartNIC for Remote Direct Memory Access:** How to do networking with Coyote's internal, 100G, fully RoCEv2-compliant networking stack.
 - **Example 10: Application reconfiguration and background services [ADVANCED]:** How to dynamically load Coyote applications to a system-wide service, which automatically schedules tasks and reconfigures the FPGA with the corrects bitstream, based on client requests. 
 - **Example 11: Packet sniffer [ADVANCED]:** Shows a custom-built Coyote service and user application which can capture all incoming traffic in real-time, filter it based on header rules and export it to a .pcap file for analysis with Wireshark.
+- **Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
+- **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
 
 ## Building the examples
 #### Hardware synthesis
@@ -168,3 +170,5 @@ The following table shows the status of each example on Coyote-supported platfor
 | 9 RDMA                   	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 10 vFPGA reconfiguration 	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 11 Traffic sniffer       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 12 Spinal HDL       	    |  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|

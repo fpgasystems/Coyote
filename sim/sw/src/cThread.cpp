@@ -547,13 +547,8 @@ void cThread::invoke(CoyoteOper oper, rdmaSg sg, bool last) {
     ASSERT("Networking not implemented in simulation target!")
 }
 
-void cThread::invoke(CoyoteOper oper, tcpSg sg, bool last) {
-    ASSERT("Networking not implemented in simulation target!")
-}
-
 uint32_t cThread::checkCompleted(CoyoteOper oper) const {
     if (isRemoteRdma(oper)) {ASSERT("Networking not implemented in simulation target!")}
-    if (isRemoteTcp(oper)) {ASSERT("Networking not implemented in simulation target!")}
 
     // Based on the type of operation, check completion via a read access to the configuration registers 
     uint32_t result;
@@ -604,6 +599,23 @@ void* cThread::initRDMA(uint64_t buffer_size, uint16_t port, const char* server_
 
 void cThread::closeConn() {
     ASSERT("Networking not implemented in simulation target")
+}
+
+void cThread::listenTcp(uint16_t, uint32_t) {
+    ASSERT("Networking not implemented in simulation target!")
+}
+
+void cThread::stopListenTcp(uint16_t, uint32_t) {
+    ASSERT("Networking not implemented in simulation target!")
+}
+
+int32_t cThread::openConnTcp(uint32_t, uint16_t, uint32_t) {
+    ASSERT("Networking not implemented in simulation target!")
+    return -1;
+}
+
+void cThread::closeConnTcp(uint16_t) {
+    ASSERT("Networking not implemented in simulation target!")
 }
 
 void cThread::lock() {

@@ -32,37 +32,20 @@ import lynxTypes::*;
 `include "lynx_macros.svh"
 
 /**
- * @brief   TCP clock crossing
+ * @brief   TCP clock crossing (network/aclk <-> user/uclk) of the TX and RX data streams
+ *
+ * RX data comes from tcp_rx with tid = dest; the descriptors (rq_wr, sq_rd, cq_rd, sq_wr, cq_wr) use the generic
+ * meta crossings.
  *
  */
 module tcp_ccross_ul (
     // Network
-    metaIntf.m              m_tcp_listen_req_nclk,
-    metaIntf.s              s_tcp_listen_rsp_nclk,
-    metaIntf.m              m_tcp_open_req_nclk,
-    metaIntf.s              s_tcp_open_rsp_nclk,
-    metaIntf.m              m_tcp_close_req_nclk,
-    metaIntf.s              s_tcp_notify_nclk,
-    metaIntf.m              m_tcp_rd_pkg_nclk,
-    metaIntf.s              s_tcp_rx_meta_nclk,
-    metaIntf.m              m_tcp_tx_meta_nclk,
-    metaIntf.s              s_tcp_tx_stat_nclk,
-    AXI4SR.m                m_axis_tcp_tx_nclk, 
-    AXI4SR.s                s_axis_tcp_rx_nclk,
+    AXI4S.m                m_axis_tcp_tx_nclk, 
+    AXI4SR.s               s_axis_tcp_rx_nclk,
     
     // User        
-    metaIntf.s              s_tcp_listen_req_aclk,
-    metaIntf.m              m_tcp_listen_rsp_aclk,
-    metaIntf.s              s_tcp_open_req_aclk,
-    metaIntf.m              m_tcp_open_rsp_aclk,
-    metaIntf.s              s_tcp_close_req_aclk,
-    metaIntf.m              m_tcp_notify_aclk,
-    metaIntf.s              s_tcp_rd_pkg_aclk,
-    metaIntf.m              m_tcp_rx_meta_aclk,
-    metaIntf.s              s_tcp_tx_meta_aclk,
-    metaIntf.m              m_tcp_tx_stat_aclk,
-    AXI4SR.s                s_axis_tcp_tx_aclk,      
-    AXI4SR.m                m_axis_tcp_rx_aclk,
+    AXI4S.s                s_axis_tcp_tx_aclk,      
+    AXI4SR.m               m_axis_tcp_rx_aclk,
 
     input  wire             nclk,
     input  wire             nresetn,
@@ -74,143 +57,8 @@ module tcp_ccross_ul (
 // Crossings
 // ---------------------------------------------------------------------------------------------------
 
-    // Port request and responses
-    axis_clock_converter_tcp_16 inst_ccross_tcp_listen_req (
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .m_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_tcp_listen_req_aclk.valid),
-        .s_axis_tready(s_tcp_listen_req_aclk.ready),
-        .s_axis_tdata (s_tcp_listen_req_aclk.data),
-        .m_axis_tvalid(m_tcp_listen_req_nclk.valid),
-        .m_axis_tready(m_tcp_listen_req_nclk.ready),
-        .m_axis_tdata (m_tcp_listen_req_nclk.data)
-    );
-
-    axis_clock_converter_tcp_8 inst_tcp_listen_rsp (
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .m_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_tcp_listen_rsp_nclk.valid),
-        .s_axis_tready(s_tcp_listen_rsp_nclk.ready),
-        .s_axis_tdata (s_tcp_listen_rsp_nclk.data),
-        .m_axis_tvalid(m_tcp_listen_rsp_aclk.valid),
-        .m_axis_tready(m_tcp_listen_rsp_aclk.ready),
-        .m_axis_tdata (m_tcp_listen_rsp_aclk.data)
-    );
-
-    // Open, close requests and responses
-    axis_clock_converter_tcp_48 inst_tcp_open_req (
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .m_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_tcp_open_req_aclk.valid),
-        .s_axis_tready(s_tcp_open_req_aclk.ready),
-        .s_axis_tdata (s_tcp_open_req_aclk.data),
-        .m_axis_tvalid(m_tcp_open_req_nclk.valid),
-        .m_axis_tready(m_tcp_open_req_nclk.ready),
-        .m_axis_tdata (m_tcp_open_req_nclk.data)
-    );
-
-    axis_clock_converter_tcp_72 inst_tcp_open_rsp (
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .m_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_tcp_open_rsp_nclk.valid),
-        .s_axis_tready(s_tcp_open_rsp_nclk.ready),
-        .s_axis_tdata (s_tcp_open_rsp_nclk.data),
-        .m_axis_tvalid(m_tcp_open_rsp_aclk.valid),
-        .m_axis_tready(m_tcp_open_rsp_aclk.ready),
-        .m_axis_tdata (m_tcp_open_rsp_aclk.data)
-    );
-
-    axis_clock_converter_tcp_16 inst_tcp_close_req (
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .m_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_tcp_close_req_aclk.valid),
-        .s_axis_tready(s_tcp_close_req_aclk.ready),
-        .s_axis_tdata (s_tcp_close_req_aclk.data),
-        .m_axis_tvalid(m_tcp_close_req_nclk.valid),
-        .m_axis_tready(m_tcp_close_req_nclk.ready),
-        .m_axis_tdata (m_tcp_close_req_nclk.data)
-    );
-
-    // Notifications
-    axis_clock_converter_tcp_88 inst_tcp_notify (
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .m_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_tcp_notify_nclk.valid),
-        .s_axis_tready(s_tcp_notify_nclk.ready),
-        .s_axis_tdata (s_tcp_notify_nclk.data),
-        .m_axis_tvalid(m_tcp_notify_aclk.valid),
-        .m_axis_tready(m_tcp_notify_aclk.ready),
-        .m_axis_tdata (m_tcp_notify_aclk.data)
-    );
-
-    // Read pkg
-    axis_clock_converter_tcp_40 inst_rd_pkg (
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .m_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_tcp_rd_pkg_aclk.valid),
-        .s_axis_tready(s_tcp_rd_pkg_aclk.ready),
-        .s_axis_tdata (s_tcp_rd_pkg_aclk.data),
-        .m_axis_tvalid(m_tcp_rd_pkg_nclk.valid),
-        .m_axis_tready(m_tcp_rd_pkg_nclk.ready),
-        .m_axis_tdata (m_tcp_rd_pkg_nclk.data)
-    );
-
-    // Read meta + data
-    axis_clock_converter_tcp_16 inst_rx_meta (
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .m_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_tcp_rx_meta_nclk.valid),
-        .s_axis_tready(s_tcp_rx_meta_nclk.ready),
-        .s_axis_tdata (s_tcp_rx_meta_nclk.data),
-        .m_axis_tvalid(m_tcp_rx_meta_aclk.valid),
-        .m_axis_tready(m_tcp_rx_meta_aclk.ready),
-        .m_axis_tdata (m_tcp_rx_meta_aclk.data)
-    );
-
-    // Write meta + data + status
-    axis_clock_converter_tcp_40 inst_tcp_tx_meta (
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .m_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_tcp_tx_meta_aclk.valid),
-        .s_axis_tready(s_tcp_tx_meta_aclk.ready),
-        .s_axis_tdata (s_tcp_tx_meta_aclk.data),
-        .m_axis_tvalid(m_tcp_tx_meta_nclk.valid),
-        .m_axis_tready(m_tcp_tx_meta_nclk.ready),
-        .m_axis_tdata (m_tcp_tx_meta_nclk.data)
-    );
-
-    axis_clock_converter_tcp_64 inst_tcp_tx_stat (
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .m_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_tcp_tx_stat_nclk.valid),
-        .s_axis_tready(s_tcp_tx_stat_nclk.ready),
-        .s_axis_tdata (s_tcp_tx_stat_nclk.data),
-        .m_axis_tvalid(m_tcp_tx_stat_aclk.valid),
-        .m_axis_tready(m_tcp_tx_stat_aclk.ready),
-        .m_axis_tdata (m_tcp_tx_stat_aclk.data)
-    );
-
-    axisr_clock_converter_tcp_512 inst_tcp_tx_data (
+    // TX data
+    axis_clock_converter_tcp_512 inst_tcp_tx_data (
         .m_axis_aclk(nclk),
         .s_axis_aclk(aclk),
         .s_axis_aresetn(aresetn),
@@ -219,13 +67,11 @@ module tcp_ccross_ul (
         .s_axis_tready(s_axis_tcp_tx_aclk.tready),
         .s_axis_tdata (s_axis_tcp_tx_aclk.tdata),
         .s_axis_tkeep (s_axis_tcp_tx_aclk.tkeep),
-        .s_axis_tid   (s_axis_tcp_tx_aclk.tid),
         .s_axis_tlast (s_axis_tcp_tx_aclk.tlast),
         .m_axis_tvalid(m_axis_tcp_tx_nclk.tvalid),
         .m_axis_tready(m_axis_tcp_tx_nclk.tready),
         .m_axis_tdata (m_axis_tcp_tx_nclk.tdata),
         .m_axis_tkeep (m_axis_tcp_tx_nclk.tkeep),
-        .m_axis_tid   (m_axis_tcp_tx_nclk.tid),
         .m_axis_tlast (m_axis_tcp_tx_nclk.tlast)
     );
 

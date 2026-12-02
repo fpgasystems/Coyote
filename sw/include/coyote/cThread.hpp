@@ -30,10 +30,12 @@
 #include <thread>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <unistd.h>
 
 #include <boost/interprocess/sync/named_mutex.hpp>
+#include <boost/interprocess/sync/scoped_lock.hpp>
 
 #ifdef EN_AVX
 #include <x86intrin.h>
@@ -113,6 +115,12 @@ protected:
 
 	/// Tracks dmabuf file descriptors for GPU allocations registered via userMap
 	std::unordered_map<void*, int32_t> gpu_dmabuf_fds;
+
+	/// TCP session IDs opened by this thread via openConnTcp and not yet closed; closed in the destructor
+	std::unordered_set<uint16_t> tcp_sessions;
+
+	/// TCP ports this thread listens on via listenTcp; listening is stopped in the destructor
+	std::unordered_set<uint16_t> tcp_ports;
 
 	/** 
 	 * Out-of-band connection file descriptor to a remote node
@@ -199,6 +207,31 @@ protected:
 	 * @param ip_addr IP address to be looked up
 	 */
 	void writeQpContext(uint32_t port);
+
+	/**
+	 * @brief Sends a listen request (port, or port with TCP_STOP_LISTEN_BIT set) and waits for the answer
+	 * @param req Value written to TCP_OPEN_PORT_REG
+	 * @param timeout_ms Time to wait for the answer
+	 * @return 1 if the TCP stack accepted the request, 0 if it rejected it, -1 on timeout
+	 */
+	int tcpPortReq(uint16_t req, uint32_t timeout_ms);
+
+	/**
+	 * @brief Polls a TCP register until its busy bit is clear
+	 * @param reg_leg Register (legacy mapping)
+	 * @param reg_avx Register (AVX mapping)
+	 * @param busy Busy bit of the register
+	 * @param timeout_ms Time to wait
+	 * @param stat Value of the register
+	 * @return false on timeout
+	 */
+	bool pollTcpStat(CnfgLegRegs reg_leg, CnfgAvxRegs reg_avx, uint64_t busy, uint32_t timeout_ms, uint64_t &stat);
+
+	/// Writes a TCP request register
+	void writeTcpReg(CnfgLegRegs reg_leg, CnfgAvxRegs reg_avx, uint64_t val);
+
+	/// Closes a TCP session once the previous close was accepted; the management lock must be held
+	void closeTcpSession(uint16_t session_id);
 	
 
 	/**
@@ -335,17 +368,6 @@ protected:
 	void invoke(CoyoteOper oper, rdmaSg sg, bool last = true);
 
 	/**
-	 * @brief Invokes a TCP operation with the specified scatter-gather list (sg)
-	 *
-	 * @param oper Operation be invoked, in this case must be CoyoteOper::TCP_SEND
-	 * @param sg Scatter-gather entry, specifying the TCP operation parameters 
-	 * @param last Indicates whether this is the last operation in a sequence (default: true)
-	 *
-	 * @note TCP operations aren't fully stable in Coyote 0.2.1, to be updated in the future
-	 */
-	void invoke(CoyoteOper oper, tcpSg sg, bool last = true);
-
-	/**
 	 * @brief Returns the number of completed operations for a given Coyote operation type
 	 *
 	 * @param oper Operation to be queried 
@@ -384,6 +406,59 @@ protected:
 	 * @brief Opposite of initRDMA; releases the the out-of-band connection which was used to exchange QP
 	 */
 	void closeConn();
+
+	/**
+	 * @brief Tell the TCP stack to listen on a port.
+	 *
+	 * Under the vFPGA's management lock, waits until no earlier listen request is outstanding, writes the port to
+	 * TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG until the TCP stack answers. Throws if the port is
+	 * rejected or on timeout.
+	 *
+	 * @param port TCP port number to listen on
+	 * @param timeout_ms Time to wait for the TCP stack's answer; on timeout an error is printed and an exception thrown
+	 */
+	void listenTcp(uint16_t port, uint32_t timeout_ms = TCP_MGMT_TIMEOUT_MS);
+
+	/**
+	 * @brief Tell the TCP stack to stop listening on a port.
+	 *
+	 * Writes the port with bit 15 set to TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG, like listenTcp.
+	 * Connections already accepted on the port are not affected. Listening ports belong to the vFPGA, so this
+	 * also stops listening for other threads of the same vFPGA that listen on the port.
+	 *
+	 * @param port TCP port number passed to a prior listenTcp call
+	 * @param timeout_ms Time to wait for the TCP stack's answer; on timeout an error is printed and an exception thrown
+	 */
+	void stopListenTcp(uint16_t port, uint32_t timeout_ms = TCP_MGMT_TIMEOUT_MS);
+
+	/**
+	 * @brief Open an outbound TCP connection and return the session ID.
+	 *
+	 * Under the vFPGA's management lock, writes {port[15:0], ip_addr[31:0]} to TCP_OPEN_CONN_REG, then polls
+	 * TCP_OPEN_CONN_STAT_REG until the TCP stack returns a session ID. If an open of an earlier call that
+	 * timed out is still outstanding, it first waits for its answer and closes that session.
+	 * Throws if the shell has no TCP.
+	 * The caller passes the returned session ID to the vFPGA user logic
+	 * (e.g. via a CSR register), which uses it as req_t.sid in its sq_wr requests.
+	 *
+	 * @param ip_addr    Destination IP address (host byte order)
+	 * @param port       Destination port number
+	 * @param timeout_ms Time to wait for the TCP stack's answer
+	 * @return           TCP session ID assigned by the stack, or -1 if the connection was not established
+	 *                   (refused, timed out in the TCP stack, or no answer within timeout_ms; an error is printed)
+	 */
+	int32_t openConnTcp(uint32_t ip_addr, uint16_t port, uint32_t timeout_ms = TCP_MGMT_TIMEOUT_MS);
+
+	/**
+	 * @brief Close an open TCP connection.
+	 *
+	 * Under the vFPGA's management lock, waits until the previous close was accepted (busy bit of
+	 * TCP_CLOSE_CONN_REG), then writes the session ID to TCP_CLOSE_CONN_REG. Does not wait for the teardown itself.
+	 * Throws if the shell has no TCP or if the previous close is not accepted.
+	 *
+	 * @param session_id Session ID returned by a prior openConnTcp call
+	 */
+	void closeConnTcp(uint16_t session_id);
 
 	/**
 	 * @brief Locks the vFPGA for exclusive access by this cThread

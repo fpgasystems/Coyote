@@ -139,6 +139,7 @@ enum class CnfgAvxRegs : uint32_t {
     TCP_OPEN_PORT_STAT_REG = 13,
     TCP_OPEN_CONN_REG = 14,
     TCP_OPEN_CONN_STAT_REG = 15,
+    TCP_CLOSE_CONN_REG = 16,
     STAT_DMA_REG = 64
 };
 
@@ -183,6 +184,7 @@ enum class CnfgLegRegs : uint32_t {
     TCP_OPEN_PORT_STAT_REG = 52,
     TCP_OPEN_CONN_REG = 56,
     TCP_OPEN_CONN_STAT_REG = 60,
+    TCP_CLOSE_CONN_REG = 61,
     STAT_DMA_REG = 64,
     STAT_RDMA_REG = 128,
 };
@@ -229,6 +231,14 @@ enum class CnfgLegRegs : uint32_t {
 #define CONN_CONTEXT_RQPN_OFFS              (16)
 #define CONN_CONTEXT_PORT_OFFS              (40)
 
+#define TCP_STOP_LISTEN_BIT                 (0x8000)
+
+// TCP status registers: [0] done, [8:1] success, TCP_OPEN_CONN_STAT [24:9] session ID; busy = request outstanding
+#define TCP_PORT_STAT_BUSY                  (1ULL << 9)
+#define TCP_CONN_STAT_BUSY                  (1ULL << 25)
+#define TCP_CONN_STAT_SID_OFFS              (9)
+#define TCP_CLOSE_BUSY                      (1ULL << 0)
+
 // Numbers etc.
 #define NaN std::numeric_limits<double>::quiet_NaN();
 
@@ -259,6 +269,10 @@ constexpr unsigned long const HUGE_PAGE_SHIFT = 21UL;
 
 // Maximum number of Coyote threads per vFPGA
 constexpr int const N_CTID_MAX = 64;
+
+// Default timeout (ms) for TCP listen / stop listening / open requests
+constexpr uint32_t const TCP_MGMT_TIMEOUT_MS = 60000;
+
 
 /**
  * Size and offset of memory mapped regions (vFPGA control regions):
@@ -291,7 +305,6 @@ constexpr auto const MAX_USER_ARGS = 32;
 constexpr unsigned long const STRM_CARD = 0;
 constexpr unsigned long const STRM_HOST = 1;
 constexpr unsigned long const STRM_RDMA = 2;
-constexpr unsigned long const STRM_TCP = 3;
 
 // Default port for remote connections
 constexpr unsigned long const DEF_PORT = 18488;

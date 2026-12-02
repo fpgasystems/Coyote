@@ -298,10 +298,9 @@ package lynxTypes;
     localparam integer TCP_PORT_OFFS = 49152;
     localparam integer TCP_PORT_ORDER = 10;
     localparam integer TCP_RSESSION_BITS = DEST_BITS + PID_BITS + DEST_BITS;
-    localparam integer TCP_PORT_TABLE_DATA_BITS = 16;
-    localparam integer TCP_PORT_REQ_BITS = 16;
+    localparam integer TCP_PORT_REQ_BITS = 24;
     localparam integer TCP_PORT_RSP_BITS = 8;
-    localparam integer TCP_OPEN_CONN_REQ_BITS = 48;
+    localparam integer TCP_OPEN_CONN_REQ_BITS = 56;
     localparam integer TCP_OPEN_CONN_RSP_BITS = 72;
     localparam integer TCP_CLOSE_CONN_REQ_BITS = 16;
     localparam integer TCP_NOTIFY_BITS = 88;
@@ -309,6 +308,9 @@ package lynxTypes;
     localparam integer TCP_RX_META_BITS = 16;
     localparam integer TCP_TX_META_BITS = 32;
     localparam integer TCP_TX_STAT_BITS = 64;
+    localparam integer TCP_RX_CREDIT_BITS = 16;
+    localparam integer TCP_OWNER_BITS = 4;
+    localparam integer TCP_CREDIT_BITS = 12;
 
     localparam integer TCP_IP_ADDRESS_BITS = 32;
     localparam integer TCP_IP_PORT_BITS = 16;
@@ -318,8 +320,12 @@ package lynxTypes;
     localparam integer TCP_REM_SPACE_BITS = 30;
     localparam integer TCP_ERROR_BITS = 2;
     localparam integer TCP_MEM_SHIFT = 0;
-    localparam integer TCP_SID_BITS = 10;
     localparam integer TCP_OPCODE = 0;
+
+    // TCP completion errors, in ack_t.rsrvd[3:0]
+    localparam integer TCP_ERR_NOT_OWNER = 1;
+    localparam integer TCP_ERR_NOT_ESTABLISHED = 2;
+    localparam integer TCP_ERR_BAD_REQ = 3;
 
     // Legacy Enzian support - ECI
     localparam integer N_LANES = 12;
@@ -394,6 +400,7 @@ package lynxTypes;
     localparam integer N_CARD_AXI = {{ cnfg.n_card_axi }};
     localparam integer N_STRM_AXI = {{ cnfg.n_strm_axi }};
     localparam integer N_RDMA_AXI = {{ cnfg.n_rdma_axi }};
+    localparam integer N_TCP_AXI  = {{ cnfg.n_tcp_axi  }};
 
     {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_mem %}
     localparam integer BLOCK_MEM_IMPL_EN = 1;
@@ -431,7 +438,9 @@ package lynxTypes;
         logic host; // rsrvd
         logic [OFFS_BITS-1:0] offs; // rsrvd
 
-        logic [128-OFFS_BITS-2-VADDR_BITS-LEN_BITS-1-2*DEST_BITS-PID_BITS-STRM_BITS-OPCODE_BITS-1:0] rsrvd;
+        logic [TCP_SESSION_BITS-1:0] sid; // TCP session (STRM_TCP only)
+
+        logic [128-TCP_SESSION_BITS-OFFS_BITS-2-VADDR_BITS-LEN_BITS-1-2*DEST_BITS-PID_BITS-STRM_BITS-OPCODE_BITS-1:0] rsrvd;
     } req_t;
 
     typedef struct packed {
@@ -645,39 +654,21 @@ package lynxTypes;
     //
 
     typedef struct packed {
+        logic [3:0] rsrvd;
+        logic [TCP_OWNER_BITS-1:0] owner;
         logic [TCP_IP_PORT_BITS-1:0] ip_port;
     } tcp_listen_req_t;
-
-    typedef struct packed {
-        logic [DEST_BITS-1:0] dest;
-        logic [PID_BITS-1:0] pid;
-        logic [DEST_BITS-1:0] vfid;
-        logic [TCP_IP_PORT_BITS-1:0] ip_port;
-    } tcp_listen_req_r_t;
 
     typedef struct packed {
         logic [TCP_SUCCESS_BITS-1:0] open_port_success;
     } tcp_listen_rsp_t;
 
     typedef struct packed {
-        logic [DEST_BITS-1:0] vfid;
-        logic [TCP_SUCCESS_BITS-1:0] open_port_success;
-    } tcp_listen_rsp_r_t;
-
-    typedef struct packed {
+        logic [3:0] rsrvd;
+        logic [TCP_OWNER_BITS-1:0] owner;
         logic [TCP_IP_PORT_BITS-1:0] ip_port;
         logic [TCP_IP_ADDRESS_BITS-1:0] ip_address;
     } tcp_open_req_t;
-
-    typedef struct packed {
-        logic rsrvd;
-        logic close;
-        logic [DEST_BITS-1:0] dest;
-        logic [PID_BITS-1:0] pid;
-        logic [DEST_BITS-1:0] vfid;
-        logic [TCP_IP_PORT_BITS-1:0] ip_port; 
-        logic [TCP_IP_ADDRESS_BITS-1:0] ip_address;
-    } tcp_open_req_r_t;
 
     typedef struct packed {
         logic [TCP_IP_PORT_BITS-1:0] ip_port;
@@ -687,17 +678,12 @@ package lynxTypes;
     } tcp_open_rsp_t;
 
     typedef struct packed {
-        logic [PID_BITS-1:0] pid; //
-        logic [DEST_BITS-1:0] vfid; //
-        logic [TCP_SUCCESS_BITS-1:0] success; // 
-    } tcp_open_rsp_r_t;
-
-    typedef struct packed {
         logic [TCP_SESSION_BITS-1:0] sid;
     } tcp_close_req_t;
 
     typedef struct packed {
-        logic [5:0] rsrvd;
+        logic [1:0] rsrvd;
+        logic [TCP_OWNER_BITS-1:0] owner;
         logic opened;
         logic closed;
         logic [TCP_IP_PORT_BITS-1:0] dst_port;
@@ -709,22 +695,9 @@ package lynxTypes;
     typedef struct packed {
         logic [TCP_LEN_BITS-1:0] len;
         logic [TCP_SESSION_BITS-1:0] sid;
-    } tcp_rd_pkg_t; 
+    } tcp_rd_pkg_t;
 
     typedef struct packed {
-        logic [TCP_LEN_BITS-1:0] len;
-        logic [DEST_BITS-1:0] dest;
-        logic [PID_BITS-1:0] pid;
-        logic [DEST_BITS-1:0] vfid;
-    } tcp_meta_r_t;
-
-    typedef struct packed {
-        logic [TCP_LEN_BITS-1:0] len;
-        logic [TCP_SESSION_BITS-1:0] sid;
-    } tcp_meta_t;
-
-    typedef struct packed {
-        logic [TCP_LEN_BITS-1:0] len;
         logic [TCP_SESSION_BITS-1:0] sid;
     } tcp_rx_meta_t;
 
@@ -732,6 +705,12 @@ package lynxTypes;
         logic [TCP_LEN_BITS-1:0] len;
         logic [TCP_SESSION_BITS-1:0] sid;
     } tcp_tx_meta_t;
+
+    // RX credit returned to the TOE, in 64 B beats
+    typedef struct packed {
+        logic [TCP_CREDIT_BITS-1:0] beats;
+        logic [TCP_OWNER_BITS-1:0] owner;
+    } tcp_rx_credit_t;
 
     typedef struct packed {
         logic [TCP_ERROR_BITS-1:0] error;

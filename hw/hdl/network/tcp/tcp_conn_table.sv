@@ -32,310 +32,379 @@ import lynxTypes::*;
 `include "lynx_macros.svh"
 
 /**
- * @brief   TCP connection table
- * 
- * Arbitrates between open requests from vFPGAs.
+ * @brief TCP connection table
  *
+ * Keeps the sid -> owner table (vFPGA index) for closes and TX owner checks, and forwards open requests with
+ * the vFPGA index as owner. Opened/closed notifications only update the table; data notifications (len != 0,
+ * in TOE order) go to tcp_rx, which routes them by the owner the TOE reports. A sid >= 1024 has no owner.
  */
+
 module tcp_conn_table (
-    input  logic 									aclk,
-	input  logic 									aresetn,
+    input  logic                                   aclk,
+    input  logic                                   aresetn,
 
-    metaIntf.s                                      s_open_req,
-    metaIntf.m                                      m_open_req,
-    metaIntf.m                                      m_close_req,
+    // Open / Close
+    metaIntf.s                                     s_open_req [N_REGIONS],
+    metaIntf.m                                     m_open_req,
 
-    metaIntf.s                                      s_open_rsp,
-    metaIntf.m                                      m_open_rsp,
+    metaIntf.s                                     s_close_req [N_REGIONS],
+    metaIntf.m                                     m_close_req,
 
-    metaIntf.s                                      s_notify_opened,
-    output logic [TCP_PORT_ORDER-1:0]               port_addr,
-    input  logic [TCP_PORT_TABLE_DATA_BITS-1:0]     rsid_in,
+    metaIntf.s                                     s_open_rsp,
+    metaIntf.m                                     m_open_rsp [N_REGIONS],
 
-    metaIntf.s                                      s_rx_meta,
-    metaIntf.m                                      m_rx_meta_r,
-    AXI4S.s                                         s_axis_rx,
-    AXI4S.m                                         m_axis_rx_r,
+    // Notify
+    metaIntf.s                                     s_notify,
+    metaIntf.m                                     m_notify,
 
-    metaIntf.s                                      s_tx_meta_r,
-    metaIntf.m                                      m_tx_meta,
-    AXI4S.s                                         s_axis_tx_r,
-    AXI4S.m                                         m_axis_tx
+    // Owner lookup (tcp_tx): the owner of lup_sid, two cycles later
+    input  logic [TCP_SESSION_BITS-1:0]            lup_sid,
+    output logic                                   lup_valid,
+    output logic [N_REGIONS_BITS-1:0]              lup_vfid
 );
 
+    // -- Constants --------------------------------------------------------------  
+    localparam int SID_ADDR_BITS  = 10;     
+    localparam int SID_DATA_BITS  = 1 + N_REGIONS_BITS;         
+    localparam int SID_DATA_BYTES = (SID_DATA_BITS+7)/8;       
+    localparam int SID_RAM_BITS = SID_DATA_BYTES * 8;       
 
-// -- Regs and signals
-typedef enum logic[3:0] {ST_IDLE, ST_LUP_PORT, ST_CLOSE, ST_LUP_OPEN,
-                         ST_LUP_PORT_WAIT, ST_PORT_RSP,
-                         ST_OPEN_RSP_WAIT, ST_OPEN, ST_OPEN_RSP_FAIL, ST_OPEN_RSP_SUCCESS} state_t;
-logic [3:0] state_C, state_N;
+    // RAM ports
+    logic [SID_DATA_BYTES -1 : 0] a_we;
+    logic [SID_ADDR_BITS - 1 : 0] a_addr;
+    logic [SID_RAM_BITS - 1: 0] a_data_in, a_data_out, b_data_out;
 
-logic [TCP_IP_PORT_BITS-1:0] port_C, port_N;
-logic [TCP_SID_BITS-1:0] sid_C, sid_N;
-logic [DEST_BITS-1:0] vfid_C, vfid_N;
-logic [PID_BITS-1:0] pid_C, pid_N;
-logic [DEST_BITS-1:0] dest_C, dest_N;
-logic [TCP_IP_PORT_BITS-1:0] ip_port_C, ip_port_N;
-logic [TCP_IP_ADDRESS_BITS-1:0] ip_address_C, ip_address_N;
+    // -- SID table write arbitration (port a, priority: flush > open > notify) --
+    // Flush clears the table after reset (one entry per cycle, requests are held off meanwhile)
+    logic                      clr_C;
+    logic [SID_ADDR_BITS-1:0]  clr_addr_C;
 
-// Tables
-logic [1:0] rx_wr;
-logic [TCP_SID_BITS-1:0] rx_addr;
-logic rx_en;
-logic [DEST_BITS+PID_BITS+DEST_BITS-1:0] rx_data;
-logic [DEST_BITS+PID_BITS+DEST_BITS-1:0] rx_data_out;
-logic [DEST_BITS+PID_BITS+DEST_BITS-1:0] rx_rsid;
-
-logic [1:0] tx_wr;
-logic [DEST_BITS+PID_BITS] tx_addr;
-logic tx_en;
-logic [TCP_SID_BITS-1:0] tx_data;
-logic [TCP_SID_BITS-1:0] tx_data_out;
-logic [TCP_SID_BITS-1:0] tx_data_sid;
-
-// REG
-always_ff @( posedge aclk ) begin : REG_LISTEN
-    if(aresetn == 1'b0) begin
-        state_C <= ST_IDLE;
-
-        port_C <= 'X;
-        sid_C <= 'X;
-        vfid_C <= 'X;
-        pid_C <= 'X;
-        dest_C <= 'X;
-        ip_port_C <= 'X;
-        ip_address_C <= 'X;
-    else begin
-        state_C <= state_N;
-
-        port_C <= port_N;
-        sid_C <= sid_N;
-        vfid_C <= vfid_N;
-        pid_C <= pid_N;
-        dest_C <= dest_N;
-        ip_port_C <= ip_port_N;
-        ip_address_C <= ip_address_N;
+    always_ff @(posedge aclk) begin : REG_CLR
+        if (!aresetn) begin
+            clr_C      <= 1'b1;
+            clr_addr_C <= '0;
+        end
+        else if (clr_C) begin
+            clr_C      <= ~&clr_addr_C;
+            clr_addr_C <= clr_addr_C + 1;
+        end
     end
-end
 
-// NSL
-always_comb begin : NSL
-    state_N = state_C;
+    logic                      flush_wr_req;
+    logic [SID_ADDR_BITS-1:0]  flush_wr_sid;
+    logic                      open_wr_req;
+    logic [SID_ADDR_BITS-1:0]  open_wr_sid;
+    logic [N_REGIONS_BITS-1:0] open_wr_vfid;
+    logic                      ntf_wr_req;
+    logic [SID_ADDR_BITS-1:0]  ntf_wr_sid;
+    logic                      ntf_wr_valid;
+    logic [N_REGIONS_BITS-1:0] ntf_wr_vfid;
+    logic                      ntf_wr_gnt;
 
-    case (state_C)
-        ST_IDLE: begin
-            if(s_notify_opened.valid) begin
-                state_N = ST_LUP_PORT;
-            end
-            else if(s_open_req.valid) begin
-                if(s_open_req.data.close)
-                    state_N = ST_CLOSE;
-                else
-                    state_N = ST_LUP_OPEN;
-            end
+    assign flush_wr_req = clr_C;
+    assign flush_wr_sid = clr_addr_C;
+
+    assign ntf_wr_gnt = ntf_wr_req & ~flush_wr_req & ~open_wr_req;
+
+    // Port a is also read by the close FSM, in cycles without a write
+    logic                      cls_rd;
+    logic [SID_ADDR_BITS-1:0]  cls_rd_sid;
+
+    always_comb begin : SID_WR_ARB
+        a_we      = '0;
+        a_addr    = '0;
+        a_data_in = '0;
+
+        if (flush_wr_req) begin
+            a_addr    = flush_wr_sid;
+            a_data_in = '0;
+            a_we      = {SID_DATA_BYTES{1'b1}};
         end
-
-        ST_LUP_PORT:
-            state_N = ST_LUP_PORT_WAIT;
-        ST_LUP_PORT_WAIT: 
-            state_N = ST_PORT_RSP;
-        ST_PORT_RSP:
-            state_N = m_rx_meta_q.ready && m_tx_meta_q.ready ? ST_PORT_RSP : ST_IDLE;
-
-        ST_CLOSE:
-            state_N = m_close_req.ready ? ST_IDLE : ST_CLOSE;
-
-        ST_LUP_OPEN:
-            state_N = m_open_req.ready ? ST_OPEN_RSP_WAIT : ST_LUP_OPEN;
-        ST_OPEN_RSP_WAIT:
-            state_N = s_open_rsp.valid ? (s_open_rsp.data.success ? ST_OPEN : ST_OPEN_RSP_FAIL) : ST_OPEN_RSP_WAIT;
-        ST_OPEN:
-            state_N = ST_OPEN_RSP_SUCCESS;
-        ST_OPEN_RSP_SUCCESS | ST_OPEN_RSP_FAIL:
-            if(m_open_rsp.ready) state_N = ST_IDLE;
-    endcase
-end
-
-// DP
-always_comb begin : DP
-    port_N = port_C;
-    sid_N = sid_C;
-    vfid_N = vfid_C;
-    pid_N = pid_C;
-    dest_N = dest_C;
-    ip_port_N = ip_port_C;
-    ip_address_N = ip_address_C;
-
-    s_notify_opened.ready = 1'b0;
-
-    s_open_req.ready = 1'b0;
-
-    m_close_req.valid = 1'b0;
-    m_close_req.data = 0;
-    m_close_req.data.sid = tx_data_out;
-
-    m_open_req.valid = 1'b0;
-    m_open_req.data = 0;
-    m_open_req.data.ip_port = ip_port_C;
-    m_open_req.data.ip_address = ip_address_C;
-
-    s_open_rsp.ready = 1'b0;
-    m_open_rsp.valid = 1'b0;
-    m_open_rsp.data = 0;
-    m_open_rsp.data.vfid = vfid_C;
-    m_open_rsp.data.pid = pid_C;
-    m_open_rsp.data.success = 1'b0;
-
-    rx_addr = 0;
-    rx_data = 0;
-    rx_wr = 0;
-
-    tx_addr = 0;
-    tx_data = 0;
-    tx_wr = 0;
-
-
-    port_addr = port_C[TCP_PORT_ORDER-1:0];
-
-    case (state_C)
-        ST_IDLE: begin
-            if(s_notify_opened.valid) begin
-                s_notify_opened.ready = 1'b1;
-
-                port_N = s_notify_opened.data.dst_port - TCP_PORT_OFFS;
-                sid_N = s_notify_opened.data.sid;
-            end
-            else if(s_open_req.valid) begin
-                s_open_req.ready = 1'b1;
-
-                vfid_N = s_open_req.data.vfid;
-                pid_N = s_open_req.data.pid;
-                dest_N = s_open_req.data.dest;
-                ip_port_N = s_open_req.data.ip_port;
-                ip_address_N = s_open_req.data.ip_address;
-            end
+        else if (open_wr_req) begin
+            a_addr    = open_wr_sid;
+            a_data_in = {{(SID_RAM_BITS-SID_DATA_BITS){1'b0}}, {1'b1, open_wr_vfid}};
+            a_we      = {SID_DATA_BYTES{1'b1}};
         end
-
-        ST_PORT_RSP: begin
-            rx_addr = sid_C[TCP_SID_BITS];
-            rx_data[0+:DEST_BITS+PID_BITS+DEST_BITS] = rsid_in[0+:DEST_BITS+PID_BITS+DEST_BITS];
-
-            tx_addr = rsid_in[DEST_BITS+:PID_BITS+DEST_BITS];
-            tx_data = sid_C[TCP_SID_BITS];
-
-            if(rsid_in[TCP_RSESSION_BITS-1]) begin
-                tx_wr = ~0;
-                rx_wr = ~0;
-            end
+        else if (ntf_wr_req) begin
+            a_addr    = ntf_wr_sid;
+            a_data_in = {{(SID_RAM_BITS-SID_DATA_BITS){1'b0}}, {ntf_wr_valid, ntf_wr_vfid}};
+            a_we      = {SID_DATA_BYTES{1'b1}};
         end
-
-        ST_CLOSE: begin
-            m_close_req.valid = 1'b1;
+        else if (cls_rd) begin
+            a_addr    = cls_rd_sid;
         end
-
-        ST_LUP_OPEN: begin
-            m_open_req.valid = 1'b1;
-        end
-
-        ST_OPEN_RSP_WAIT: begin
-            s_open_rsp.ready = 1'b1;
-            sid_N = s_open_rsp.data.sid;
-        end
-
-        ST_OPEN: begin
-            rx_addr = sid_C[TCP_SID_BITS];
-            rx_data[0+:PID_BITS+DEST_BITS] = {vfid_C, pid_C, dest_C};
-
-            tx_addr = {vfid_C, pid_C};
-            tx_data = sid_C[TCP_SID_BITS];
-
-            tx_wr = ~0;
-            rx_wr = ~0;
-        end
-
-        ST_OPEN_RSP_FAIL: begin
-            m_open_rsp.valid = 1'b1;
-            m_open_rsp.data.success = 1'b0;
-        end
-
-        ST_OPEN_RSP_SUCCESS: begin
-            m_open_rsp.valid = 1'b1;
-            m_open_rsp.data.success = 1'b1;
-        end
-
-    endcase
-end
-
-// RX table
-ram_tp_nc #(
-    .ADDR_BITS(TCP_SID_BITS),
-    .DATA_BITS(16)
-) isnt_rx_conn (
-    .clk(aclk),
-    .a_en(1'b1),
-    .a_we(rx_wr),
-    .a_addr(rx_addr),
-    .b_en(rx_en),
-    .b_addr(s_rx_meta.data.sid),
-    .a_data_in(rx_data),
-    .a_data_out(rx_data_out),
-    .b_data_out(rx_rsid)
-);
-
-// TX table
-ram_tp_nc #(
-    .ADDR_BITS(DEST_BITS+PID_BITS),
-    .DATA_BITS(16)
-) isnt_tx_conn (
-    .clk(aclk),
-    .a_en(1'b1),
-    .a_we(tx_wr),
-    .a_addr(tx_addr),
-    .b_en(tx_en),
-    .b_addr({s_tx_meta_r.data.vfid, s_tx_meta_r.data.pid}),
-    .a_data_in(tx_data),
-    .a_data_out(tx_data_out),
-    .b_data_out(tx_sid)
-);
-
-metaIntf #(.STYPE(tcp_meta_r_t)) rx_meta_q (.*);
-metaIntf #(.STYPE(tcp_meta_t)) tx_meta_q (.*);
-
-always_ff @(posedge aclk) begin
-    if (~aresetn) begin
-        rx_meta_q.valid <= 1'b0;
-        tx_meta_q.valid <= 1'b0;
-
-        rx_meta_q.data <= 0;
-        tx_meta_q.data <= 0;
     end
-    else begin
-        if(rx_meta_q.ready) begin
-            rx_meta_q.valid <= s_rx_meta.valid;
 
-            rx_meta_q.data.len <= s_rx_meta.data.len;
-            rx_meta_q.data.dest <= rx_rsid[0+:DEST_BITS];
-            rx_meta_q.data.pid <= rx_rsid[DEST_BITS+:PID_BITS];
-            rx_meta_q.data.vfid <= rx_rsid[DEST_BITS+PID_BITS+:DEST_BITS];
+
+    // Close ------------
+    // A close is only forwarded if the session belongs to the requesting vFPGA
+
+    typedef enum logic [2:0] { C_IDLE, C_REQ, C_WAIT, C_WAIT_2, C_SEND } c_state_t;
+    c_state_t c_state_C, c_state_N;
+
+    tcp_close_req_t            cls_buf_C, cls_buf_N;
+    logic [N_REGIONS_BITS-1:0] vfid_cls_C, vfid_cls_N;
+
+    metaIntf #(.STYPE(tcp_close_req_t)) close_req_arb ();
+    logic [N_REGIONS_BITS-1:0] vfid_cls_arb;
+
+    meta_arbiter #(
+        .DATA_BITS($bits(tcp_close_req_t))
+    ) i_tcp_close_req_arb_in (
+        .aclk    (aclk),
+        .aresetn (aresetn),
+        .s_meta  (s_close_req),
+        .m_meta  (close_req_arb),
+        .id_out  (vfid_cls_arb)
+    );
+
+    logic cls_owner;
+    assign cls_owner = a_data_out[SID_DATA_BITS-1] && (a_data_out[N_REGIONS_BITS-1:0] == vfid_cls_C) &&
+                       !(|cls_buf_C.sid[TCP_SESSION_BITS-1:SID_ADDR_BITS]);
+
+    // -- REG (CLOSE) ------------------------------------------------------------
+    always_ff @(posedge aclk) begin : REG_CLOSE
+        if (!aresetn) begin
+            c_state_C  <= C_IDLE;
+            cls_buf_C  <= '0;
+            vfid_cls_C <= '0;
+        end
+        else begin
+            c_state_C  <= c_state_N;
+            cls_buf_C  <= cls_buf_N;
+            vfid_cls_C <= vfid_cls_N;
+        end
+    end
+
+    // -- NSL (CLOSE) ------------------------------------------------------------
+    always_comb begin : NSL_CLOSE
+        c_state_N = c_state_C;
+        case (c_state_C)
+            C_IDLE:   c_state_N = (close_req_arb.valid && !clr_C) ? C_REQ : C_IDLE;
+            C_REQ:    c_state_N = (|a_we) ? C_REQ : C_WAIT;
+            C_WAIT:   c_state_N = C_WAIT_2;
+            C_WAIT_2: c_state_N = cls_owner ? C_SEND : C_IDLE;
+            C_SEND:   c_state_N = m_close_req.ready ? C_IDLE : C_SEND;
+            default:  c_state_N = C_IDLE;
+        endcase
+    end
+
+    // -- DP (CLOSE) -------------------------------------------------------------
+    always_comb begin : DP_CLOSE
+        close_req_arb.ready = 1'b0;
+        m_close_req.valid   = 1'b0;
+        m_close_req.data    = cls_buf_C;
+
+        cls_buf_N  = cls_buf_C;
+        vfid_cls_N = vfid_cls_C;
+
+        cls_rd     = (c_state_C == C_REQ);
+        cls_rd_sid = cls_buf_C.sid[SID_ADDR_BITS-1:0];
+
+        case (c_state_C)
+            C_IDLE: begin
+                close_req_arb.ready = !clr_C;
+                if (close_req_arb.valid && !clr_C) begin
+                    cls_buf_N  = close_req_arb.data;
+                    vfid_cls_N = vfid_cls_arb;
+                end
+            end
+
+            C_SEND: begin
+                m_close_req.valid = 1'b1;
+            end
+            default: ;
+        endcase
+    end
+
+
+    // Open ------------
+
+    typedef enum logic [1:0] { ST_IDLE, ST_REQ_SEND, ST_WAIT, ST_RSP_SEND } o_state_t;
+    o_state_t o_state_C, o_state_N;
+
+    tcp_open_req_t  req_buf_C,  req_buf_N;     
+    logic [N_REGIONS_BITS-1:0] vfid_open_C, vfid_open_N;
+    tcp_open_rsp_t  rsp_buf_C,  rsp_buf_N;
+
+    logic [N_REGIONS-1 : 0] m_open_rsp_ready;
+    logic [N_REGIONS-1 : 0] m_open_rsp_valid;
+    logic [$bits(tcp_open_rsp_t)-1 : 0] m_open_rsp_data [N_REGIONS];
+
+    metaIntf #(.STYPE(tcp_open_req_t)) open_req_arb ();
+    logic [N_REGIONS_BITS-1:0] vfid_open_arb;
+
+    meta_arbiter #(
+        .DATA_BITS($bits(tcp_open_req_t))
+    ) i_tcp_open_req_arb_in (
+        .aclk    (aclk),
+        .aresetn (aresetn),
+        .s_meta  (s_open_req),
+        .m_meta  (open_req_arb),
+        .id_out  (vfid_open_arb)
+    );
+
+
+    // -- REG (OPEN) -------------------------------------------------------------
+    always_ff @(posedge aclk) begin : REG_OPEN
+        if (!aresetn) begin
+            o_state_C    <= ST_IDLE;
+            req_buf_C    <= '0;
+            vfid_open_C  <= '0;
+            rsp_buf_C    <= '0;
+        end
+        else begin
+            o_state_C    <= o_state_N;
+            req_buf_C    <= req_buf_N;
+            vfid_open_C  <= vfid_open_N;
+            rsp_buf_C    <= rsp_buf_N;
+        end
+    end
+
+    // -- NSL (OPEN) -------------------------------------------------------------
+    always_comb begin : NSL_OPEN
+        o_state_N = o_state_C;
+        case (o_state_C)
+            ST_IDLE:       o_state_N = (open_req_arb.valid && !clr_C) ? ST_REQ_SEND : ST_IDLE;
+            ST_REQ_SEND:   o_state_N = m_open_req.ready   ? ST_WAIT     : ST_REQ_SEND;
+            ST_WAIT:       o_state_N = s_open_rsp.valid   ? ST_RSP_SEND : ST_WAIT;
+            ST_RSP_SEND:   o_state_N = (m_open_rsp_ready[vfid_open_C]) ? ST_IDLE : ST_RSP_SEND;
+            default:       o_state_N = ST_IDLE;
+        endcase
+    end
+
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+        assign m_open_rsp_ready[i] = m_open_rsp[i].ready;
+        assign m_open_rsp[i].valid = m_open_rsp_valid[i];
+        assign m_open_rsp[i].data  = m_open_rsp_data[i];
+    end
+
+    // -- DP (OPEN) --------------------------------------------------------------
+    always_comb begin : DP_OPEN
+        open_req_arb.ready   = 1'b0;
+        m_open_req.valid     = 1'b0;
+        m_open_req.data      = req_buf_C;
+        s_open_rsp.ready     = 1'b0;
+
+        for (int i = 0; i < N_REGIONS; i++) begin
+            m_open_rsp_valid[i] = 1'b0;
+            m_open_rsp_data[i]  = '0;
         end
 
-        if(tx_meta_q.ready) begin
-            tx_meta_q.valid <= s_tx_meta_r.valid;
+        req_buf_N    = req_buf_C;
+        vfid_open_N  = vfid_open_C;
+        rsp_buf_N    = rsp_buf_C;
 
-            tx_meta_q.data.len <= s_tx_meta_r.data.len;
-            tx_meta_q.data.sid <= tx_sid;
-        end       
+        open_wr_req  = 1'b0;
+        open_wr_sid  = '0;
+        open_wr_vfid = '0;
+
+        case (o_state_C)
+            ST_IDLE: begin
+                if (open_req_arb.valid && !clr_C) begin
+                    open_req_arb.ready   = 1'b1;
+                    req_buf_N            = open_req_arb.data;
+                    vfid_open_N          = vfid_open_arb;
+                end
+            end
+
+            ST_REQ_SEND: begin
+                m_open_req.valid      = 1'b1;
+                m_open_req.data       = req_buf_C;
+                m_open_req.data.owner = vfid_open_C;
+            end
+
+            ST_WAIT: begin
+                s_open_rsp.ready = 1'b1;
+                if (s_open_rsp.valid) begin
+                    rsp_buf_N = s_open_rsp.data;
+                end
+            end
+
+            ST_RSP_SEND: begin
+                // Only a successful open owns its session
+                open_wr_req  = |rsp_buf_C.success;
+                open_wr_sid  = rsp_buf_C.sid[SID_ADDR_BITS - 1 : 0];
+                open_wr_vfid = vfid_open_C;
+                m_open_rsp_valid[vfid_open_C] = 1'b1;
+                m_open_rsp_data[vfid_open_C]  = rsp_buf_C;
+            end
+            default: ;
+        endcase
     end
-end
 
-queue_meta #(.QDEPTH(16)) inst_rx_q (.aclk(aclk), .aresetn(aresetn), .s_meta(rx_meta_q), .m_meta(m_rx_meta_r));
-queue_meta #(.QDEPTH(16)) inst_tx_q (.aclk(aclk), .aresetn(aresetn), .s_meta(tx_meta_q), .m_meta(m_tx_meta));
+    // Notify ------------
+    typedef enum logic [1:0] { N_IDLE, N_WR, N_SEND } n_state_t;
+    n_state_t n_state_C, n_state_N;
 
-assign rx_en = rx_meta_q_ready;
-assign tx_en = tx_meta_q_ready;
+    tcp_notify_t not_C, not_N;
 
-`AXIS_ASSIGN(s_axis_rx, m_axis_rx_r)
-`AXIS_ASSIGN(s_axis_tx_r, m_axis_tx)
+    // Passive opens take the owner the TOE reports, closes clear the entry
+    logic not_wr;
+    assign not_wr = not_C.closed || (not_C.opened && (not_C.owner < N_REGIONS));
 
+    // -- REG (NOTIFY) -----------------------------------------------------------
+    always_ff @(posedge aclk) begin : REG_NOTIFY
+        if (!aresetn) begin
+            n_state_C <= N_IDLE;
+            not_C     <= '0;
+        end else begin
+            n_state_C <= n_state_N;
+            not_C     <= not_N;
+        end
+    end
+
+    // -- NSL (NOTIFY) -----------------------------------------------------------
+    always_comb begin : NSL_NOTIFY
+        n_state_N = n_state_C;
+        case (n_state_C)
+            N_IDLE:  n_state_N = (s_notify.valid && !clr_C) ? N_WR : N_IDLE;
+            N_WR:    n_state_N = (!not_wr || ntf_wr_gnt) ? ((not_C.len != 0) ? N_SEND : N_IDLE) : N_WR;
+            N_SEND:  n_state_N = m_notify.ready ? N_IDLE : N_SEND;
+            default: n_state_N = N_IDLE;
+        endcase
+    end
+
+    // -- DP (NOTIFY) ------------------------------------------------------------
+    always_comb begin : DP_NOTIFY
+        not_N          = not_C;
+        s_notify.ready = 1'b0;
+
+        ntf_wr_req     = (n_state_C == N_WR) && not_wr;
+        ntf_wr_sid     = not_C.sid[SID_ADDR_BITS-1:0];
+        ntf_wr_valid   = !not_C.closed;
+        ntf_wr_vfid    = not_C.owner[N_REGIONS_BITS-1:0];
+
+        m_notify.valid = (n_state_C == N_SEND);
+        m_notify.data  = not_C;
+
+        if (n_state_C == N_IDLE) begin
+            s_notify.ready = !clr_C;
+            if (s_notify.valid && !clr_C) begin
+                not_N = s_notify.data;
+            end
+        end
+    end
+
+    // -- SID MAP RAM ------------------------------------------------------------
+    ram_tp_c #(
+        .ADDR_BITS (SID_ADDR_BITS),   
+        .DATA_BITS (SID_RAM_BITS)
+    ) port_table_inst (
+        .clk        (aclk),
+
+        .a_en       (1'b1),
+        .a_we       (a_we),
+        .a_addr     (a_addr),                     
+        .a_data_in  (a_data_in),
+        .a_data_out (a_data_out),
+
+        .b_en       (1'b1),
+        .b_addr     (lup_sid[SID_ADDR_BITS-1:0]),
+        .b_data_out (b_data_out)
+    );
+
+    assign lup_valid = b_data_out[SID_DATA_BITS-1] && !(|lup_sid[TCP_SESSION_BITS-1:SID_ADDR_BITS]) && !clr_C;
+    assign lup_vfid  = b_data_out[N_REGIONS_BITS-1:0];
 
 endmodule

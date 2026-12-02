@@ -54,6 +54,7 @@ module tcp_stack #(
     metaIntf.m                  m_tcp_rx_meta,
     metaIntf.s                  s_tcp_tx_meta,
     metaIntf.m                  m_tcp_tx_stat,
+    metaIntf.s                  s_tcp_rx_credit,
 
     AXI4S.s                     s_axis_tcp_tx,
     AXI4S.m                     m_axis_tcp_rx,
@@ -108,6 +109,7 @@ metaIntf #(.STYPE(logic[TCP_RD_PKG_REQ_BITS-1:0])) axis_read_package (.aclk(nclk
 metaIntf #(.STYPE(logic[TCP_RX_META_BITS-1:0])) axis_rx_metadata (.aclk(nclk), .aresetn(nresetn));
 metaIntf #(.STYPE(logic[TCP_TX_META_BITS-1:0])) axis_tx_metadata (.aclk(nclk), .aresetn(nresetn));
 metaIntf #(.STYPE(logic[TCP_TX_STAT_BITS-1:0])) axis_tx_status (.aclk(nclk), .aresetn(nresetn));
+metaIntf #(.STYPE(logic[TCP_RX_CREDIT_BITS-1:0])) axis_rx_credit (.aclk(nclk), .aresetn(nresetn));
 
 wire[31:0] rx_buffer_data_count;
 reg[15:0] rx_buffer_data_count_reg;
@@ -270,6 +272,11 @@ toe_ip toe_inst_nb (
 .m_axis_tx_data_rsp_TREADY(axis_tx_status.ready),
 .m_axis_tx_data_rsp_TDATA(axis_tx_status.data),
 
+// rx credit
+.s_axis_rx_credit_TVALID(axis_rx_credit.valid),
+.s_axis_rx_credit_TREADY(axis_rx_credit.ready),
+.s_axis_rx_credit_TDATA(axis_rx_credit.data),
+
 .myIpAddress(local_ip_address),
 .regSessionCount(session_count_data),
 .regSessionCount_ap_vld(session_count_valid),
@@ -356,9 +363,9 @@ toe_ip toe_inst_nb (
 
 /* Application Interface */
 // listen&close port
-.s_axis_listen_port_req_V_V_TVALID(axis_listen_port.valid),
-.s_axis_listen_port_req_V_V_TREADY(axis_listen_port.ready),
-.s_axis_listen_port_req_V_V_TDATA(axis_listen_port.data),
+.s_axis_listen_port_req_V_TVALID(axis_listen_port.valid),
+.s_axis_listen_port_req_V_TREADY(axis_listen_port.ready),
+.s_axis_listen_port_req_V_TDATA(axis_listen_port.data),
 .m_axis_listen_port_rsp_V_TVALID(axis_listen_port_status.valid),
 .m_axis_listen_port_rsp_V_TREADY(axis_listen_port_status.ready),
 .m_axis_listen_port_rsp_V_TDATA(axis_listen_port_status.data),
@@ -404,6 +411,11 @@ toe_ip toe_inst_nb (
 .m_axis_tx_data_rsp_V_TVALID(axis_tx_status.valid),
 .m_axis_tx_data_rsp_V_TREADY(axis_tx_status.ready),
 .m_axis_tx_data_rsp_V_TDATA(axis_tx_status.data),
+
+// rx credit
+.s_axis_rx_credit_V_TVALID(axis_rx_credit.valid),
+.s_axis_rx_credit_V_TREADY(axis_rx_credit.ready),
+.s_axis_rx_credit_V_TDATA(axis_rx_credit.data),
 
 .myIpAddress_V(local_ip_address),
 .regSessionCount_V(session_count_data),
@@ -536,6 +548,11 @@ toe_ip toe_inst_b (
 .m_axis_tx_data_rsp_TREADY(axis_tx_status.ready),
 .m_axis_tx_data_rsp_TDATA(axis_tx_status.data),
 
+// rx credit
+.s_axis_rx_credit_TVALID(axis_rx_credit.valid),
+.s_axis_rx_credit_TREADY(axis_rx_credit.ready),
+.s_axis_rx_credit_TDATA(axis_rx_credit.data),
+
 .myIpAddress(local_ip_address),
 .regSessionCount(session_count_data),
 .regSessionCount_ap_vld(session_count_valid),
@@ -614,9 +631,9 @@ toe_ip toe_inst_b (
 
 /* Application Interface */
 // listen&close port
-.s_axis_listen_port_req_V_V_TVALID(axis_listen_port.valid),
-.s_axis_listen_port_req_V_V_TREADY(axis_listen_port.ready),
-.s_axis_listen_port_req_V_V_TDATA(axis_listen_port.data),
+.s_axis_listen_port_req_V_TVALID(axis_listen_port.valid),
+.s_axis_listen_port_req_V_TREADY(axis_listen_port.ready),
+.s_axis_listen_port_req_V_TDATA(axis_listen_port.data),
 .m_axis_listen_port_rsp_V_TVALID(axis_listen_port_status.valid),
 .m_axis_listen_port_rsp_V_TREADY(axis_listen_port_status.ready),
 .m_axis_listen_port_rsp_V_TDATA(axis_listen_port_status.data),
@@ -662,6 +679,11 @@ toe_ip toe_inst_b (
 .m_axis_tx_data_rsp_V_TVALID(axis_tx_status.valid),
 .m_axis_tx_data_rsp_V_TREADY(axis_tx_status.ready),
 .m_axis_tx_data_rsp_V_TDATA(axis_tx_status.data),
+
+// rx credit
+.s_axis_rx_credit_V_TVALID(axis_rx_credit.valid),
+.s_axis_rx_credit_V_TREADY(axis_rx_credit.ready),
+.s_axis_rx_credit_V_TDATA(axis_rx_credit.data),
 
 .myIpAddress_V(local_ip_address),
 .regSessionCount_V(session_count_data),
@@ -770,7 +792,7 @@ assign m_axis_tcp_mem_wr[ddrPortNetworkTx].tlast = axis_txwrite_data.tlast;
 
 // Register slices to avoid combinatorial loops created by HLS due to the new axis INTERFACE (enforced since 19.1)
 
-axis_register_slice_tcp_16 listen_port_slice (
+axis_register_slice_tcp_32 listen_port_slice (
   .aclk(nclk),                    // input wire aclk
   .aresetn(nresetn),              // input wire aresetn
   .s_axis_tvalid(s_tcp_listen_req.valid),  // input wire s_axis_tvalid
@@ -792,7 +814,7 @@ axis_register_slice_tcp_8 port_status_slice (
   .m_axis_tdata(m_tcp_listen_rsp.data)    // output wire [7 : 0] m_axis_tdata
 );
 
-axis_register_slice_tcp_48 open_connection_slice (
+axis_register_slice_tcp_64 open_connection_slice (
   .aclk(nclk),                    // input wire aclk
   .aresetn(nresetn),              // input wire aresetn
   .s_axis_tvalid(s_tcp_open_req.valid),  // input wire s_axis_tvalid
@@ -878,23 +900,17 @@ axis_register_slice_tcp_64 axis_tx_status_slice (
   .m_axis_tdata(m_tcp_tx_stat.data)    // output wire [7 : 0] m_axis_tdata
 );
 
-logic[15:0] read_cmd_counter;
-logic[15:0] read_pkg_counter;
-
-always @(posedge nclk) begin
-    if (~nresetn) begin
-        read_cmd_counter <= '0;
-        read_pkg_counter <= '0;
-    end
-    else begin
-        if (m_tcp_mem_rd_cmd[ddrPortNetworkTx].valid && m_tcp_mem_rd_cmd[ddrPortNetworkTx].ready) begin
-            read_cmd_counter <= read_cmd_counter + 1;
-        end
-        if (s_axis_tcp_mem_rd[ddrPortNetworkTx].tvalid && s_axis_tcp_mem_rd[ddrPortNetworkTx].tready && s_axis_tcp_mem_rd[ddrPortNetworkTx].tlast) begin
-            read_pkg_counter <= read_pkg_counter + 1;
-        end
-    end
-end
+// RX credit {beats, owner}, used by the TOE only with RX_DDR_BYPASS_EN
+axis_register_slice_tcp_16 rx_credit_slice (
+  .aclk(nclk),
+  .aresetn(nresetn),
+  .s_axis_tvalid(s_tcp_rx_credit.valid),
+  .s_axis_tready(s_tcp_rx_credit.ready),
+  .s_axis_tdata(s_tcp_rx_credit.data),
+  .m_axis_tvalid(axis_rx_credit.valid),
+  .m_axis_tready(axis_rx_credit.ready),
+  .m_axis_tdata(axis_rx_credit.data)
+);
 
 endgenerate
 

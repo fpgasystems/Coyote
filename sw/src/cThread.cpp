@@ -36,6 +36,7 @@
 #include <netdb.h>
 #include <syslog.h>
 
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 #include <sys/epoll.h>
@@ -118,6 +119,25 @@ int eventHandler(int fd, int efd, int terminate_efd, std::function<void(int)> ui
 }
 
 static unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
+
+// Lock of the vFPGA's connection management registers (TCP listen/open/close, RDMA QP context), shared by all
+// threads of the vFPGA: flock() on the vFPGA's file, which the kernel also releases if the holder dies
+namespace {
+class MgmtLock {
+public:
+    explicit MgmtLock(int fd) : fd(fd) {
+        while (flock(fd, LOCK_EX) == -1) {
+            if (errno != EINTR)
+                throw std::runtime_error("ERROR: cThread: could not take the connection management lock: " + std::string(strerror(errno)));
+        }
+    }
+    ~MgmtLock() { flock(fd, LOCK_UN); }
+    MgmtLock(const MgmtLock&) = delete;
+    MgmtLock& operator=(const MgmtLock&) = delete;
+private:
+    int fd;
+};
+}
 
 cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(int)> uisr):
   hpid(hpid), vfid(vfid),
@@ -261,6 +281,29 @@ void cThread::releaseResources() noexcept {
         // If freeMem fails, we remove the address anyways without cleanup
         mapped_pages.erase(vaddr);
 	}
+
+    // Stop listening and close any TCP sessions left open by this thread (must happen before the cnfg registers are unmapped)
+    if (fcnfg.en_tcp) {
+        // Each port and session separately, so that one failure does not leave the others open
+        for (uint16_t port : tcp_ports) {
+            try {
+                tcpPortReq(port | TCP_STOP_LISTEN_BIT, TCP_MGMT_TIMEOUT_MS);
+            } catch(const std::exception& e) {
+                std::cerr << "ERROR: releaseResources could not stop listening on port " << port << ": " << e.what() << std::endl;
+            } catch (...) {}
+        }
+        tcp_ports.clear();
+
+        for (uint16_t sid : std::vector<uint16_t>(tcp_sessions.begin(), tcp_sessions.end())) {
+            try {
+                closeConnTcp(sid);
+            } catch(const std::exception& e) {
+                std::cerr << "ERROR: releaseResources could not close TCP session " << sid << ": " << e.what() << std::endl;
+            } catch (...) {}
+        }
+        tcp_sessions.clear();
+    }
+
 	munmapFpga();
 
     // Unregister Coyote thread ID
@@ -1049,37 +1092,6 @@ void cThread::invoke(CoyoteOper oper, rdmaSg sg, bool last) {
     }
 }
 
-void cThread::invoke(CoyoteOper oper, tcpSg sg, bool last) {
-    // Argument checks
-    DBG1("cThread: Call invoke for a TCP operation with length " << sg.len);
-
-    if (!isRemoteTcp(oper)) {
-        throw std::runtime_error("ERROR: cThread::invoke() called with tcpSg flags, but the operation is not a TCP_SEND; exiting...");
-    }
-
-    if (!fcnfg.en_tcp) {
-        throw std::runtime_error("ERROR: cThread::invoke() called for a TCP operation, but the shell was not synthesized with TCP support, exiting...");
-    }
-
-    if (sg.len > MAX_TRANSFER_SIZE) {
-        throw std::runtime_error("ERROR: cThread::invoke() - transfers over 128MB are currently not supported in Coyote, exiting...");
-    }
-
-    // Trigger the operation
-    uint64_t ctrl_cmd_src = 0;
-    uint64_t ctrl_cmd_dst = 
-        ((ctid & CTRL_PID_MASK) << CTRL_PID_OFFS) |
-        ((sg.stream & CTRL_STRM_MASK) << CTRL_STRM_OFFS) | 
-        ((sg.dest & CTRL_DEST_MASK) << CTRL_DEST_OFFS) |
-        (last ? CTRL_LAST : 0x0) |
-        (CTRL_START) |
-        (static_cast<uint64_t>(sg.len) << CTRL_LEN_OFFS);
-
-    uint64_t addr_cmd_src = 0;
-    uint64_t addr_cmd_dst = 0;
-
-    postCmd(addr_cmd_dst, ctrl_cmd_dst, addr_cmd_src, ctrl_cmd_src);
-}
 
 uint32_t cThread::checkCompleted(CoyoteOper coper) const {
     DBG1("cThread: Called checkCompleted");
@@ -1182,6 +1194,8 @@ void cThread::writeQpContext(uint32_t port) {
 
     uint64_t offs[3];
     if (fcnfg.en_rdma) {
+        MgmtLock guard(fd);
+
         // Derive register values from QP number, rkey, PSN and virtual address 
         offs[0] = ((static_cast<uint64_t>(qpair->local.qpn) & 0xffffff) << QP_CONTEXT_QPN_OFFS) |
                   ((static_cast<uint64_t>(qpair->remote.rkey) & 0xffffffff) << QP_CONTEXT_RKEY_OFFS);
@@ -1455,6 +1469,146 @@ void cThread::closeConn() {
             std::cout << "Successfully closed connection to the server" << std::endl;
         }
     }
+}
+
+void cThread::listenTcp(uint16_t port, uint32_t timeout_ms) {
+    DBG1("cThread: listenTcp on port " << port);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::listenTcp() called but shell not synthesised with TCP support");
+
+    if (port & TCP_STOP_LISTEN_BIT)
+        throw std::runtime_error("ERROR: cThread::listenTcp() port must be below 32768");
+
+    int rsp = tcpPortReq(port, timeout_ms);
+    if (rsp < 0)
+        throw std::runtime_error("ERROR: cThread::listenTcp() no answer from the TCP stack");
+    if (rsp == 0)
+        throw std::runtime_error("ERROR: cThread::listenTcp() port rejected by TCP stack");
+
+    tcp_ports.insert(port);
+}
+
+void cThread::stopListenTcp(uint16_t port, uint32_t timeout_ms) {
+    DBG1("cThread: stopListenTcp on port " << port);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() called but shell not synthesised with TCP support");
+
+    if (port & TCP_STOP_LISTEN_BIT)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() port must be below 32768");
+
+    tcp_ports.erase(port);
+
+    int rsp = tcpPortReq(port | TCP_STOP_LISTEN_BIT, timeout_ms);
+    if (rsp < 0)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() no answer from the TCP stack");
+    if (rsp == 0)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() port not listened on by this vFPGA");
+}
+
+bool cThread::pollTcpStat(CnfgLegRegs reg_leg, [[maybe_unused]] CnfgAvxRegs reg_avx, uint64_t busy, uint32_t timeout_ms, uint64_t &stat) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    do {
+#ifdef EN_AVX
+        if (fcnfg.en_avx) {
+            __m256i raw = avxRegs()[static_cast<uint32_t>(reg_avx)];
+            stat = static_cast<uint64_t>(_mm256_extract_epi64(raw, 0));
+        } else {
+#endif
+            stat = cnfg_reg[static_cast<uint32_t>(reg_leg)];
+#ifdef EN_AVX
+        }
+#endif
+        if (!(stat & busy)) return true;
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
+void cThread::writeTcpReg(CnfgLegRegs reg_leg, [[maybe_unused]] CnfgAvxRegs reg_avx, uint64_t val) {
+#ifdef EN_AVX
+    if (fcnfg.en_avx) {
+        avxRegs()[static_cast<uint32_t>(reg_avx)] = _mm256_set_epi64x(0, 0, 0, val);
+        return;
+    }
+#endif
+    cnfg_reg[static_cast<uint32_t>(reg_leg)] = val;
+}
+
+// A listen or open request is written only when no request is outstanding (busy clear), so the next answer is its own
+int cThread::tcpPortReq(uint16_t req, uint32_t timeout_ms) {
+    MgmtLock guard(fd);
+
+    uint64_t stat = 0;
+    if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_PORT_STAT_REG, CnfgAvxRegs::TCP_OPEN_PORT_STAT_REG, TCP_PORT_STAT_BUSY, timeout_ms, stat)) {
+        std::cerr << "ERROR: cThread: an earlier listen request is still outstanding after " << timeout_ms << " ms" << std::endl;
+        return -1;
+    }
+    writeTcpReg(CnfgLegRegs::TCP_OPEN_PORT_REG, CnfgAvxRegs::TCP_OPEN_PORT_REG, req);
+
+    if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_PORT_STAT_REG, CnfgAvxRegs::TCP_OPEN_PORT_STAT_REG, TCP_PORT_STAT_BUSY, timeout_ms, stat) || !(stat & 0x1)) {
+        std::cerr << "ERROR: cThread: no answer from the TCP stack to listen request 0x" << std::hex << req << std::dec
+                  << " within " << timeout_ms << " ms" << std::endl;
+        return -1;
+    }
+    return (stat >> 1) & 0x1;
+}
+
+int32_t cThread::openConnTcp(uint32_t ip_addr, uint16_t port, uint32_t timeout_ms) {
+    DBG1("cThread: openConnTcp to " << std::hex << ip_addr << ":" << std::dec << port);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::openConnTcp() called but shell not synthesised with TCP support");
+
+    MgmtLock guard(fd);
+
+    // An open of an earlier call that timed out may still be outstanding: wait for its answer and close its session
+    uint64_t stat = 0;
+    pollTcpStat(CnfgLegRegs::TCP_OPEN_CONN_STAT_REG, CnfgAvxRegs::TCP_OPEN_CONN_STAT_REG, TCP_CONN_STAT_BUSY, 0, stat);
+    if (stat & TCP_CONN_STAT_BUSY) {
+        if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_CONN_STAT_REG, CnfgAvxRegs::TCP_OPEN_CONN_STAT_REG, TCP_CONN_STAT_BUSY, timeout_ms, stat)) {
+            std::cerr << "ERROR: cThread::openConnTcp() an earlier open is still outstanding after " << timeout_ms << " ms" << std::endl;
+            return -1;
+        }
+        if ((stat >> 1) & 0x1)
+            closeTcpSession(static_cast<uint16_t>((stat >> TCP_CONN_STAT_SID_OFFS) & 0xFFFF));
+    }
+
+    // Register layout: [47:0] = {ip_port[15:0], ip_address[31:0]}
+    writeTcpReg(CnfgLegRegs::TCP_OPEN_CONN_REG, CnfgAvxRegs::TCP_OPEN_CONN_REG, (static_cast<uint64_t>(port) << 32) | ip_addr);
+
+    if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_CONN_STAT_REG, CnfgAvxRegs::TCP_OPEN_CONN_STAT_REG, TCP_CONN_STAT_BUSY, timeout_ms, stat) || !(stat & 0x1)) {
+        std::cerr << "ERROR: cThread::openConnTcp() no answer from the TCP stack within " << timeout_ms << " ms" << std::endl;
+        return -1;
+    }
+
+    if (!((stat >> 1) & 0x1)) {
+        std::cerr << "ERROR: cThread::openConnTcp() connection refused or timed out in the TCP stack" << std::endl;
+        return -1;
+    }
+
+    uint16_t session_id = static_cast<uint16_t>((stat >> TCP_CONN_STAT_SID_OFFS) & 0xFFFF);
+    DBG1("cThread: openConnTcp got session_id=" << session_id);
+    tcp_sessions.insert(session_id);
+    return session_id;
+}
+
+void cThread::closeTcpSession(uint16_t session_id) {
+    uint64_t stat = 0;
+    if (!pollTcpStat(CnfgLegRegs::TCP_CLOSE_CONN_REG, CnfgAvxRegs::TCP_CLOSE_CONN_REG, TCP_CLOSE_BUSY, TCP_MGMT_TIMEOUT_MS, stat))
+        throw std::runtime_error("ERROR: cThread: the previous TCP close request was not accepted");
+    writeTcpReg(CnfgLegRegs::TCP_CLOSE_CONN_REG, CnfgAvxRegs::TCP_CLOSE_CONN_REG, session_id);
+}
+
+void cThread::closeConnTcp(uint16_t session_id) {
+    DBG1("cThread: closeConnTcp session_id=" << session_id);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::closeConnTcp() called but shell not synthesised with TCP support");
+
+    MgmtLock guard(fd);
+    closeTcpSession(session_id);
+    tcp_sessions.erase(session_id);
 }
 
 void cThread::lock() {

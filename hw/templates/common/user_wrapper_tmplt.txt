@@ -166,16 +166,30 @@ module design_user_wrapper_{{ c_reg }} (
 
 {% if cnfg.en_tcp %}
     // TCP DESCRIPTORS
-    (* io_buffer_type = "none" *) output logic                                tcp_sq_valid,
-    (* io_buffer_type = "none" *) input  logic                                tcp_sq_ready,
-    (* io_buffer_type = "none" *) output req_t                                tcp_sq_data,
-    (* io_buffer_type = "none" *) input  logic                                tcp_rq_valid,
-    (* io_buffer_type = "none" *) output logic                                tcp_rq_ready,
-    (* io_buffer_type = "none" *) input  req_t                                tcp_rq_data,
+    (* io_buffer_type = "none" *) input  logic                         tcp_rq_wr_valid,
+    (* io_buffer_type = "none" *) output logic                         tcp_rq_wr_ready,
+    (* io_buffer_type = "none" *) input  req_t                         tcp_rq_wr_data,
+
+    (* io_buffer_type = "none" *) output logic                         tcp_sq_rd_valid,
+    (* io_buffer_type = "none" *) input  logic                         tcp_sq_rd_ready,
+    (* io_buffer_type = "none" *) output req_t                         tcp_sq_rd_data,
+
+    (* io_buffer_type = "none" *) input  logic                         tcp_cq_rd_valid,
+    (* io_buffer_type = "none" *) output logic                         tcp_cq_rd_ready,
+    (* io_buffer_type = "none" *) input  ack_t                         tcp_cq_rd_data,
+
+    (* io_buffer_type = "none" *) output logic                         tcp_sq_wr_valid,
+    (* io_buffer_type = "none" *) input  logic                         tcp_sq_wr_ready,
+    (* io_buffer_type = "none" *) output req_t                         tcp_sq_wr_data,
+
+    (* io_buffer_type = "none" *) input  logic                         tcp_cq_wr_valid,
+    (* io_buffer_type = "none" *) output logic                         tcp_cq_wr_ready,
+    (* io_buffer_type = "none" *) input  ack_t                         tcp_cq_wr_data,
 
     // AXI4S TCP/IP SINK
     (* io_buffer_type = "none" *) input  logic[AXI_NET_BITS-1:0]              axis_tcp_sink_tdata,
     (* io_buffer_type = "none" *) input  logic[AXI_NET_BITS/8-1:0]            axis_tcp_sink_tkeep,
+    (* io_buffer_type = "none" *) input  logic[PID_BITS-1:0]                  axis_tcp_sink_tid,
     (* io_buffer_type = "none" *) input  logic                                axis_tcp_sink_tlast,
     (* io_buffer_type = "none" *) output logic                                axis_tcp_sink_tready,
     (* io_buffer_type = "none" *) input  logic                                axis_tcp_sink_tvalid,
@@ -393,19 +407,40 @@ module design_user_wrapper_{{ c_reg }} (
 {% endif %}
 {% if cnfg.en_tcp %}
     // TCP descriptors
-    metaIntf #(.STYPE(req_t)) tcp_sq (.*);
-    metaIntf #(.STYPE(req_t)) tcp_sq_int (.*);
+    metaIntf #(.STYPE(req_t)) tcp_rq_wr (.*);
+    metaIntf #(.STYPE(req_t)) tcp_rq_wr_int (.*);
 
-    assign tcp_sq_valid                         = tcp_sq.valid;
-    assign tcp_sq.ready                         = tcp_sq_ready;
-    assign tcp_sq_data                          = tcp_sq.data;
+    assign tcp_rq_wr.valid       = tcp_rq_wr_valid;
+    assign tcp_rq_wr.data        = tcp_rq_wr_data;
+    assign tcp_rq_wr_ready       = tcp_rq_wr.ready;
 
-    metaIntf #(.STYPE(req_t)) tcp_rq (.*);
-    metaIntf #(.STYPE(req_t)) tcp_rq_int (.*);
+    metaIntf #(.STYPE(req_t)) tcp_sq_rd (.*);
+    metaIntf #(.STYPE(req_t)) tcp_sq_rd_int (.*);
 
-    assign tcp_rq.valid                         = tcp_rq_valid;
-    assign tcp_rq_ready                         = tcp_rq.ready;
-    assign tcp_rq.data                          = tcp_rq_data;
+    assign tcp_sq_rd_valid       = tcp_sq_rd.valid;
+    assign tcp_sq_rd_data        = tcp_sq_rd.data;
+    assign tcp_sq_rd.ready       = tcp_sq_rd_ready;
+
+    metaIntf #(.STYPE(ack_t)) tcp_cq_rd (.*);
+    metaIntf #(.STYPE(ack_t)) tcp_cq_rd_int (.*);
+
+    assign tcp_cq_rd.valid       = tcp_cq_rd_valid;
+    assign tcp_cq_rd.data        = tcp_cq_rd_data;
+    assign tcp_cq_rd_ready       = tcp_cq_rd.ready;
+
+    metaIntf #(.STYPE(req_t)) tcp_sq_wr (.*);
+    metaIntf #(.STYPE(req_t)) tcp_sq_wr_int (.*);
+
+    assign tcp_sq_wr_valid       = tcp_sq_wr.valid;
+    assign tcp_sq_wr_data        = tcp_sq_wr.data;
+    assign tcp_sq_wr.ready       = tcp_sq_wr_ready;
+
+    metaIntf #(.STYPE(ack_t)) tcp_cq_wr (.*);
+    metaIntf #(.STYPE(ack_t)) tcp_cq_wr_int (.*);
+
+    assign tcp_cq_wr.valid       = tcp_cq_wr_valid;
+    assign tcp_cq_wr.data        = tcp_cq_wr_data;
+    assign tcp_cq_wr_ready       = tcp_cq_wr.ready;
 
 {% endif %}
 {% if cnfg.en_strm %}
@@ -482,23 +517,23 @@ module design_user_wrapper_{{ c_reg }} (
 
 {% endif %}
 {% if cnfg.en_tcp %}
-    AXI4S axis_tcp_sink (.*);
-    AXI4S axis_tcp_sink_int (.*);
+    AXI4SR axis_tcp_sink (.*);
+    AXI4SR axis_tcp_sink_int (.*);
+    AXI4S axis_tcp_src (.*);
+    AXI4S axis_tcp_src_int (.*);
 
     assign axis_tcp_sink.tvalid                 = axis_tcp_sink_tvalid;
     assign axis_tcp_sink.tdata                  = axis_tcp_sink_tdata;
     assign axis_tcp_sink.tkeep                  = axis_tcp_sink_tkeep;
+    assign axis_tcp_sink.tid                    = axis_tcp_sink_tid;
     assign axis_tcp_sink.tlast                  = axis_tcp_sink_tlast;
     assign axis_tcp_sink_tready                 = axis_tcp_sink.tready;
 
-    AXI4S axis_tcp_src (.*);
-    AXI4S axis_tcp_src_int (.*);
-
-    assign axis_tcp_src_tvalid                  = axis_tcp_src.tvalid;
-    assign axis_tcp_src_tdata                   = axis_tcp_src.tdata;
-    assign axis_tcp_src_tkeep                   = axis_tcp_src.tkeep;
-    assign axis_tcp_src_tlast                   = axis_tcp_src.tlast;
-    assign axis_tcp_src.tready                  = axis_tcp_src_tready;
+    assign axis_tcp_src_tvalid                 = axis_tcp_src.tvalid;
+    assign axis_tcp_src_tdata                  = axis_tcp_src.tdata;
+    assign axis_tcp_src_tkeep                  = axis_tcp_src.tkeep;
+    assign axis_tcp_src_tlast                  = axis_tcp_src.tlast;
+    assign axis_tcp_src.tready                 = axis_tcp_src_tready;
     
 {% endif %}
 
@@ -531,7 +566,7 @@ module design_user_wrapper_{{ c_reg }} (
     axil_reg inst_reg_ctrl (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ctrl_user), .m_axi(axi_ctrl_user_int));
 
     // Notify
-    meta_reg #(.DATA_BITS($bits(irq_not_t)) inst_reg_not (.aclk(aclk), .aresetn(aresetn), .s_meta(notify_int), .m_meta(notify));
+    meta_reg #(.DATA_BITS($bits(irq_not_t))) inst_reg_not (.aclk(aclk), .aresetn(aresetn), .s_meta(notify_int), .m_meta(notify));
 
     // Host request
 {% if cnfg.en_strm %}
@@ -545,23 +580,26 @@ module design_user_wrapper_{{ c_reg }} (
 {% endif %}
 
     // Bypass
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_reg_bpss_rd (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_rd_req_int), .m_meta(bpss_rd_req));
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_reg_bpss_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_wr_req_int), .m_meta(bpss_wr_req));
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_cq_bpss_rd  (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_rd_cq), .m_meta(bpss_rd_cq_int));
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_cq_bpss_wr  (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_wr_cq), .m_meta(bpss_wr_cq_int));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_bpss_rd (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_rd_req_int), .m_meta(bpss_rd_req));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_bpss_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_wr_req_int), .m_meta(bpss_wr_req));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_cq_bpss_rd  (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_rd_cq), .m_meta(bpss_rd_cq_int));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_cq_bpss_wr  (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_wr_cq), .m_meta(bpss_wr_cq_int));
 
 {% if cnfg.en_rdma %}
     // RDMA desc
-    meta_reg #(.DATA_BITS($bits(dreq_t)) inst_reg_rdma_sq (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_sq_int), .m_meta(rdma_sq));
-    meta_reg #(.DATA_BITS($bits(ack_t)) inst_reg_rdma_cq (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_cq), .m_meta(rdma_cq_int));
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_reg_rdma_rq_rd (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_rq_rd), .m_meta(rdma_rq_rd_int));
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_reg_rdma_rq_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_rq_wr), .m_meta(rdma_rq_wr_int));
+    meta_reg #(.DATA_BITS($bits(dreq_t))) inst_reg_rdma_sq (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_sq_int), .m_meta(rdma_sq));
+    meta_reg #(.DATA_BITS($bits(ack_t))) inst_reg_rdma_cq (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_cq), .m_meta(rdma_cq_int));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_rdma_rq_rd (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_rq_rd), .m_meta(rdma_rq_rd_int));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_rdma_rq_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_rq_wr), .m_meta(rdma_rq_wr_int));
 
 {% endif %}
 {% if cnfg.en_tcp %}
-    // TCP desc
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_reg_tcp_sq (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_sq_int), .m_meta(tcp_sq));
-    meta_reg #(.DATA_BITS($bits(req_t)) inst_reg_tcp_rq (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_rq), .m_meta(tcp_rq_int));
+    // TCP desc (data-path only; management handled by cnfg_slave)
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_tcp_rq_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_rq_wr), .m_meta(tcp_rq_wr_int));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_tcp_sq_rd (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_sq_rd_int), .m_meta(tcp_sq_rd));
+    meta_reg #(.DATA_BITS($bits(ack_t))) inst_reg_tcp_cq_rd (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_cq_rd), .m_meta(tcp_cq_rd_int));
+    meta_reg #(.DATA_BITS($bits(req_t))) inst_reg_tcp_sq_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_sq_wr_int), .m_meta(tcp_sq_wr));
+    meta_reg #(.DATA_BITS($bits(ack_t))) inst_reg_tcp_cq_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_cq_wr), .m_meta(tcp_cq_wr_int));
 
 {% endif %}
 {% if cnfg.en_strm %}
@@ -587,7 +625,7 @@ module design_user_wrapper_{{ c_reg }} (
 {% endif %}
 {% if cnfg.en_tcp %}
     // AXIS tcp
-    axis_reg inst_reg_axis_tcp_sink (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_tcp_sink), .m_axis(axis_tcp_sink_int));
+    axisr_reg inst_reg_axis_tcp_sink (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_tcp_sink), .m_axis(axis_tcp_sink_int));
     axis_reg inst_reg_axis_tcp_src  (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_tcp_src_int), .m_axis(axis_tcp_src));
 
 {% endif %}
@@ -629,10 +667,12 @@ module design_user_wrapper_{{ c_reg }} (
 
 {% endif %} 
 {% if cnfg.en_tcp %}
-    // TCP desc
-    `META_ASSIGN(tcp_sq_int, tcp_sq)
-    `META_ASSIGN(tcp_rq, tcp_rq_int)
-
+    // TCP desc (data-path only)
+    `META_ASSIGN(tcp_rq_wr          , tcp_rq_wr_int)
+    `META_ASSIGN(tcp_sq_rd_int      , tcp_sq_rd)
+    `META_ASSIGN(tcp_cq_rd          , tcp_cq_rd_int)
+    `META_ASSIGN(tcp_sq_wr_int      , tcp_sq_wr)
+    `META_ASSIGN(tcp_cq_wr          , tcp_cq_wr_int)
 {% endif %} 
 {% if cnfg.en_strm %}
     // AXIS host
@@ -657,7 +697,7 @@ module design_user_wrapper_{{ c_reg }} (
 {% endif %}
 {% if cnfg.en_tcp %}
     // AXIS tcp
-    `AXIS_ASSIGN(axis_tcp_sink, axis_tcp_sink_int)
+    `AXISR_ASSIGN(axis_tcp_sink, axis_tcp_sink_int)
     `AXIS_ASSIGN(axis_tcp_src_int, axis_tcp_src)
 
 {% endif %}
@@ -741,10 +781,43 @@ module design_user_wrapper_{{ c_reg }} (
 
     // Host user arbiters
 {% if cnfg.en_net %}
+{% if cnfg.en_tcp %}
+    // TCP reads are split off before the host merge; they need no credit, the data is buffered in the shell
+    metaIntf #(.STYPE(dreq_t)) user_remote_sq_rd_rdma (.*);
+
+    dreq_mux_net_1_2 #(
+        .RD(1)
+    ) inst_dreq_mux_rd (
+        .s_req(user_remote_sq_rd),
+        .m_req_0(user_remote_sq_rd_rdma),
+        .m_req_1(tcp_sq_rd_int),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+
+    // TCP writes too, so a TCP chunk waiting for its payload can't block host RDMA writes
+    metaIntf #(.STYPE(dreq_t)) user_remote_sq_wr_rdma (.*);
+    metaIntf #(.STYPE(req_t)) remote_sq_wr_tcp (.*);
+
+    dreq_mux_net_1_2 #(
+        .RD(0)
+    ) inst_dreq_mux_wr (
+        .s_req(user_remote_sq_wr),
+        .m_req_0(user_remote_sq_wr_rdma),
+        .m_req_1(remote_sq_wr_tcp),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+
+{% endif %}
     dreq_arb_2_1 inst_arb_remote_rd (
         .aclk(aclk),
         .aresetn(aresetn),
+{% if cnfg.en_tcp %}
+        .s_req_0(user_remote_sq_rd_rdma),
+{% else %}
         .s_req_0(user_remote_sq_rd),
+{% endif %}
         .s_req_1(host_remote_sq_rd),
         .m_req(remote_sq_rd)
     );
@@ -752,7 +825,11 @@ module design_user_wrapper_{{ c_reg }} (
     dreq_arb_2_1 inst_arb_remote_wr (
         .aclk(aclk),
         .aresetn(aresetn),
+{% if cnfg.en_tcp %}
+        .s_req_0(user_remote_sq_wr_rdma),
+{% else %}
         .s_req_0(user_remote_sq_wr),
+{% endif %}
         .s_req_1(host_remote_sq_wr),
         .m_req(remote_sq_wr)
     );
@@ -953,21 +1030,35 @@ module design_user_wrapper_{{ c_reg }} (
 
 {% endif %}
 {% if cnfg.en_tcp %}
-    metaIntf #(.STYPE(req_t)) remote_sq_wr_tcp (.*);
-    metaIntf #(.STYPE(req_t)) remote_sq_cmd_tcp (.*);
-    metaIntf #(.STYPE(req_t)) remote_cred_wr_tcp (.*);
+    // TCP RX data, demultiplexed by tid (= dest)
+    AXI4SR axis_tcp_recv_int [N_TCP_AXI] (.*);
 
-    metaIntf #(.STYPE(req_t)) tcp_rq_wr_int (.*);
-    
+    axis_mux_user_tcp #(
+        .N_DESTS(N_TCP_AXI)
+    ) inst_axis_tcp_mux (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axis(axis_tcp_sink_int),
+        .m_axis(axis_tcp_recv_int)
+    );
+
+    // TCP TX: PMTU_TCP chunks, each released once its payload is buffered
+    AXI4SR axis_tcp_send_int [N_TCP_AXI] (.*);
+
+    remote_credits_wr_tcp #(
+        .N_DESTS(N_TCP_AXI)
+    ) inst_remote_credits_wr_tcp (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_req(remote_sq_wr_tcp),
+        .m_req(tcp_sq_wr_int),
+        .s_axis(axis_tcp_send_int),
+        .m_axis(axis_tcp_src_int)
+    );
+
 {% endif %}
 {% if cnfg.en_tcp and cnfg.en_rdma %}
-    dreq_mux_net_1_2 inst_dreq_mux (
-        .s_req(remote_sq_wr),
-        .m_req_0(remote_sq_wr_rdma),
-        .m_req_2(remote_sq_wr_tcp),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
+    `META_ASSIGN(remote_sq_wr, remote_sq_wr_rdma)
 
     remote_credits_rd #(
         .N_DESTS(N_RDMA_AXI)  
@@ -1013,26 +1104,6 @@ module design_user_wrapper_{{ c_reg }} (
         .aresetn(aresetn)
     );
 
-    remote_credits_wr_tcp #(
-        .N_DESTS(N_TCP_AXI)  
-    ) inst_remote_credits_wr_tcp (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_wr_tcp),
-        .m_req(tcp_sq_int),
-        .s_axis(axis_tcp_send_int),
-        .m_axis(axis_tcp_src_int)
-    );
-
-    axis_mux_user_tcp inst_axis_tcp_mux (
-        .s_rq(tcp_rq_int),
-        .m_rq(tcp_rq_wr_int)
-        .s_axis(axis_tcp_sink_int),
-        .m_axis(axis_tcp_recv_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
-
     req_arb_2_1 inst_rq_arbiter (
         .s_req_0(rdma_rq_wr_cred_int),
         .s_req_1(tcp_rq_wr_int),
@@ -1040,6 +1111,7 @@ module design_user_wrapper_{{ c_reg }} (
         .aclk(aclk),
         .aresetn(aresetn)
     );
+
 
 {% elif cnfg.en_rdma %}
     `META_ASSIGN(remote_sq_wr, remote_sq_wr_rdma)
@@ -1090,28 +1162,10 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
 {% elif cnfg.en_tcp %}
-    `META_ASSIGN(remote_sq_wr, remote_sq_wr_tcp)
+    // No RDMA: stray RDMA requests are dropped
     assign remote_sq_rd.ready = 1'b1;
+    assign remote_sq_wr.ready = 1'b1;
 
-    remote_credits_wr_tcp #(
-        .N_DESTS(N_TCP_AXI)  
-    ) inst_remote_credits_wr_tcp (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_req(remote_sq_wr_tcp),
-        .m_req(tcp_sq_int),
-        .s_axis(axis_tcp_send_int),
-        .m_axis(axis_tcp_src_int)
-    );
-
-    axis_mux_user_tcp inst_axis_tcp_mux (
-        .s_rq(tcp_rq_int),
-        .m_rq(tcp_rq_wr_int)
-        .s_axis(axis_tcp_sink_int),
-        .m_axis(axis_tcp_recv_int),
-        .aclk(aclk),
-        .aresetn(aresetn)
-    );
     `META_ASSIGN(tcp_rq_wr_int, user_rq_wr_int)
 
 {% endif %}
@@ -1124,20 +1178,54 @@ module design_user_wrapper_{{ c_reg }} (
     metaIntf #(.STYPE(ack_t)) user_cq_rd_int (.*);
     metaIntf #(.STYPE(ack_t)) user_cq_wr_int (.*);
 
+{% if cnfg.en_tcp %}
+    // TCP completions (which wait for ready) join the queued bypass/RDMA completions
+    metaIntf #(.STYPE(ack_t)) cq_rd_q (.*);
+    metaIntf #(.STYPE(ack_t)) cq_wr_q (.*);
+
+{% endif %}
 {% if cnfg.en_rdma %}
     cq_arb inst_cq_arbiter (
         .s_cq_bpss_rd(bpss_rd_cq),
         .s_cq_bpss_wr(bpss_wr_cq),
         .s_cq_rdma(rdma_cq),
+{% if cnfg.en_tcp %}
+        .m_cq_rd(cq_rd_q),
+        .m_cq_wr(cq_wr_q),
+{% else %}
         .m_cq_rd(user_cq_rd_int),
         .m_cq_wr(user_cq_wr_int),
-        .aclk(aclk),                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        
+{% endif %}
+        .aclk(aclk),
         .aresetn(aresetn)
     );
 
 {% else %}
+{% if cnfg.en_tcp %}
+    queue_meta #(.QDEPTH(16)) inst_cq_rd_q (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_rd_cq_int), .m_meta(cq_rd_q));
+    queue_meta #(.QDEPTH(16)) inst_cq_wr_q (.aclk(aclk), .aresetn(aresetn), .s_meta(bpss_wr_cq_int), .m_meta(cq_wr_q));
+{% else %}
     `META_ASSIGN(bpss_rd_cq, user_cq_rd_int)
     `META_ASSIGN(bpss_wr_cq, user_cq_wr_int)
+{% endif %}
+
+{% endif %}
+{% if cnfg.en_tcp %}
+    meta_arb_2_1 inst_cq_tcp_arb (
+        .s_meta_0(cq_rd_q),
+        .s_meta_1(tcp_cq_rd_int),
+        .m_meta(user_cq_rd_int),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
+
+    meta_arb_2_1 inst_cq_tcp_arb_wr (
+        .s_meta_0(cq_wr_q),
+        .s_meta_1(tcp_cq_wr_int),
+        .m_meta(user_cq_wr_int),
+        .aclk(aclk),
+        .aresetn(aresetn)
+    );
 
 {% endif %}
     //
