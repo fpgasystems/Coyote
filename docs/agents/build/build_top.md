@@ -293,7 +293,7 @@ Cross-layer summary: [coyote_top.md](../coyote_top.md#ultrascale-vs-versal-summa
 | Templates / BDs / flow script | `hw/templates/ultrascale_plus`, `hw/bd/ultrascale_plus`, `flow_dyn_ultrascale_plus` | `.../versal`, `flow_dyn_versal`, + `shell_clk_tmplt` xdc |
 | Targets with `EN_PR=1` | `link`, `shell`, `app` | no `link`/`shell` targets; each config linked from synthesized dcps (`flow_dyn_versal`) -> `shell_top.pdi` not generated |
 | User synthesis | in-context | out-of-context (`-mode out_of_context`), resource numbers only valid after PnR |
-| `BUILD_OPT` place directive | `Auto_1` | `Auto_1` (< 2024.2) / `AggressiveExplore` (>= 2024.2) |
+| `BUILD_OPT` place directive | `Auto_1` | `Auto_1` (< 2024.2) / `AggressiveExplore` (>= 2024.2), retried with `Explore` if it fails (2025.1 internal placer error `Place 30-8497`) |
 | App flow (`BUILD_APP`) | Supported | Not validated (TODO in `gen_targets`); `flow_app.tcl` is arch-agnostic and `flow_dyn_versal` does write `shell_routed_locked.dcp`, but it has not been tested |
 
 ## 10. How build parameters reach driver & software
