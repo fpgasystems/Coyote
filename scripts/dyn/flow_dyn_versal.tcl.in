@@ -115,7 +115,12 @@ write_checkpoint -force "$dcp_dir/shell_opted.dcp"
 
 if {$cfg(build_opt) eq 1} {
     # From Vivado 2024.2, Auto_1 doesn't exist on Versal devices; instead Coyote defaults to AggressiveExplore
-    place_design -directive AggressiveExplore
+    # AggressiveExplore can fail with an internal placer error (Place 30-8497, e.g. Example 1 on V80, Vivado 2025.1); retry with Explore
+    if {[catch {place_design -directive AggressiveExplore} err]} {
+        puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+        place_design -unplace
+        place_design -directive Explore
+    }
 } else {
     place_design
 }
@@ -202,7 +207,11 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
     if {$cfg(build_opt) eq 1} {
-        place_design -directive AggressiveExplore
+        if {[catch {place_design -directive AggressiveExplore} err]} {
+            puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+            place_design -unplace
+            place_design -directive Explore
+        }
     } else {
         place_design
     }

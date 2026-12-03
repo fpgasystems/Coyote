@@ -13,19 +13,21 @@ Coyote system requirements:
     * **Linux**: For the basic Coyote functionality, Linux >= 5 is sufficient. We have extensively tested Coyote with Linux 5.4, Linux 5.15, Linux 6.2 and Linux 6.8. 
         
     * **CMake**: *CMake* >= 3.16 with support for *C++17*
+
     
-    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS >= 2022.1. On the V80, we recommend using Vivado 2024.2 or newer.
+    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.1 to 2026.1. On the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``).
       All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
 
     * **Hugepages enabled**
 
-    * **Additional information**: For GPU peer-to-peer (P2P) support, Linux >= 6.2 is required with AMD ROCm >= 6.0. If using Coyote's Python run-time, pyCoyote, Python >= 3.8 is required with pip installed.
+
+    * **Additional information**: For GPU peer-to-peer (P2P) support, Linux >= 6.2 is required with AMD ROCm >= 6.0 or NVIDIA CUDA >= 12.2 (open-source driver, built with ``-DEN_CUDA=1``). If using Coyote's Python run-time, pyCoyote, Python >= 3.8 is required with pip installed.
 
 * Hardware:
 
     * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80 (though currently without networking).
     
-    * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards. We extensively tested P2P functionality on AMD Instinct MI100 and MI210.
+    * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards and NVIDIA GPUs. We extensively tested P2P functionality on AMD Instinct MI100 and MI210 and NVIDIA L4 GPUs, but other similar GPUs will also work.
 
 
 .. note:: V80-specific details can be found on the page :ref:`v80-notes`.
@@ -41,7 +43,7 @@ To get started with Coyote, cloning the repository making sure to check out all 
 Getting started examples
 ------------------------
 
-Coyote currently includes ten examples, covering the following concepts:
+Coyote currently includes thirteen examples, covering the following concepts:
 
 **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 
@@ -306,7 +308,7 @@ For this purpose, the script ``util/program_hacc_local.sh`` has been created:
 
     bash util/program_hacc_local.sh <path-to-bitstream> <path-to-driver-ko>
 
-.. note:: Bitstreams with ``.bin`` extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with ``.bit`` extension.
+.. note:: Bitstreams with ``.bin`` (UltraScale+) or ``.pdi`` (Versal) extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with ``.bit`` extension.
 
 A successful completion of the FPGA programming and driver insertion can be checked via a call to:
 
@@ -335,7 +337,9 @@ The steps to follow when deploying Coyote on an independent set-up are:
 
 .. code-block:: bash
     
-    sudo insmod Coyote/driver/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac
+    sudo insmod driver/build/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac
+
+``ip_addr`` and ``mac_addr`` are hex strings without separators, e.g., ``ip_addr=0B01D4D1`` for 11.1.212.209.
 
 A successful completion of the FPGA programming and driver insertion can be checked via a call to:
 
@@ -374,4 +378,4 @@ For example, if our project builds a ``test`` executable, you should run it as:
 
 It will automatically start Vivado in the background and start the testbench environment to simulate the vFPGA.
 
-Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in ``sim/unit-test/README.md``.
+Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in ``sim/unit_test/README.md``.

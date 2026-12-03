@@ -170,11 +170,13 @@ ethernet_frame_padding_512_ip ethernet_frame_padding_inst (
   .m_axis_TDATA(axis_tx_padding_to_fifo.tdata),
   .m_axis_TKEEP(axis_tx_padding_to_fifo.tkeep),
   .m_axis_TLAST(axis_tx_padding_to_fifo.tlast),
+  .m_axis_TSTRB(),
   .s_axis_TVALID(s_axis_net_tx.tvalid),
   .s_axis_TREADY(s_axis_net_tx.tready),
   .s_axis_TDATA(s_axis_net_tx.tdata),
   .s_axis_TKEEP(s_axis_net_tx.tkeep),
-  .s_axis_TLAST(s_axis_net_tx.tlast)
+  .s_axis_TLAST(s_axis_net_tx.tlast),
+  .s_axis_TSTRB('0)
 );
 
 endmodule
