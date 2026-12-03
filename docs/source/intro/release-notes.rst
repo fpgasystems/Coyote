@@ -32,7 +32,7 @@ Coyote v0.3 includes the following fixes and features:
         - Allocation sizes above 4 GB
         - Timing closure in the TLB state machine and many synthesis warnings
         - Page pinning and release in the driver
-        - Variour reconfiguration lifetime fixes in the driver
+        - Various reconfiguration lifetime fixes in the driver
         - Simulation: deadlocks, race conditions, CSR reads and ``tlast`` handling
 
 v0.2.1 - centovalli
