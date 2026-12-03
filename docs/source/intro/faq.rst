@@ -80,8 +80,8 @@ On the other hand, partial reconfiguration (PR) refers to the reconfiguration of
         VFPGA_C0_1 "apps/vector_add"
 
         # Second configuration, of 2 vFPGAs
-        VFPGA_C0_0 "apps/compression"
-        VFPGA_C0_1 "apps/vector_multiply"
+        VFPGA_C1_0 "apps/compression"
+        VFPGA_C1_1 "apps/vector_multiply"
     )
 
     create_hw()
@@ -89,7 +89,7 @@ On the other hand, partial reconfiguration (PR) refers to the reconfiguration of
 In the example above, Coyote is initially loaded with two applications: encryption and a vector addition module. Later, these two apps can be swapped out for compression and vector multiplication logic. 
 However, in both configurations, memory and RDMA remain enabled.
 Unlike shell reconfiguration, which can be done at any time from software, PR must be enabled before hardware synthesis and requires a manual floorplan for each vFPGA.
-For more details on the nuances of partial reconfiguration, see *Example 9: Partial reconfiguration*.
+For more details on the nuances of partial reconfiguration, see *Example 10: Application reconfiguration and background services*.
 
 **What happens when an application is too big for a vFPGA?**
 
@@ -117,7 +117,7 @@ Yes, the number of streams from/to the host and card memory can be configured wi
 
     create_hw()
 
-A good example for an application with more than one input stream to host memory is Example 3: Multi-threaded AES Encryption.
+A good example for an application with more than one input stream to host memory is Example 8: Multi-threaded AES Encryption.
 
 **What kind of memory allocation does Coyote support? Are there any restrictions on the buffer type used for data transfers in Coyote?**
 
@@ -153,7 +153,7 @@ Three type of system requirements exist for Coyote:
     
     * Coyote currently supports the AMD Alveo U55C, V80, U280, U250 and U200.
     
-    * Coyote has to be built with Vivado design suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS >= 2022.1. Note, on the V80, we recommend using Vivado 2024.2 or newer.
+    * Coyote has to be built with Vivado design suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.1 to 2026.1. Note, on the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``).
     
     * All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
 
@@ -243,7 +243,7 @@ Since the static layer seldom changes Coyote provides a pre-routed and locked st
 Now, recall that Place-and-Route is not deterministic; therefore, even if we used the same static layer module, its routed checkpoint can differ from one Vivado run to another.
 This can cause issues in shell reconfiguration as there is no guarantee that the connections from the two shells (which are linked against different static layers) are in the same place.
 Therefore, if both the shells where built using the *shell* build flow, they can be reconfigured at run-time. 
-But, if we tried to program the FPGA with the bitstream from *Example 1: Static HW Design & Data Movement Initiated by the CPU* (built using *static* flow, routing the static layer from scratch) and then reconfigure with the shell from *Example 2: HLS Vector Addition* (built using *shell* flow and linked using the pre-provided design checkpoint), it would not work.
+But, if we tried to program the FPGA with a bitstream built using the *static* flow (``BUILD_STATIC = 1``, routing the static layer from scratch) and then reconfigure with the shell from *Example 2: HLS Vector Addition* (built using the *shell* flow and linked using the pre-provided design checkpoint), it would not work.
 
 If you tried reconfiguring and your system is stuck, a full system reboot is often required. At the very least, terminating the program, re-programming the FPGA and re-inserting the driver are a must.
 
@@ -325,7 +325,7 @@ Placing and using an ILA in your Coyote set-up is a multi-step process that requ
             6. Click OK and wait for the next context window. Here, you should select ``Out of context per IP`` as ``Synthesis Option`` and then click on ``Generate``. The ILA IP will be built in the next few minutes and should then appear as properly instantiated and existing module in the ``Sources`` overview.
 
 
-    * **TCL script** In this case, the entry should be added to *common_infrastructure.tcl*. An example TCL script for above ILA is: 
+    * **TCL script** In this case, the entry should be added to the vFPGA's *init_ip.tcl* (see *examples/01_hello_world/hw/src/init_ip.tcl*); on Versal, use ``axis_ila`` instead of ``ila``. An example TCL script for above ILA is: 
 
         .. code-block:: tcl
 

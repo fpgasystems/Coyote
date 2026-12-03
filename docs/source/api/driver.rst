@@ -73,3 +73,8 @@ pci_xdma.h
 ------------------------------------
 .. doxygenfile:: pci_xdma.h 
    :project: docs-driver
+
+pci_qdma.h
+------------------------------------
+.. doxygenfile:: pci_qdma.h 
+   :project: docs-driver
