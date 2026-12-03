@@ -109,7 +109,7 @@ It's possible to have multiple Coyote threads (in software), each of which can b
 ```C++
 for (unsigned int i = 0; i < n_threads; i++) {
     // Note, how all the different Coyote threads point to different vFPGAs (i), hence multi-tenancy
-    coyote_threads.emplace_back(new coyote::cThread<std::any>(i, getpid()));
+    coyote_threads.emplace_back(new coyote::cThread(i, getpid()));
 }
 ```
 
@@ -131,4 +131,4 @@ uint64_t getCSR(REGISTER)
 
 - `[--runs  | -r] <uint>` Number of test runs (default: 50)
 - `[--n_vfpga  | -n] <uint>` Number of Coyote threads to use (default: 1) (maximum: 4)
-- `[--source_path  | -s] <string>` Path to file containing text to be encrypted (default: "../src/sample_text.txt")
+- `[--message_size  | -s] <uint>` Size of the message to be encrypted, in bytes (default: 1 MiB)

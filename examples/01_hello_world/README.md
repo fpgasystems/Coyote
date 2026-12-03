@@ -102,7 +102,7 @@ Note, that the function call depends on a pointer to a scatter-gather (SG) entry
 
 #### Scatter-Gather Entry (sgEntry)
 SG entries are used in DMA operations to describe source & dest memory buffers, their addresses, sizes etc. Coyote has its own implementation of SG entries for various data movements, such as local, RDMA, TCP etc., with varying fields. For example, for local data movements (read, write, transfer), the expected fields are:
-- `mem`: pointers to the buffer to be moved
+- `addr`: pointer to the buffer to be moved
 - `len`: length (in bytes) of the buffer to be moved
 - `stream`: whether the buffer resides on the host CPU or on the FPGA card (more on this below)
 - `dest`: destination stream; as explained in *Hardware Concepts/vFPGA and user interfaces* it's possible to configure Coyote to include multiple streams from the host (N_STRM_AXI) and card memory (N_CARD_AXI) to enable parallel data transfer. We will see examples of this in other examples, such as Example 2 (Vector addition) and Example 8 (Multi-threading). The destination streams corresponds to the target stream when there are multiple available.
@@ -139,7 +139,7 @@ The completion counters are incremented on a per-operation type (local reads and
 - `[--hugepages | -h] <bool>` Use huge-pages (default: true)
 - `[--mapped | -m] <bool>` If pages are pre-mapped to memory; that is data is allocated using `getMem(...)` (default: true)
 - `[--stream | -s] <bool>` If the data is streamed from the host (true) or card (false) memory (default: true)
-- `[--runs  | -r] <uint>` Number of test runs (default: 100)
+- `[--runs  | -r] <uint>` Number of test runs (default: 50)
 - `[--min_size  | -x] <uint>` Starting (minimum) transfer size (default: 64 [B])
 - `[--max_size  | -X] <uint>` Ending (maximum) transfer size (default: 4 * 1024 * 1024 [B] ~ 4 MB)
 
