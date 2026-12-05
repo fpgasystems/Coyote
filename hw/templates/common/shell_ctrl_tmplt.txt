@@ -43,6 +43,12 @@ module shell_ctrl_cc (
 {% if cnfg.en_avx %}
     AXI4.m              axim_ctrl [N_REGIONS],
 {% endif %}
+{% if cnfg.en_nvme_host %}
+    // axi_nvme_cnfg sliced from axi_cnfg by nvme_cnfg_axil_split
+    AXI4.m              axi_nvme_prp,
+    AXI4.m              axi_nvme_sq,
+    AXI4.m              axi_nvme_cq,
+{% endif %}
 
 {% if cnfg.fpga_arch == 'versal' and not cnfg.en_pr %}
     AXI4.s              axi_debug_hub,
@@ -72,7 +78,7 @@ design_ctrl inst_design_ctrl (
     .axi_main_arlock(axi_main.arlock),
     .axi_main_arprot(axi_main.arprot),
     .axi_main_arqos(axi_main.arqos),
-    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    {% if cnfg.fpga_arch == 'ultrascale_plus' and not cnfg.en_nvme_host %}
     .axi_main_arregion(axi_main.arregion),
     {% endif %}
     .axi_main_arsize(axi_main.arsize),
@@ -86,7 +92,7 @@ design_ctrl inst_design_ctrl (
     .axi_main_awlock(axi_main.awlock),
     .axi_main_awprot(axi_main.awprot),
     .axi_main_awqos(axi_main.awqos),
-    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    {% if cnfg.fpga_arch == 'ultrascale_plus' and not cnfg.en_nvme_host %}
     .axi_main_awregion(axi_main.awregion),
     {% endif %}
     .axi_main_awsize(axi_main.awsize),
@@ -192,6 +198,121 @@ design_ctrl inst_design_ctrl (
     .axim_ctrl_{{ i }}_wvalid(axim_ctrl[{{ i }}].wvalid),
     {% endfor %}
 {% endif %}
+{% if cnfg.en_nvme_host %}
+    .axi_nvme_prp_araddr(axi_nvme_prp.araddr),
+    .axi_nvme_prp_arburst(axi_nvme_prp.arburst),
+    .axi_nvme_prp_arcache(axi_nvme_prp.arcache),
+    .axi_nvme_prp_arlen(axi_nvme_prp.arlen),
+    .axi_nvme_prp_arlock(axi_nvme_prp.arlock),
+    .axi_nvme_prp_arprot(axi_nvme_prp.arprot),
+    .axi_nvme_prp_arready(axi_nvme_prp.arready),
+    .axi_nvme_prp_arsize(axi_nvme_prp.arsize),
+    .axi_nvme_prp_arvalid(axi_nvme_prp.arvalid),
+    .axi_nvme_prp_awaddr(axi_nvme_prp.awaddr),
+    .axi_nvme_prp_awburst(axi_nvme_prp.awburst),
+    .axi_nvme_prp_awcache(axi_nvme_prp.awcache),
+    .axi_nvme_prp_awlen(axi_nvme_prp.awlen),
+    .axi_nvme_prp_awlock(axi_nvme_prp.awlock),
+    .axi_nvme_prp_awprot(axi_nvme_prp.awprot),
+    .axi_nvme_prp_awready(axi_nvme_prp.awready),
+    .axi_nvme_prp_awsize(axi_nvme_prp.awsize),
+    .axi_nvme_prp_awvalid(axi_nvme_prp.awvalid),
+    .axi_nvme_prp_bready(axi_nvme_prp.bready),
+    .axi_nvme_prp_bresp(axi_nvme_prp.bresp),
+    .axi_nvme_prp_bvalid(axi_nvme_prp.bvalid),
+    .axi_nvme_prp_rdata(axi_nvme_prp.rdata),
+    .axi_nvme_prp_rlast(axi_nvme_prp.rlast),
+    .axi_nvme_prp_rready(axi_nvme_prp.rready),
+    .axi_nvme_prp_rresp(axi_nvme_prp.rresp),
+    .axi_nvme_prp_rvalid(axi_nvme_prp.rvalid),
+    .axi_nvme_prp_wdata(axi_nvme_prp.wdata),
+    .axi_nvme_prp_wlast(axi_nvme_prp.wlast),
+    .axi_nvme_prp_wready(axi_nvme_prp.wready),
+    .axi_nvme_prp_wstrb(axi_nvme_prp.wstrb),
+    .axi_nvme_prp_wvalid(axi_nvme_prp.wvalid),
+    .axi_nvme_sq_araddr(axi_nvme_sq.araddr),
+    .axi_nvme_sq_arburst(axi_nvme_sq.arburst),
+    .axi_nvme_sq_arcache(axi_nvme_sq.arcache),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    .axi_nvme_sq_arid(axi_nvme_sq.arid),
+    {% endif %}
+    .axi_nvme_sq_arlen(axi_nvme_sq.arlen),
+    .axi_nvme_sq_arlock(axi_nvme_sq.arlock),
+    .axi_nvme_sq_arprot(axi_nvme_sq.arprot),
+    .axi_nvme_sq_arqos(axi_nvme_sq.arqos),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    .axi_nvme_sq_arregion(axi_nvme_sq.arregion),
+    {% endif %}
+    .axi_nvme_sq_arready(axi_nvme_sq.arready),
+    .axi_nvme_sq_arsize(axi_nvme_sq.arsize),
+    .axi_nvme_sq_arvalid(axi_nvme_sq.arvalid),
+    .axi_nvme_sq_awaddr(axi_nvme_sq.awaddr),
+    .axi_nvme_sq_awburst(axi_nvme_sq.awburst),
+    .axi_nvme_sq_awcache(axi_nvme_sq.awcache),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    .axi_nvme_sq_awid(axi_nvme_sq.awid),
+    {% endif %}
+    .axi_nvme_sq_awlen(axi_nvme_sq.awlen),
+    .axi_nvme_sq_awlock(axi_nvme_sq.awlock),
+    .axi_nvme_sq_awprot(axi_nvme_sq.awprot),
+    .axi_nvme_sq_awqos(axi_nvme_sq.awqos),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    .axi_nvme_sq_awregion(axi_nvme_sq.awregion),
+    {% endif %}
+    .axi_nvme_sq_awready(axi_nvme_sq.awready),
+    .axi_nvme_sq_awsize(axi_nvme_sq.awsize),
+    .axi_nvme_sq_awvalid(axi_nvme_sq.awvalid),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    .axi_nvme_sq_bid(axi_nvme_sq.bid),
+    {% endif %}
+    .axi_nvme_sq_bready(axi_nvme_sq.bready),
+    .axi_nvme_sq_bresp(axi_nvme_sq.bresp),
+    .axi_nvme_sq_bvalid(axi_nvme_sq.bvalid),
+    .axi_nvme_sq_rdata(axi_nvme_sq.rdata),
+    {% if cnfg.fpga_arch == 'ultrascale_plus' %}
+    .axi_nvme_sq_rid(axi_nvme_sq.rid),
+    {% endif %}
+    .axi_nvme_sq_rlast(axi_nvme_sq.rlast),
+    .axi_nvme_sq_rready(axi_nvme_sq.rready),
+    .axi_nvme_sq_rresp(axi_nvme_sq.rresp),
+    .axi_nvme_sq_rvalid(axi_nvme_sq.rvalid),
+    .axi_nvme_sq_wdata(axi_nvme_sq.wdata),
+    .axi_nvme_sq_wlast(axi_nvme_sq.wlast),
+    .axi_nvme_sq_wready(axi_nvme_sq.wready),
+    .axi_nvme_sq_wstrb(axi_nvme_sq.wstrb),
+    .axi_nvme_sq_wvalid(axi_nvme_sq.wvalid),
+    .axi_nvme_cq_araddr(axi_nvme_cq.araddr),
+    .axi_nvme_cq_arburst(axi_nvme_cq.arburst),
+    .axi_nvme_cq_arcache(axi_nvme_cq.arcache),
+    .axi_nvme_cq_arlen(axi_nvme_cq.arlen),
+    .axi_nvme_cq_arlock(axi_nvme_cq.arlock),
+    .axi_nvme_cq_arprot(axi_nvme_cq.arprot),
+    .axi_nvme_cq_arready(axi_nvme_cq.arready),
+    .axi_nvme_cq_arsize(axi_nvme_cq.arsize),
+    .axi_nvme_cq_arvalid(axi_nvme_cq.arvalid),
+    .axi_nvme_cq_awaddr(axi_nvme_cq.awaddr),
+    .axi_nvme_cq_awburst(axi_nvme_cq.awburst),
+    .axi_nvme_cq_awcache(axi_nvme_cq.awcache),
+    .axi_nvme_cq_awlen(axi_nvme_cq.awlen),
+    .axi_nvme_cq_awlock(axi_nvme_cq.awlock),
+    .axi_nvme_cq_awprot(axi_nvme_cq.awprot),
+    .axi_nvme_cq_awready(axi_nvme_cq.awready),
+    .axi_nvme_cq_awsize(axi_nvme_cq.awsize),
+    .axi_nvme_cq_awvalid(axi_nvme_cq.awvalid),
+    .axi_nvme_cq_bready(axi_nvme_cq.bready),
+    .axi_nvme_cq_bresp(axi_nvme_cq.bresp),
+    .axi_nvme_cq_bvalid(axi_nvme_cq.bvalid),
+    .axi_nvme_cq_rdata(axi_nvme_cq.rdata),
+    .axi_nvme_cq_rlast(axi_nvme_cq.rlast),
+    .axi_nvme_cq_rready(axi_nvme_cq.rready),
+    .axi_nvme_cq_rresp(axi_nvme_cq.rresp),
+    .axi_nvme_cq_rvalid(axi_nvme_cq.rvalid),
+    .axi_nvme_cq_wdata(axi_nvme_cq.wdata),
+    .axi_nvme_cq_wlast(axi_nvme_cq.wlast),
+    .axi_nvme_cq_wready(axi_nvme_cq.wready),
+    .axi_nvme_cq_wstrb(axi_nvme_cq.wstrb),
+    .axi_nvme_cq_wvalid(axi_nvme_cq.wvalid),
+{% endif %}
 
 {% if cnfg.fpga_arch == 'versal' and not cnfg.en_pr %}
     .axi_debug_hub_araddr(axi_debug_hub.araddr),
@@ -245,4 +366,22 @@ design_ctrl inst_design_ctrl (
     .sys_reset(sys_reset)
 );
 
+{% if cnfg.en_nvme_host %}
+// NVMe BRAM masters: no ID or REGION
+assign axi_nvme_prp.arid     = '0;
+assign axi_nvme_prp.awid     = '0;
+assign axi_nvme_prp.arregion = '0;
+assign axi_nvme_prp.awregion = '0;
+assign axi_nvme_cq.arid      = '0;
+assign axi_nvme_cq.awid      = '0;
+assign axi_nvme_cq.arregion  = '0;
+assign axi_nvme_cq.awregion  = '0;
+{% if cnfg.fpga_arch != 'ultrascale_plus' %}
+assign axi_nvme_sq.arid      = '0;
+assign axi_nvme_sq.awid      = '0;
+assign axi_nvme_sq.arregion  = '0;
+assign axi_nvme_sq.awregion  = '0;
+{% endif %}
+
+{% endif %}
 endmodule
