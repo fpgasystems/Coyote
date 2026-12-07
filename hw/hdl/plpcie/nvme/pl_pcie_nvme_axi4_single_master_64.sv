@@ -37,9 +37,9 @@
 // not directly support narrow AXI bursts.
 // -----------------------------------------------------------------------------
 module pl_pcie_nvme_axi4_single_master_64 #(
-    parameter integer ADDR_WIDTH     = 64,
-    parameter integer ID_WIDTH       = 1,
-    parameter integer TIMEOUT_CYCLES = 1_000_000
+    parameter integer ADDR_WIDTH,
+    parameter integer ID_WIDTH,
+    parameter integer TIMEOUT_CYCLES
 ) (
     input  wire                       aclk,
     input  wire                       aresetn,

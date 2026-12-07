@@ -43,7 +43,7 @@ module shell_ctrl_cc (
 {% if cnfg.en_avx %}
     AXI4.m              axim_ctrl [N_REGIONS],
 {% endif %}
-{% if cnfg.en_nvme_host %}
+{% if cnfg.nvme_attach_host %}
     // axi_nvme_cnfg sliced from axi_cnfg by nvme_cnfg_axil_split
     AXI4.m              axi_nvme_prp,
     AXI4.m              axi_nvme_sq,
@@ -78,7 +78,7 @@ design_ctrl inst_design_ctrl (
     .axi_main_arlock(axi_main.arlock),
     .axi_main_arprot(axi_main.arprot),
     .axi_main_arqos(axi_main.arqos),
-    {% if cnfg.fpga_arch == 'ultrascale_plus' and not cnfg.en_nvme_host %}
+    {% if cnfg.fpga_arch == 'ultrascale_plus' and not cnfg.nvme_attach_host %}
     .axi_main_arregion(axi_main.arregion),
     {% endif %}
     .axi_main_arsize(axi_main.arsize),
@@ -92,7 +92,7 @@ design_ctrl inst_design_ctrl (
     .axi_main_awlock(axi_main.awlock),
     .axi_main_awprot(axi_main.awprot),
     .axi_main_awqos(axi_main.awqos),
-    {% if cnfg.fpga_arch == 'ultrascale_plus' and not cnfg.en_nvme_host %}
+    {% if cnfg.fpga_arch == 'ultrascale_plus' and not cnfg.nvme_attach_host %}
     .axi_main_awregion(axi_main.awregion),
     {% endif %}
     .axi_main_awsize(axi_main.awsize),
@@ -198,7 +198,7 @@ design_ctrl inst_design_ctrl (
     .axim_ctrl_{{ i }}_wvalid(axim_ctrl[{{ i }}].wvalid),
     {% endfor %}
 {% endif %}
-{% if cnfg.en_nvme_host %}
+{% if cnfg.nvme_attach_host %}
     .axi_nvme_prp_araddr(axi_nvme_prp.araddr),
     .axi_nvme_prp_arburst(axi_nvme_prp.arburst),
     .axi_nvme_prp_arcache(axi_nvme_prp.arcache),
@@ -366,7 +366,7 @@ design_ctrl inst_design_ctrl (
     .sys_reset(sys_reset)
 );
 
-{% if cnfg.en_nvme_host %}
+{% if cnfg.nvme_attach_host %}
 // NVMe BRAM masters: no ID or REGION
 assign axi_nvme_prp.arid     = '0;
 assign axi_nvme_prp.awid     = '0;

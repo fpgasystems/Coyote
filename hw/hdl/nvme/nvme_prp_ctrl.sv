@@ -37,11 +37,10 @@ import lynxTypes::*;
  * Stores PRP-list entries in BRAM and serves them to the SSD over the AXI port.
  */
 module nvme_prp_ctrl #(
-    parameter integer NVME_QUEUE_BITS = lynxTypes::NVME_QUEUE_BITS,  // Configured 64, 128, or 256 entries
-    parameter integer PRP_ADDR_BITS   = lynxTypes::PRP_ADDR_BITS,    // Default: 5 (32 entries, 128KB max)
-    parameter integer N_NVME_BITS     = lynxTypes::N_NVME_BITS,      // Default: 2 (4 devices)
-    parameter integer NUM_DEVICES     = lynxTypes::NVME_NUM_DEVICES, // Instantiated devices
-    parameter integer PRP_AXI_OFFSET  = 0                             // BD residual offset (0 when base is EXT_ADDR_WIDTH-aligned)
+    parameter integer NVME_QUEUE_BITS  = lynxTypes::NVME_QUEUE_BITS,
+    parameter integer PRP_ADDR_BITS    = lynxTypes::PRP_ADDR_BITS,
+    parameter integer N_NVME_BITS      = lynxTypes::N_NVME_BITS,
+    parameter integer NVME_NUM_DEVICES = lynxTypes::NVME_NUM_DEVICES
 )(
     input  logic        aclk,
     input  logic        aresetn,
@@ -55,7 +54,7 @@ module nvme_prp_ctrl #(
     // Internal BRAM address: {dev_id, queue_idx, prp_entry}
     localparam integer unsigned ADDR_BITS = N_NVME_BITS + NVME_QUEUE_BITS + PRP_ADDR_BITS;
     // RAM depth
-    localparam integer unsigned RAM_BITS  = NVME_QUEUE_BITS + PRP_ADDR_BITS + ((NUM_DEVICES > 1) ? $clog2(NUM_DEVICES) : 0);
+    localparam integer unsigned RAM_BITS  = NVME_QUEUE_BITS + PRP_ADDR_BITS + ((NVME_NUM_DEVICES > 1) ? $clog2(NVME_NUM_DEVICES) : 0);
 
     // AXI BRAM Controller (DATA_WIDTH=64) outputs byte addresses
     // Each AXI word = 8 bytes → byte offset bits = log2(8) = 3
@@ -140,7 +139,7 @@ module nvme_prp_ctrl #(
     // stored per page (the maximum supported command is 128 KiB).
     function automatic logic [RAM_ADDR_WIDTH-1:0] compact_addr(input logic [63:0] addr);
         logic [EXT_ADDR_WIDTH-1:0] clean;
-        clean = addr[EXT_ADDR_WIDTH-1:0] - EXT_ADDR_WIDTH'(PRP_AXI_OFFSET);
+        clean = addr[EXT_ADDR_WIDTH-1:0];
         return {clean[EXT_DEV_STRIDE_BITS +: N_NVME_BITS],
                 clean[EXT_PAGE_BITS +: NVME_QUEUE_BITS],
                 clean[PRP_ADDR_BITS+BRAM_BYTE_BITS-1:0]};

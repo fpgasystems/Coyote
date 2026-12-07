@@ -297,8 +297,9 @@ always_ff @(posedge aclk) begin
 `ifdef EN_NVME
         NVME_CNFG_REG: begin // NVMe config
           axi_rdata[0] <= NVME_FLOW;
-          // Connection type is meaningful only when NVMe is enabled (bit 0).
-          axi_rdata[1] <= NVME_PL_FLOW;
+          // Attachment (0 HOST, 1 PL) and card window, meaningful only when NVMe is enabled (bit 0).
+          axi_rdata[1] <= NVME_ATTACH_PL;
+          axi_rdata[2] <= NVME_CARD_WINDOW;
           // Advertise the actual I/O depth to the matching driver.
           axi_rdata[16:8] <= 9'(NVME_QUEUE_DEPTH);
           // Advertise the actual number of instantiated device slots.

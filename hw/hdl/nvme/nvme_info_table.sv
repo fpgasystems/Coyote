@@ -36,8 +36,8 @@ import lynxTypes::*;
  * SQ space follows SQHD; CID/PRP ownership follows completion, independently.
  */
 module nvme_info_table #(
-    parameter int MAX_NVME_DEVICES = NVME_NUM_DEVICES,
-    parameter int MAX_NSID         = 256
+    parameter int NVME_NUM_DEVICES = lynxTypes::NVME_NUM_DEVICES,
+    parameter int NSID_BITS        = lynxTypes::NSID_BITS
 ) (
     input  logic        aclk,
     input  logic        aresetn,
@@ -59,21 +59,23 @@ module nvme_info_table #(
     metaIntf.s          s_perm_update      // nvme_perm_update_t (region permission)
 );
 
+    localparam int MAX_NSID = 1 << NSID_BITS;
+
     // Storage arrays
-    nvme_info_entry_t nvme_info_tbl [MAX_NVME_DEVICES][MAX_NSID];
-    logic [NVME_QUEUE_BITS-1:0] sq_tail [MAX_NVME_DEVICES];
-    logic [NVME_QUEUE_BITS-1:0] sq_head [MAX_NVME_DEVICES];
+    nvme_info_entry_t nvme_info_tbl [NVME_NUM_DEVICES][MAX_NSID];
+    logic [NVME_QUEUE_BITS-1:0] sq_tail [NVME_NUM_DEVICES];
+    logic [NVME_QUEUE_BITS-1:0] sq_head [NVME_NUM_DEVICES];
     localparam int CID_COUNT = 1 << NVME_QUEUE_BITS;
     // The free pool is authoritative. This bitmap is a simulation scoreboard,
     // maintained with local updates to check ownership and return invariants.
 `ifndef SYNTHESIS
-    logic [CID_COUNT-1:0] cid_owned [MAX_NVME_DEVICES];
+    logic [CID_COUNT-1:0] cid_owned [NVME_NUM_DEVICES];
 `endif
     // At most one unpublished SQ slot per device. Tail commits only after
     // SQE storage, so a preparation failure can cancel without an SQ hole.
-    logic sq_reserved [MAX_NVME_DEVICES];
-    logic [NVME_QUEUE_BITS-1:0] reserved_cid [MAX_NVME_DEVICES];
-    nvme_perm_entry_t perm_table    [N_REGIONS][MAX_NVME_DEVICES];
+    logic sq_reserved [NVME_NUM_DEVICES];
+    logic [NVME_QUEUE_BITS-1:0] reserved_cid [NVME_NUM_DEVICES];
+    nvme_perm_entry_t perm_table    [N_REGIONS][NVME_NUM_DEVICES];
 
     // Response registers
     nvme_info_rsp_t   rsp_C, rsp_N;
@@ -90,25 +92,25 @@ module nvme_info_table #(
     // single write port. An aborted unpublished command uses a separate cache:
     // at most one reservation exists per device, and allocation consumes this
     // cache before the FIFO. Thus completion + abort needs no second write port.
-    logic [MAX_NVME_DEVICES-1:0] pool_ready, recycled_valid;
-    logic [NVME_QUEUE_BITS:0] free_count [MAX_NVME_DEVICES];
-    logic [NVME_QUEUE_BITS-1:0] pool_head [MAX_NVME_DEVICES];
-    logic [NVME_QUEUE_BITS-1:0] recycled_cid [MAX_NVME_DEVICES];
+    logic [NVME_NUM_DEVICES-1:0] pool_ready, recycled_valid;
+    logic [NVME_QUEUE_BITS:0] free_count [NVME_NUM_DEVICES];
+    logic [NVME_QUEUE_BITS-1:0] pool_head [NVME_NUM_DEVICES];
+    logic [NVME_QUEUE_BITS-1:0] recycled_cid [NVME_NUM_DEVICES];
     logic [NVME_QUEUE_BITS-1:0] candidate_cid_C;
     logic candidate_valid_C;
     wire allocate = s_tbl_req.valid && request_ready && rsp_N.error == NVME_NO_ERROR;
-    assign candidate_valid_C = (s_tbl_req.data.dev_id < MAX_NVME_DEVICES) ?
+    assign candidate_valid_C = (s_tbl_req.data.dev_id < NVME_NUM_DEVICES) ?
         pool_ready[s_tbl_req.data.dev_id] &&
         (recycled_valid[s_tbl_req.data.dev_id] || free_count[s_tbl_req.data.dev_id] != 0) : 1'b0;
-    assign candidate_cid_C = (s_tbl_req.data.dev_id < MAX_NVME_DEVICES) ?
+    assign candidate_cid_C = (s_tbl_req.data.dev_id < NVME_NUM_DEVICES) ?
         (recycled_valid[s_tbl_req.data.dev_id] ? recycled_cid[s_tbl_req.data.dev_id] :
          pool_head[s_tbl_req.data.dev_id]) : '0;
     assign alloc_cid = rsp_cid_C;
     assign s_tbl_req.ready = request_ready;
-    assign next_sq_tail = (s_tbl_req.data.dev_id < MAX_NVME_DEVICES) ?
+    assign next_sq_tail = (s_tbl_req.data.dev_id < NVME_NUM_DEVICES) ?
                          sq_tail[s_tbl_req.data.dev_id] + 1'b1 : '0;
 
-    for (genvar d = 0; d < MAX_NVME_DEVICES; d++) begin : gen_cid_pool
+    for (genvar d = 0; d < NVME_NUM_DEVICES; d++) begin : gen_cid_pool
         logic [NVME_QUEUE_BITS-1:0] free_fifo [CID_COUNT];
         logic [NVME_QUEUE_BITS-1:0] read_ptr, write_ptr, init_ptr;
         wire reset_device = s_update_tbl.valid && s_update_tbl.ready &&
@@ -220,7 +222,7 @@ module nvme_info_table #(
 `ifndef SYNTHESIS
     initial begin
         assert (NVME_QUEUE_BITS >= 6 && NVME_QUEUE_BITS <= 8);
-        assert (MAX_NVME_DEVICES >= 1 && MAX_NVME_DEVICES <= (1 << N_NVME_BITS));
+        assert (NVME_NUM_DEVICES >= 1 && NVME_NUM_DEVICES <= (1 << N_NVME_BITS));
     end
 `endif
 
@@ -243,7 +245,7 @@ module nvme_info_table #(
         rsp_free = (~rsp_valid_C) || (rsp_valid_C && m_tbl_rsp.ready);
 
         // LBA mask
-        lba_mask = (s_tbl_req.data.dev_id < MAX_NVME_DEVICES && s_tbl_req.data.nsid < MAX_NSID) ?
+        lba_mask = (s_tbl_req.data.dev_id < NVME_NUM_DEVICES && s_tbl_req.data.nsid < MAX_NSID) ?
             (VADDR_BITS'(1) << nvme_info_tbl[s_tbl_req.data.dev_id][s_tbl_req.data.nsid].lbaf) - 1'b1 : '0;
 
         // Clear valid when consumed
@@ -260,7 +262,7 @@ module nvme_info_table #(
                 // the SSD has finished reading a live command's PRP storage.
                 // Inactive device writes are acknowledged and ignored.
                 s_update_tbl.ready = 1'b1;
-                if (s_update_tbl.data.dev_id < MAX_NVME_DEVICES && s_update_tbl.data.reset_queue)
+                if (s_update_tbl.data.dev_id < NVME_NUM_DEVICES && s_update_tbl.data.reset_queue)
                     s_update_tbl.ready = pool_ready[s_update_tbl.data.dev_id] &&
                         (free_count[s_update_tbl.data.dev_id] +
                          (NVME_QUEUE_BITS+1)'(recycled_valid[s_update_tbl.data.dev_id]) == CID_COUNT);
@@ -275,7 +277,7 @@ module nvme_info_table #(
                 rsp_N = '0;
 
                 // Bounds check
-                if (s_tbl_req.data.dev_id >= MAX_NVME_DEVICES || s_tbl_req.data.nsid >= MAX_NSID) begin
+                if (s_tbl_req.data.dev_id >= NVME_NUM_DEVICES || s_tbl_req.data.nsid >= MAX_NSID) begin
                     rsp_N.error = NVME_NO_DEVICE;
                 end
                 // Valid check
@@ -326,13 +328,13 @@ module nvme_info_table #(
             rsp_valid_C <= 1'b0;
             rsp_cid_C   <= '0;
 
-            for (i = 0; i < MAX_NVME_DEVICES; i++) begin
+            for (i = 0; i < NVME_NUM_DEVICES; i++) begin
                 for (j = 0; j < MAX_NSID; j++) begin
                     nvme_info_tbl[i][j] <= '0;
                 end
             end
             for (k = 0; k < N_REGIONS; k++) begin
-                for (i = 0; i < MAX_NVME_DEVICES; i++) begin
+                for (i = 0; i < NVME_NUM_DEVICES; i++) begin
                     perm_table[k][i] <= '0;
                 end
             end
@@ -343,7 +345,7 @@ module nvme_info_table #(
 
             // Update device info (highest priority)
             if (s_update_tbl.valid && s_update_tbl.ready &&
-                s_update_tbl.data.dev_id < MAX_NVME_DEVICES && s_update_tbl.data.nsid < MAX_NSID) begin
+                s_update_tbl.data.dev_id < NVME_NUM_DEVICES && s_update_tbl.data.nsid < MAX_NSID) begin
                 nvme_info_tbl[s_update_tbl.data.dev_id][s_update_tbl.data.nsid].lbaf       <= s_update_tbl.data.lbaf;
                 nvme_info_tbl[s_update_tbl.data.dev_id][s_update_tbl.data.nsid].nsze       <= s_update_tbl.data.nsze;
                 nvme_info_tbl[s_update_tbl.data.dev_id][s_update_tbl.data.nsid].valid      <= s_update_tbl.data.valid;
@@ -352,7 +354,7 @@ module nvme_info_table #(
             end
             // Update permission entry
             else if (s_perm_update.valid && s_perm_update.ready &&
-                     s_perm_update.data.dev_id < MAX_NVME_DEVICES && s_perm_update.data.region_id < N_REGIONS) begin
+                     s_perm_update.data.dev_id < NVME_NUM_DEVICES && s_perm_update.data.region_id < N_REGIONS) begin
                 perm_table[s_perm_update.data.region_id][s_perm_update.data.dev_id].lba_offset <= s_perm_update.data.lba_offset;
                 perm_table[s_perm_update.data.region_id][s_perm_update.data.dev_id].lba_size   <= s_perm_update.data.lba_size;
                 perm_table[s_perm_update.data.region_id][s_perm_update.data.dev_id].valid      <= s_perm_update.data.valid;
@@ -370,7 +372,7 @@ module nvme_info_table #(
         .probe0 (s_tbl_req.valid),                      // 1
         .probe1 (s_tbl_req.ready),                      // 1
         .probe2 (s_tbl_req.data.dev_id),                // N_NVME_BITS (4)
-        .probe3 (s_tbl_req.data.region_id),             // REGION_ID_BITS
+        .probe3 (s_tbl_req.data.region_id),             // N_REGIONS_BITS
         .probe4 (s_tbl_req.data.naddr),                 // ADDR_BITS (48)
         .probe5 (s_tbl_req.data.len),                   // LEN_BITS (28)
         // m_tbl_rsp
@@ -391,7 +393,7 @@ module nvme_info_table #(
         // s_perm_update
         .probe18(s_perm_update.valid),                  // 1
         .probe19(s_perm_update.ready),                  // 1
-        .probe20(s_perm_update.data.region_id),         // REGION_ID_BITS
+        .probe20(s_perm_update.data.region_id),         // N_REGIONS_BITS
         .probe21(s_perm_update.data.dev_id),            // N_NVME_BITS (4)
         // Internal
         .probe22(rsp_free),                             // 1

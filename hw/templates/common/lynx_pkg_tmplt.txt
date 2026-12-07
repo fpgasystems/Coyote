@@ -56,11 +56,11 @@
 {% if cnfg.en_nvme %}
 `define EN_NVME
 {% endif %}
-{% if cnfg.en_nvme_host %}
-`define EN_NVME_HOST
+{% if cnfg.nvme_attach_host %}
+`define NVME_ATTACH_HOST
 {% endif %}
-{% if cnfg.en_nvme_pl %}
-`define EN_NVME_PL
+{% if cnfg.nvme_attach_pl %}
+`define NVME_ATTACH_PL
 {% endif %}
 {% if cnfg.en_host_networking %}
 `define EN_HOST_NETWORKING
@@ -420,10 +420,9 @@ package lynxTypes;
     localparam integer RDMA_FLOW = {{ cnfg.en_rdma }};
     localparam integer TCP_FLOW = {{ cnfg.en_tcp }};
     localparam integer NVME_FLOW = {{ cnfg.en_nvme }};
-    localparam string  NVME_TYPE = "{{ cnfg.nvme_type }}";
-    localparam integer NVME_HOST_FLOW = {{ cnfg.en_nvme_host }};
-    localparam integer NVME_PL_FLOW = {{ cnfg.en_nvme_pl }};
-    localparam integer NVME_CARD_FLOW = {{ cnfg.en_nvme_card }};
+    localparam integer NVME_ATTACH_PL = {{ cnfg.nvme_attach_pl }};
+    localparam integer NVME_EN_CARD_MEM = {{ cnfg.nvme_en_card_mem }};
+    localparam integer NVME_CARD_WINDOW = {{ cnfg.nvme_card_window }};
     localparam integer N_WBS = {{ cnfg.n_wbs }};
     localparam integer QSFP = {{ cnfg.qsfp }};
 
@@ -446,8 +445,36 @@ package lynxTypes;
     localparam integer PRP_ADDR_BITS = 5;
     localparam integer NSID_BITS = 4;
     localparam integer LBAF_BITS = 4;
-    localparam integer REGION_ID_BITS = $clog2(N_REGIONS) > 0 ? $clog2(N_REGIONS) : 1;
-    localparam integer NVME_NUM_MEM_CHAN = {{ cnfg.nvme_num_mem_chan }};
+    localparam integer NVME_CARD_MEM_CHAN = {{ cnfg.nvme_card_mem_chan }};
+
+    // PL-attached NVMe address map: fixed, not meant to be changed. The address
+    // segments in hw/bd/versal/cr_plpcie_nvme.tcl repeat it, and the driver's
+    // pl_nvme_topology repeats NVME_PL_SSD_BAR_BASE.
+    // Every window is a power of two and aligned to its size (the BRAM
+    // controllers use the low address bits).
+    // The SSD reaches the FPGA through the root-port BAR0 (16 TiB, the most qdma_0
+    // translates): PCIe address = NVME_PL_RP_DMA_PCIE_BASE + BD-local address
+    localparam logic [63:0] NVME_PL_RP_DMA_PCIE_BASE = 64'h0000_1000_0000_0000;
+    localparam logic [63:0] NVME_PL_RP_DMA_PCIE_SIZE = 64'h0000_1000_0000_0000;
+    // BD-local windows. Host memory is an identity map; host and card memory end
+    // the payload windows. The I/O CQ (4 KiB), SQ (16 KiB) and PRP-list (1 MiB,
+    // 4 KiB per CID) windows hold all 16 device IDs at any queue depth.
+    localparam logic [63:0] NVME_PL_HOST_BASE = 64'h0000_0000_0000_0000;
+    localparam logic [63:0] NVME_PL_HOST_SIZE = 64'h0000_0800_0000_0000;
+    localparam logic [63:0] NVME_PL_CARD_BASE = 64'h0000_0800_0000_0000;
+    localparam logic [63:0] NVME_PL_CARD_SIZE = 64'h0000_0400_0000_0000;
+    localparam logic [63:0] NVME_PL_CQ_BASE   = 64'h0000_0FFF_F402_0000;
+    localparam logic [63:0] NVME_PL_CQ_SIZE   = 64'h0000_0000_0001_0000;
+    localparam logic [63:0] NVME_PL_SQ_BASE   = 64'h0000_0FFF_F404_0000;
+    localparam logic [63:0] NVME_PL_SQ_SIZE   = 64'h0000_0000_0004_0000;
+    localparam logic [63:0] NVME_PL_PRP_BASE  = 64'h0000_0FFF_F500_0000;
+    localparam logic [63:0] NVME_PL_PRP_SIZE  = 64'h0000_0000_0100_0000;
+    localparam logic [63:0] NVME_PL_RAM_BASE  = 64'h0000_0FFF_FFFF_C000;
+    localparam logic [63:0] NVME_PL_RAM_SIZE  = 64'h0000_0000_0000_4000;
+    // SSD BAR0, the same address on PCIe and on AXI (qdma_0 S_AXI_BRIDGE BAR1):
+    // below 4 GiB and 1 MiB aligned; the SSD's BAR0 must fit in it
+    localparam logic [63:0] NVME_PL_SSD_BAR_BASE = 64'h0000_0000_8000_0000;
+    localparam logic [63:0] NVME_PL_SSD_BAR_SIZE = 64'h0000_0000_0010_0000;
 
     localparam integer N_CARD_AXI = {{ cnfg.n_card_axi }};
     localparam integer N_STRM_AXI = {{ cnfg.n_strm_axi }};
@@ -927,7 +954,6 @@ package lynxTypes;
     typedef enum logic [15:0] {
         NVME_NO_ERROR               = 16'h0000,
         NVME_NO_DEVICE              = 16'h0001,
-        NVME_NO_REMAINING_SQ_ENTRIES = 16'h0002,
         NVME_PERMISSION_DENIED      = 16'h0006
     } nvme_error_t;
 
@@ -965,7 +991,7 @@ package lynxTypes;
     typedef struct packed {
         logic [N_NVME_BITS-1:0]    dev_id;
         logic [NSID_BITS-1:0]      nsid;
-        logic [REGION_ID_BITS-1:0] region_id;
+        logic [N_REGIONS_BITS-1:0] region_id;
         logic [VADDR_BITS-1:0]     naddr;
         logic [LEN_BITS-1:0]       len;
     } nvme_info_req_t;
@@ -1039,7 +1065,7 @@ package lynxTypes;
 
     // Permission update
     typedef struct packed {
-        logic [REGION_ID_BITS-1:0]       region_id;
+        logic [N_REGIONS_BITS-1:0]       region_id;
         logic [N_NVME_BITS-1:0]          dev_id;
         logic [63:0]                     lba_offset;
         logic [63:0]                     lba_size;
@@ -1065,11 +1091,6 @@ package lynxTypes;
         logic [63:0]                     lba_size;
         logic                            valid;
     } nvme_perm_entry_t;
-
-    typedef struct packed {
-        logic [NVME_QUEUE_BITS-1:0]      sq_tail;
-        logic [NVME_QUEUE_BITS-1:0]      cq_head;
-    } nvme_queue_ptr_t;
 
 {% endif %}
 endpackage

@@ -50,7 +50,7 @@ module nvme_top (
     metaIntf.m          m_nvme_rd_sq,     // nvme_mmu_req_t
     metaIntf.s          s_nvme_rd_rsp,    // nvme_mmu_rsp_t
 
-`ifdef EN_NVME_HOST
+`ifdef NVME_ATTACH_HOST
     // Host-connected NVMe: doorbell DMA write (merged upstream via arbiter)
     dmaIntf.m           m_db_wr_req,
     AXI4S.m             m_db_wr_data,
@@ -59,7 +59,7 @@ module nvme_top (
     output logic                            m_card_tbl_valid,
     output logic [NVME_CARD_TBL_BITS-1:0]   m_card_tbl_idx,
     output logic [NVME_CARD_PAGE_BITS-1:0]  m_card_tbl_page,
-`elsif EN_NVME_PL
+`elsif NVME_ATTACH_PL
     // PL-connected NVMe: doorbell AXI-MM path to design_plnvme
     AXI4.m              m_axi_nvme_mmio,
     input  logic        nvme_pl_ready,
@@ -85,8 +85,7 @@ module nvme_top (
     // Constants
     // Fixed 16-MiB PRP-list window (1 MiB per device) for every queue depth.
     localparam logic [63:0] PRP_OFFSET = 64'h0500_0000;
-    localparam int unsigned N_NVME     = NVME_NUM_DEVICES;
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
     // design_plnvme creates I/O queue 1 and currently assumes CAP.DSTRD=0, hence
     // four-byte doorbell spacing: SQ1=BAR+0x1008 and CQ1=BAR+0x100c.
     // Supporting another queue ID or DSTRD requires making these configurable.
@@ -104,20 +103,19 @@ module nvme_top (
     // Config signals
     logic [63:0] fpga_bar_base;
     logic [63:0] fpga_prp_bar_base;
-    logic        card_window_en;
     assign fpga_prp_bar_base = fpga_bar_base + PRP_OFFSET;
 
     // Arbitrated user interfaces (N_REGIONS → 1)
     metaIntf #(.STYPE(nvme_req_t)) user_req_arb   ();
     metaIntf #(.STYPE(nvme_req_t)) user_req_arb_q ();
     // CID → region map for completion routing
-    logic [N_REGIONS_BITS-1:0]  cid_region [N_NVME][1 << NVME_QUEUE_BITS];
-    logic [(1 << NVME_QUEUE_BITS)-1:0] cid_live [N_NVME];
+    logic [N_REGIONS_BITS-1:0]  cid_region [NVME_NUM_DEVICES][1 << NVME_QUEUE_BITS];
+    logic [(1 << NVME_QUEUE_BITS)-1:0] cid_live [NVME_NUM_DEVICES];
 `ifdef MULT_REGIONS
     // Per-(region,device) NVMe outstanding credits (multi-region)
-    logic [7:0]                 credit_cnt [N_REGIONS][N_NVME];
+    logic [7:0]                 credit_cnt [N_REGIONS][NVME_NUM_DEVICES];
     // Response credit
-    logic [$clog2(NVME_N_OUTSTANDING*N_NVME+1)-1:0] rsp_cnt [N_REGIONS];
+    logic [$clog2(NVME_N_OUTSTANDING*NVME_NUM_DEVICES+1)-1:0] rsp_cnt [N_REGIONS];
 `endif
 
     // Pipeline internal signals
@@ -148,7 +146,7 @@ module nvme_top (
     logic prp_fault, abort_valid;
     logic [N_NVME_BITS-1:0] abort_dev;
     logic queue_reset, cq_reset_ready, db_reset_ready;
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
     logic pl_db_idle;
 `endif
     logic cqe_owned, cqe_fire, cqe_release, cqe_cid_in_range;
@@ -162,7 +160,7 @@ module nvme_top (
     assign update_tbl.ready = update_tbl_int.ready &&
         (!update_tbl.data.reset_queue || (cq_reset_ready && db_reset_ready));
     assign queue_reset = update_tbl.valid && update_tbl.ready && update_tbl.data.reset_queue &&
-                         update_tbl.data.dev_id < N_NVME;
+                         update_tbl.data.dev_id < NVME_NUM_DEVICES;
     assign cq_head_upd.ready = 1'b1; // CQ acknowledgement no longer grants SQ space.
 
     dmaIntf sq_dma_req ();
@@ -170,9 +168,9 @@ module nvme_top (
     AXI4S   sq_dma_data (.aclk(aclk));
     AXI4S   cq_dma_data (.aclk(aclk));
 
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
     metaIntf #(.STYPE(sq_db_req_t)) pl_sq_db_strm ();
-    logic [63:0] pl_sq_db_addr_tbl [N_NVME];
+    logic [63:0] pl_sq_db_addr_tbl [NVME_NUM_DEVICES];
     dmaIntf pl_db_dma_req ();
     AXI4S   pl_db_dma_data (.aclk(aclk));
 
@@ -183,7 +181,7 @@ module nvme_top (
     assign pl_sq_db_strm.data.sq_db_addr = PL_NVME_SQ_DB_ADDR;
     assign sq_db_strm.ready = pl_sq_db_strm.ready;
     always_comb begin
-        for (int d = 0; d < N_NVME; d++)
+        for (int d = 0; d < NVME_NUM_DEVICES; d++)
             // The tracker sets bit 2 (adds four), so seed it with the desired
             // CQ address minus four, whose bit 2 is clear.
             pl_sq_db_addr_tbl[d] =
@@ -191,7 +189,7 @@ module nvme_top (
     end
 `endif
 
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
     // READY can be high with older writes outstanding. Reset must drain all B
     // responses and exclude a new request accepted on the reset edge.
     assign db_reset_ready = pl_db_idle && !pl_db_dma_req.valid;
@@ -201,14 +199,14 @@ module nvme_top (
 `endif
 
     // Per-device doorbell address table
-    logic [63:0] sq_db_addr_tbl [N_NVME];
+    logic [63:0] sq_db_addr_tbl [NVME_NUM_DEVICES];
 
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
-            for (int d = 0; d < N_NVME; d++)
+            for (int d = 0; d < NVME_NUM_DEVICES; d++)
                 sq_db_addr_tbl[d] <= '0;
         end
-        else if (update_tbl.valid && update_tbl.ready && update_tbl.data.dev_id < N_NVME) begin
+        else if (update_tbl.valid && update_tbl.ready && update_tbl.data.dev_id < NVME_NUM_DEVICES) begin
             sq_db_addr_tbl[update_tbl.data.dev_id] <= update_tbl.data.sq_db_addr;
         end
     end
@@ -222,13 +220,13 @@ module nvme_top (
 
     for (genvar i = 0; i < N_REGIONS; i++) begin : gen_user_req_cred
         wire cred_ok =
-            ((s_nvme_user_req[i].data.dev_id >= N_NVME) ? 1'b1 :
+            ((s_nvme_user_req[i].data.dev_id >= NVME_NUM_DEVICES) ? 1'b1 :
              (credit_cnt[i][s_nvme_user_req[i].data.dev_id] < NVME_N_OUTSTANDING))
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
             && nvme_pl_ready
 `endif
             ;
-        wire rsp_ok = (rsp_cnt[i] < NVME_N_OUTSTANDING*N_NVME);
+        wire rsp_ok = (rsp_cnt[i] < NVME_N_OUTSTANDING*NVME_NUM_DEVICES);
         assign user_req_cred[i].valid  = s_nvme_user_req[i].valid && cred_ok && rsp_ok;
         assign user_req_cred[i].data   = s_nvme_user_req[i].data;
         assign s_nvme_user_req[i].ready = user_req_cred[i].ready && cred_ok && rsp_ok;
@@ -253,7 +251,7 @@ module nvme_top (
     end
 `else
     // Single region: direct, no arbitration
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
     assign user_req_arb.valid = s_nvme_user_req[0].valid && nvme_pl_ready;
     assign s_nvme_user_req[0].ready = user_req_arb.ready && nvme_pl_ready;
 `else
@@ -274,7 +272,7 @@ module nvme_top (
     // CID owns the region independently of the SQ slot. Mark it completable
     // only once its SQE is stored. Once routed into a region FIFO, the packet
     // no longer depends on the CID map, so that CID/PRP slot can be reused.
-    for (genvar d = 0; d < N_NVME; d++) begin : gen_cid_device
+    for (genvar d = 0; d < NVME_NUM_DEVICES; d++) begin : gen_cid_device
         wire store_region = cmd_dispatched.valid && cmd_dispatched.ready && cmd_error == 0 &&
                             cmd_dispatched.data.dev_id == N_NVME_BITS'(d);
         wire publish_device = sqe_strm.valid && sqe_strm.ready &&
@@ -297,9 +295,9 @@ module nvme_top (
     // Completion routing: cqe → owning region (via CID map) → per-region FIFO
     metaIntf #(.STYPE(nvme_cqe_t)) cpl_fin [N_REGIONS] ();
     logic [N_REGIONS-1:0] cpl_fin_rdy;
-    wire [N_REGIONS_BITS-1:0] cpl_region = (cqe_strm.data.dev_id < N_NVME) ?
+    wire [N_REGIONS_BITS-1:0] cpl_region = (cqe_strm.data.dev_id < NVME_NUM_DEVICES) ?
         cid_region[cqe_strm.data.dev_id][cqe_cid] : '0;
-    assign cqe_owned = (cqe_strm.data.dev_id < N_NVME) ?
+    assign cqe_owned = (cqe_strm.data.dev_id < NVME_NUM_DEVICES) ?
         cqe_cid_in_range && cid_live[cqe_strm.data.dev_id][cqe_cid] : 1'b0;
     assign cqe_fire = cqe_strm.valid && cqe_strm.ready;
     assign cqe_release = cqe_fire && cqe_owned;
@@ -308,7 +306,7 @@ module nvme_top (
         assign cpl_fin[i].valid = cqe_strm.valid && cqe_owned && (cpl_region == i);
         assign cpl_fin[i].data  = cqe_strm.data;
         assign cpl_fin_rdy[i]   = cpl_fin[i].ready;
-        queue_meta #(.QDEPTH(NVME_N_OUTSTANDING*N_NVME)) inst_cpl_fifo (.aclk(aclk), .aresetn(aresetn), .s_meta(cpl_fin[i]), .m_meta(m_nvme_cpl[i]));
+        queue_meta #(.QDEPTH(NVME_N_OUTSTANDING*NVME_NUM_DEVICES)) inst_cpl_fifo (.aclk(aclk), .aresetn(aresetn), .s_meta(cpl_fin[i]), .m_meta(m_nvme_cpl[i]));
         assign cpl_pop[i] = m_nvme_cpl[i].valid && m_nvme_cpl[i].ready;
         assign cpl_dev[i] = m_nvme_cpl[i].data.dev_id;
     end
@@ -327,7 +325,7 @@ module nvme_top (
         assign rsp_fin[i].valid = user_rsp_pre.valid && (rsp_region == i);
         assign rsp_fin[i].data  = user_rsp_pre.data;
         assign rsp_fin_rdy[i]   = rsp_fin[i].ready;
-        queue_meta #(.QDEPTH(NVME_N_OUTSTANDING*N_NVME)) inst_rsp_fifo (.aclk(aclk), .aresetn(aresetn), .s_meta(rsp_fin[i]), .m_meta(rsp_out[i]));
+        queue_meta #(.QDEPTH(NVME_N_OUTSTANDING*NVME_NUM_DEVICES)) inst_rsp_fifo (.aclk(aclk), .aresetn(aresetn), .s_meta(rsp_fin[i]), .m_meta(rsp_out[i]));
         assign m_nvme_user_rsp[i].valid = rsp_out[i].valid;
         assign m_nvme_user_rsp[i].data  = rsp_out[i].data.error;
         assign rsp_out[i].ready         = m_nvme_user_rsp[i].ready;
@@ -346,11 +344,11 @@ module nvme_top (
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             for (int r = 0; r < N_REGIONS; r++)
-                for (int d = 0; d < N_NVME; d++) credit_cnt[r][d] <= '0;
+                for (int d = 0; d < NVME_NUM_DEVICES; d++) credit_cnt[r][d] <= '0;
         end
         else begin
             for (int r = 0; r < N_REGIONS; r++)
-                for (int d = 0; d < N_NVME; d++)
+                for (int d = 0; d < NVME_NUM_DEVICES; d++)
                     credit_cnt[r][d] <= credit_cnt[r][d]
                         + ((grant_fire && (arb_id == r) && (user_req_arb.data.dev_id == d)) ? 1'b1 : 1'b0)
                         - ((cpl_pop[r] && (cpl_dev[r] == d)) ? 1'b1 : 1'b0)
@@ -430,8 +428,7 @@ module nvme_top (
         .m_nvme_prp_write_req (prp_write_strm),
         .FPGA_BAR_BASE        (fpga_bar_base),
         .FPGA_PRP_BAR_BASE    (fpga_prp_bar_base),
-        .CARD_WINDOW_EN       (card_window_en),
-`ifdef EN_NVME_HOST
+`ifdef NVME_ATTACH_HOST
         .m_card_tbl_valid     (m_card_tbl_valid),
         .m_card_tbl_idx       (m_card_tbl_idx),
         .m_card_tbl_page      (m_card_tbl_page)
@@ -460,10 +457,7 @@ module nvme_top (
     );
 
     // SQ Controller (BRAM storage)
-    nvme_sq_ctrl #(
-        .SQ_ADDR_BITS (NVME_QUEUE_BITS),
-        .N_NVME_BITS  (N_NVME_BITS)
-    ) inst_nvme_sq_ctrl (
+    nvme_sq_ctrl inst_nvme_sq_ctrl (
         .aclk          (aclk),
         .aresetn       (aresetn),
         .s_sqe         (sqe_strm),
@@ -472,11 +466,7 @@ module nvme_top (
     );
 
     // CQ Controller (BRAM storage + polling FSM)
-    nvme_cq_ctrl #(
-        .CQ_ADDR_BITS  (NVME_QUEUE_BITS),
-        .N_NVME_BITS   (N_NVME_BITS),
-        .READ_LATENCY  (2)
-    ) inst_nvme_cq_ctrl (
+    nvme_cq_ctrl inst_nvme_cq_ctrl (
         .aclk          (aclk),
         .aresetn       (aresetn),
         .queue_reset   (queue_reset),
@@ -500,7 +490,7 @@ module nvme_top (
         .aclk              (aclk),
         .aresetn           (aresetn),
         .s_nvme_cnfg       (s_nvme_cnfg),
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
         .pl_ready           (nvme_pl_ready),
         .pl_setup_done      (nvme_setup_done),
         .pl_setup_error     (nvme_setup_error),
@@ -515,15 +505,14 @@ module nvme_top (
 `endif
         .m_update_tbl      (update_tbl),
         .m_perm_update     (perm_update),
-        .fpga_bar_base     (fpga_bar_base),
-        .card_window_en    (card_window_en)
+        .fpga_bar_base     (fpga_bar_base)
     );
 
     // SQ Doorbell Writer
     nvme_sq_doorbell_writer inst_sq_doorbell_writer (
         .aclk         (aclk),
         .aresetn      (aresetn),
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
         .s_sq_db_req  (pl_sq_db_strm),
 `else
         .s_sq_db_req  (sq_db_strm),
@@ -534,10 +523,8 @@ module nvme_top (
 
     // CQ Head Tracker
     nvme_cq_head_tracker #(
-        .NVME_QUEUE_BITS (NVME_QUEUE_BITS),
-        .N_NVME_BITS     (N_NVME_BITS),
-        .BATCH_SIZE      (NVME_PL_FLOW ? ((NVME_QUEUE_DEPTH == 64) ? 16 : 32) : 4),
-        .TIMEOUT_CYCLES  (NVME_PL_FLOW ? 1000 : 80)
+        .BATCH_SIZE      (NVME_ATTACH_PL ? ((NVME_QUEUE_DEPTH == 64) ? 16 : 32) : 4),
+        .TIMEOUT_CYCLES  (NVME_ATTACH_PL ? 1000 : 80)
     ) inst_cq_head_tracker (
         .aclk            (aclk),
         .aresetn         (aresetn),
@@ -549,7 +536,7 @@ module nvme_top (
         .m_cq_head_update(cq_head_upd),
         .m_cq_dma_req    (cq_dma_req),
         .m_cq_dma_data   (cq_dma_data),
-`ifdef EN_NVME_PL
+`ifdef NVME_ATTACH_PL
         // nvme_cq_head_tracker adds its fixed four-byte CQ offset, producing
         // PL_NVME_CQ_DB_ADDR from the hardcoded SQ address above.
         .sq_db_addr_tbl  (pl_sq_db_addr_tbl)
@@ -558,7 +545,7 @@ module nvme_top (
 `endif
     );
 
-`ifdef EN_NVME_HOST
+`ifdef NVME_ATTACH_HOST
     // DMA Arbiter (SQ doorbell + CQ head → single host DMA channel)
     nvme_doorbell_arb inst_dma_req_mux (
         .aclk          (aclk),
@@ -570,7 +557,7 @@ module nvme_top (
         .m_dma_req     (m_db_wr_req),
         .m_axis        (m_db_wr_data)
     );
-`elsif EN_NVME_PL
+`elsif NVME_ATTACH_PL
     // Keep the existing SQ/CQ scheduling logic, but turn its merged DMA-style
     // doorbell request into an AXI-MM write accepted by design_plnvme.
     nvme_doorbell_arb inst_nvme_pl_doorbell_arb (

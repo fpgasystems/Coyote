@@ -285,8 +285,10 @@ extern bool en_hmm;
 #define EN_TCP_SHIFT 0x0
 #define EN_NVME_MASK 0x1
 #define EN_NVME_SHIFT 0x0
-#define NVME_TYPE_MASK 0x2
-#define NVME_TYPE_SHIFT 0x1
+#define NVME_ATTACH_MASK 0x2
+#define NVME_ATTACH_SHIFT 0x1
+#define NVME_CARD_WINDOW_MASK 0x4
+#define NVME_CARD_WINDOW_SHIFT 0x2
 #define NVME_QUEUE_DEPTH_MASK 0x1ff00ULL
 #define NVME_QUEUE_DEPTH_SHIFT 8
 #define NVME_NUM_DEVICES_MASK 0x1f00000ULL
@@ -361,14 +363,14 @@ extern bool en_hmm;
 #define MAX_NVME_DEVICES 16
 
 /**
- * @brief Physical connection used by the NVMe controller.
+ * @brief PCIe attachment of the NVMe SSDs.
  *
  * Bit 0 of shell_cnfg->nvme_cnfg remains the enable bit. Bit 1 selects this
- * topology, with zero retaining the existing host-connected behavior.
+ * attachment, with zero retaining the existing host-attached behavior.
  */
-enum coyote_nvme_type {
-    COYOTE_NVME_TYPE_HOST = 0,
-    COYOTE_NVME_TYPE_PL   = 1,
+enum coyote_nvme_attach {
+    COYOTE_NVME_ATTACH_HOST = 0,
+    COYOTE_NVME_ATTACH_PL   = 1,
 };
 
 // Card memory constants
@@ -668,7 +670,7 @@ struct vfpga_cnfg_regs {
  */
 struct nvme_fpga_cnfg_regs {
     uint64_t fpga_bar_base;         // 0x00
-    uint64_t card_window;           // 0x08 - bit[0]=card memory reachable through the FPGA BAR
+    uint64_t reserved_0;            // 0x08
     uint64_t dev_id;                // 0x10
     uint64_t nsid;                  // 0x18
     uint64_t lbaf;                  // 0x20
@@ -1431,8 +1433,11 @@ struct bus_driver_data {
     /// True if the NVMe stack is enabled in the loaded bitstream; read from shell_cnfg->nvme_cnfg
     int en_nvme;
 
-    /// NVMe connection topology; bit 1 of shell_cnfg->nvme_cnfg (HOST=0, PL=1)
-    enum coyote_nvme_type nvme_type;
+    /// NVMe SSD attachment; bit 1 of shell_cnfg->nvme_cnfg (HOST=0, PL=1)
+    enum coyote_nvme_attach nvme_attach;
+
+    /// True if the SSD reaches card memory through the card window; bit 2 of shell_cnfg->nvme_cnfg
+    int nvme_card_window;
 
     /// I/O queue entries from the matching shell's CSR [16:8].
     uint16_t nvme_queue_depth;

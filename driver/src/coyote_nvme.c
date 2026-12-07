@@ -73,7 +73,6 @@
 #define NVME_SQ_SIZE        0x4000UL
 #define NVME_CQ_BASE        0x04020000UL    /* CQ BRAM, 4 KB per device */
 #define NVME_CQ_SIZE        0x1000UL
-#define NVME_CARD_WIN_END   0x10000000UL    /* End of the card memory window (upper 128 MB of the 256 MB BAR) */
 
 /* Highest NSID the FPGA can address (4-bit nsid) */
 #define NVME_MAX_NSID           15
@@ -916,7 +915,7 @@ void nvme_mgr_free(struct bus_driver_data *bd_data) {
         return;
     }
 
-    if (bd_data->nvme_type == COYOTE_NVME_TYPE_PL) {
+    if (bd_data->nvme_attach == COYOTE_NVME_ATTACH_PL) {
         /*
          * design_plnvme owns the controller and queue lifecycle. There are no host
          * PCI, BAR, IOVA, or coherent-admin-queue resources to release here.
@@ -1024,7 +1023,7 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
         mutex_init(&ds->ctx.lock);
 
         /*
-         * EN_NVME_PL supplies its SSD-visible card and PRP addresses directly,
+         * The PL attachment supplies its SSD-visible card and PRP addresses directly,
          * so FPGA_BAR_BASE is unused for PL requests. Device information and
          * queue reset still use the common nvme_top configuration table.
          */
@@ -1156,7 +1155,7 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
     }
 
     bd  = device->bd_data;
-    if (bd->nvme_type == COYOTE_NVME_TYPE_PL) {
+    if (bd->nvme_attach == COYOTE_NVME_ATTACH_PL) {
         return vfpga_nvme_init_pl(device, req);
     }
 
@@ -1263,9 +1262,6 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
             ds->ctx.db_iova      = ds->ctx.bar0_phys;
             ds->ctx.db_iova_size = 0;
         }
-
-        /* Card memory reachable through the FPGA BAR */
-        cnfg->card_window = (ds->ctx.iova_size >= NVME_CARD_WIN_END) ? 1 : 0;
 
         /* Push device info to FPGA; the FPGA stamps this base into PRP entries,
          * so it must be the IOVA seen by the NVMe device, not the raw FPGA BAR PA. */
@@ -1410,7 +1406,7 @@ long vfpga_nvme_is_registered(struct vfpga_dev *device, struct nvme_init_ioctl *
     }
 
     bd  = device->bd_data;
-    if (bd->nvme_type == COYOTE_NVME_TYPE_PL) {
+    if (bd->nvme_attach == COYOTE_NVME_ATTACH_PL) {
         return vfpga_nvme_is_registered_pl(device, req);
     }
 

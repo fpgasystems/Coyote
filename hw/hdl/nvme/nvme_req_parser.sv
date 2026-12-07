@@ -84,7 +84,7 @@ module nvme_req_parser (
             ST_SEND_TBL: begin
                 tbl_req.dev_id    = cmd_C.dev_id;
                 tbl_req.nsid      = cmd_C.nsid;
-                tbl_req.region_id = cmd_C.vfid[REGION_ID_BITS-1:0];
+                tbl_req.region_id = cmd_C.vfid[N_REGIONS_BITS-1:0];
                 tbl_req.naddr     = cmd_C.naddr;
                 tbl_req.len       = cmd_C.len;
 
@@ -133,7 +133,7 @@ module nvme_req_parser (
         .probe2 (m_nvme_info_req.valid),                // 1
         .probe3 (m_nvme_info_req.ready),                // 1
         .probe4 (m_nvme_info_req.data.dev_id),          // N_NVME_BITS (4)
-        .probe5 (m_nvme_info_req.data.region_id),       // REGION_ID_BITS
+        .probe5 (m_nvme_info_req.data.region_id),       // N_REGIONS_BITS
         .probe6 (m_nvme_cmd_parsed.valid),                  // 1
         .probe7 (m_nvme_cmd_parsed.ready),                  // 1
         .probe8 (state_C)                               // 2

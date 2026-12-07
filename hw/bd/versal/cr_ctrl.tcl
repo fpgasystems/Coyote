@@ -101,7 +101,7 @@ proc cr_bd_design_ctrl { parentCell } {
   ] $axi_main
 
   # NVMe P2P bursts
-  if {$cnfg(en_nvme_host) eq 1} {
+  if {$cnfg(nvme_attach_host) eq 1} {
     set_property -dict [list CONFIG.MAX_BURST_LENGTH {64} CONFIG.NUM_WRITE_OUTSTANDING {16} CONFIG.NUM_READ_OUTSTANDING {16}] $axi_main
   }
 
@@ -153,7 +153,7 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   # NVMe ports
-  if {$cnfg(en_nvme_host) eq 1} {
+  if {$cnfg(nvme_attach_host) eq 1} {
     set axi_nvme_prp [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_prp]
     set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {64} CONFIG.PROTOCOL {AXI4} \
       CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
@@ -209,7 +209,7 @@ proc cr_bd_design_ctrl { parentCell } {
                     append cmd ":axim_ctrl_$i"
                 }
             }
-            if {$cnfg(en_nvme_host) eq 1} {
+            if {$cnfg(nvme_attach_host) eq 1} {
                 append cmd ":axi_nvme_prp:axi_nvme_sq:axi_nvme_cq"
             }
             append cmd "} \
@@ -254,7 +254,7 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   # NVMe masters
-  if {$cnfg(en_nvme_host) eq 1} {
+  if {$cnfg(nvme_attach_host) eq 1} {
     set nvme_mi_base $ic0_mi
     set ic0_mi [expr {$ic0_mi + 3}]
   }
@@ -326,7 +326,7 @@ proc cr_bd_design_ctrl { parentCell } {
     }
   }
 
-  if {$cnfg(en_nvme_host) eq 1} {
+  if {$cnfg(nvme_attach_host) eq 1} {
     set nvme_master_list [list 0 axi_nvme_prp 1 axi_nvme_sq 2 axi_nvme_cq]
     foreach {nvme_off nvme_port} $nvme_master_list {
       set j [expr {$nvme_mi_base + $nvme_off}]
@@ -405,7 +405,7 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   # NVMe address segments
-  if {$cnfg(en_nvme_host) eq 1} {
+  if {$cnfg(nvme_attach_host) eq 1} {
     create_bd_addr_seg -range 0x00040000 -offset 0x04040000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_sq/Reg]   SEG_axi_nvme_sq_Reg
     create_bd_addr_seg -range 0x00010000 -offset 0x04020000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_cq/Reg]   SEG_axi_nvme_cq_Reg
     create_bd_addr_seg -range 0x01000000 -offset 0x05000000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_prp/Reg]  SEG_axi_nvme_prp_Reg

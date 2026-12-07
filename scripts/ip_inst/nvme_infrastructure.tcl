@@ -67,7 +67,7 @@ set_property -dict [list CONFIG.DATA_WIDTH {128} CONFIG.SINGLE_PORT_BRAM {1} CON
 # Card window clock crossing (xclk to aclk, UltraScale+)
 # ============================================================================
 
-if {$cfg(en_nvme_host) eq 1 && $cfg(en_nvme_card) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
+if {$cfg(nvme_card_window) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
     create_ip -name axi_clock_converter -vendor xilinx.com -library ip -version 2.1 -module_name axi_clock_converter_nvme_card
     set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.ID_WIDTH {6}] [get_ips axi_clock_converter_nvme_card]
 }
@@ -80,7 +80,7 @@ if {$cfg(en_nvme_host) eq 1 && $cfg(en_nvme_card) eq 1 && $cfg(fpga_arch) eq "ul
 # corresponding RTL instantiations are all disabled by default, so omit the IP
 # definitions on the V80. The existing UltraScale+/HOST
 # project continues to create exactly the same optional debug cores as before.
-if {$cfg(en_nvme_host) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
+if {$cfg(nvme_attach_host) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_top
 set_property -dict [list \
@@ -245,7 +245,7 @@ set_property -dict [list \
     CONFIG.C_PROBE24_WIDTH {1} \
 ] [get_ips ila_nvme_stripe]
 
-} elseif {$cfg(en_nvme_pl) eq 1} {
+} elseif {$cfg(nvme_attach_pl) eq 1} {
 
 # Reuse the existing RTL ILA probe layouts with the Versal-compatible AXIS ILA
 # implementation. Only the runtime datapath monitors enabled in RTL are needed

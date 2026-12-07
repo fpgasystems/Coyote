@@ -53,13 +53,13 @@
  * Raw CQ reads quiesce writes and drain ordinary reads before entering M_CQ.
  */
 module pl_pcie_nvme_cq_router_wrapper #(
-    parameter integer DEPTH = 32,
-    parameter integer DATA_FIFO_BEATS = 1024,
-    parameter integer CQ_FIFO_BEATS = 512,
-    parameter integer SEQ_BITS = 16,
-    parameter [63:0] CQ_BASE = 64'h0000_0fff_f402_0000,
-    parameter [63:0] CQ_MASK = 64'hffff_ffff_ffff_0000,
-    parameter [63:0] PAYLOAD_LIMIT = 64'h0000_0c00_0000_0000
+    // Write descriptors in flight (power of two, at least 2), buffer sizes in
+    // 512-bit beats (powers of two, at least 256), and fence sequence width
+    // (at least clog2(2 x DEPTH + 1)). The address map is in lynx_pkg (NVME_PL_*).
+    parameter DEPTH = 32,
+    parameter DATA_FIFO_BEATS = 1024,
+    parameter CQ_FIFO_BEATS = 512,
+    parameter SEQ_BITS = 16
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 aclk CLK",
        X_INTERFACE_PARAMETER = "XIL_INTERFACENAME aclk, ASSOCIATED_BUSIF S_AXI:M_DATA:M_CQ, ASSOCIATED_RESET aresetn" *)
@@ -316,15 +316,13 @@ module pl_pcie_nvme_cq_router_wrapper #(
     input wire m_cq_rvalid,
     (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 M_CQ RREADY" *)
     output wire m_cq_rready
+);
 
-);    pl_pcie_nvme_cq_router #(
+    pl_pcie_nvme_cq_router #(
         .DEPTH(DEPTH),
         .DATA_FIFO_BEATS(DATA_FIFO_BEATS),
         .CQ_FIFO_BEATS(CQ_FIFO_BEATS),
-        .SEQ_BITS(SEQ_BITS),
-        .CQ_BASE(CQ_BASE),
-        .CQ_MASK(CQ_MASK),
-        .PAYLOAD_LIMIT(PAYLOAD_LIMIT)
+        .SEQ_BITS(SEQ_BITS)
     ) inst_cq_router (
         .aclk(aclk),
         .aresetn(aresetn),

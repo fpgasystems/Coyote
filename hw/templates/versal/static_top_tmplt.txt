@@ -80,7 +80,7 @@ module static_top (
     AXI4 axi_main_int ();
     logic [AXI_ADDR_BITS-1:0] lsb_araddr;
     logic [AXI_ADDR_BITS-1:0] lsb_awaddr;
-{% if cnfg.en_nvme_host and cnfg.en_nvme_card and cnfg.pcie_gen == 5 %}
+{% if cnfg.nvme_card_window and cnfg.pcie_gen == 5 %}
     // BAR4 from the CPM PL AXI master
     AXI4 #(.AXI4_ID_BITS(16)) axi_main_cpm ();
     AXI4 axi_main_noc ();
@@ -245,7 +245,7 @@ module static_top (
         .axi_cnfg_wstrb(axi_cnfg.wstrb),
         .axi_cnfg_wvalid(axi_cnfg.wvalid),
 
-{% if cnfg.en_nvme_host and cnfg.en_nvme_card and cnfg.pcie_gen == 5 %}
+{% if cnfg.nvme_card_window and cnfg.pcie_gen == 5 %}
         // Shell configuration & control (unused)
         .axi_main_araddr(axi_main_noc.araddr),
         .axi_main_arburst(axi_main_noc.arburst),
@@ -504,7 +504,7 @@ module static_top (
 
     // The NoC addresses are 64-bit long and start 0x201_0000_0000
     // Therefore, we keep the lower 28 bits and ignore the upper bits, as they are used for NoC routing
-{% if cnfg.en_nvme_host and cnfg.en_nvme_card and cnfg.pcie_gen == 5 %}
+{% if cnfg.nvme_card_window and cnfg.pcie_gen == 5 %}
     // BAR4 from the CPM PL AXI master: the BAR offset is in the lower AXI_BPSS_BAR_BITS bits
     assign axi_main_cpm.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_cpm.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;

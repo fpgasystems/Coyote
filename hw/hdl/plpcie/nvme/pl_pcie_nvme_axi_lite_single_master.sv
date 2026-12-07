@@ -38,8 +38,8 @@
 // enumeration state machine forever.
 // -----------------------------------------------------------------------------
 module pl_pcie_nvme_axi_lite_single_master #(
-    parameter integer ADDR_WIDTH     = 32,
-    parameter integer TIMEOUT_CYCLES = 1_000_000
+    parameter integer ADDR_WIDTH,
+    parameter integer TIMEOUT_CYCLES
 ) (
     input  wire                       aclk,
     input  wire                       aresetn,

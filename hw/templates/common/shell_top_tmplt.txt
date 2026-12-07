@@ -138,7 +138,7 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_p,
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_n,
 
-    {% if cnfg.en_nvme_pl %}
+    {% if cnfg.nvme_attach_pl %}
     // V80 MCIO PCIe x4 link used by the PL NVMe root complex.
     (* io_buffer_type = "none" *) input  logic[3:0]                         pl_nvme_rxp_in,
     (* io_buffer_type = "none" *) input  logic[3:0]                         pl_nvme_rxn_in,
@@ -434,7 +434,7 @@ module shell_top (
     // axi_cnfg demuxed: low 16KB → shell_slave, high 16KB → nvme_cnfg_slave
     AXI4L axi_cnfg_shell ();
     AXI4L axi_nvme_cnfg ();
-    {% if cnfg.en_nvme_pl %}
+    {% if cnfg.nvme_attach_pl %}
     // Match the split AXI widths exported by design_plnvme exactly.
     AXI4 #(.AXI4_DATA_BITS(64))  axi_nvme_prp ();
     AXI4 #(.AXI4_DATA_BITS(512)) axi_nvme_sq ();
@@ -444,15 +444,15 @@ module shell_top (
     AXI4 axi_nvme_sq ();
     AXI4 axi_nvme_cq ();
     {% endif %}
-    {% if cnfg.en_nvme_card or cnfg.en_nvme_pl %}
-    {% if cnfg.en_nvme_card %}
+    {% if cnfg.nvme_en_card_mem or cnfg.nvme_attach_pl %}
+    {% if cnfg.nvme_en_card_mem %}
     // NVMe card-memory traffic is routed to one dedicated HBM channel.
     {% else %}
     // Placeholder for design_plnvme's disabled card-memory DMA master.
     {% endif %}
     AXI4 axi_nvme_card_mem ();
     {% endif %}
-    {% if cnfg.en_nvme_pl %}
+    {% if cnfg.nvme_attach_pl %}
     // nvme_top doorbell MMIO master -> design_plnvme axi_nvme_mmio.
     AXI4 axi_nvme_mmio ();
     // design_plnvme host-memory master. It is connected only when the host
@@ -494,7 +494,7 @@ module shell_top (
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
 
-{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+{% if cnfg.nvme_card_window %}
     // NVMe card window split (axi_main is on xclk)
     AXI4 s_axi_main_r ();
     AXI4 axi_main_ctrl ();
@@ -565,14 +565,14 @@ module shell_top (
         .axi_debug_hub(s_axi_debug_hub),
         {% endif %}
 
-{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+{% if cnfg.nvme_card_window %}
         .axi_main(axi_main_ctrl),
 {% else %}
         .axi_main(s_axi_main),
 {% endif %}
         .axi_cnfg(axi_cnfg),
         .axi_ctrl(axi_ctrl),
-{% if cnfg.en_nvme_host %}
+{% if cnfg.nvme_attach_host %}
         .axi_nvme_prp(axi_nvme_prp),
         .axi_nvme_sq(axi_nvme_sq),
         .axi_nvme_cq(axi_nvme_cq),
@@ -580,7 +580,7 @@ module shell_top (
         .axim_ctrl(axim_ctrl) 
     );
 
-{% if cnfg.en_nvme_pl %}
+{% if cnfg.nvme_attach_pl %}
     // The Root-Port bridge has no AXI IDs or REGION outputs on these master
     // interfaces. Coyote's generic AXI interfaces do, so drive them explicitly.
     assign axi_nvme_prp.arid     = '0;
@@ -605,16 +605,15 @@ module shell_top (
     assign axi_nvme_host.awregion = '0;
 
     // SmartConnect passes the full BD-local address and routes only the card
-    // window [8 TiB, 12 TiB) to this port, so the single base bit (43) is set
-    // in every address here; clearing it gives the zero-based card address.
-    localparam logic [63:0] PL_CARD_ROUTE_BASE = 64'h0000_0800_0000_0000;
+    // window to this port, so its single base bit (43) is set in every address
+    // here; clearing it gives the zero-based card address.
     logic [63:0] axi_nvme_card_awaddr_bd;
     logic [63:0] axi_nvme_card_araddr_bd;
-    assign axi_nvme_card_mem.awaddr = axi_nvme_card_awaddr_bd & ~PL_CARD_ROUTE_BASE;
-    assign axi_nvme_card_mem.araddr = axi_nvme_card_araddr_bd & ~PL_CARD_ROUTE_BASE;
+    assign axi_nvme_card_mem.awaddr = axi_nvme_card_awaddr_bd & ~NVME_PL_CARD_BASE;
+    assign axi_nvme_card_mem.araddr = axi_nvme_card_araddr_bd & ~NVME_PL_CARD_BASE;
 `ifndef SYNTHESIS
-    initial assert ((PL_CARD_ROUTE_BASE & (PL_CARD_ROUTE_BASE - 64'd1)) == 64'd0)
-        else $fatal(1, "shell_top: PL_CARD_ROUTE_BASE must be a single bit");
+    initial assert ((NVME_PL_CARD_BASE & (NVME_PL_CARD_BASE - 64'd1)) == 64'd0)
+        else $fatal(1, "shell_top: NVME_PL_CARD_BASE must be a single bit");
 `endif
 
     design_plnvme inst_design_plnvme (
@@ -897,7 +896,7 @@ module shell_top (
     always_comb axi_nvme_host.tie_off_s();
 {% endif %}
 
-{% if not cnfg.en_nvme_card %}
+{% if not cnfg.nvme_en_card_mem %}
     // Card-memory DMA is unavailable when EN_MEM=0, as in the HOST-NVMe flow.
     // Keep the BD port present but disconnected until card memory is enabled.
     always_comb axi_nvme_card_mem.tie_off_s();
@@ -1108,7 +1107,7 @@ module shell_top (
     {% endfor %}
 {% endif %}
 
-{% if cnfg.en_nvme_pl and cnfg.en_strm %}
+{% if cnfg.nvme_attach_pl and cnfg.en_strm %}
     // Share the existing shell host channel without changing the static QDMA
     // interface. dma_stream_mux is a standalone common component and leaves
     // the existing shell_split_data infrastructure unchanged.
@@ -1413,21 +1412,21 @@ module shell_top (
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
 
-{% if cnfg.en_nvme_card and cnfg.nvme_num_mem_chan > 1 %}
+{% if cnfg.nvme_en_card_mem and cnfg.nvme_card_mem_chan > 1 %}
     // NVMe card memory channels
-    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_NUM_MEM_CHAN] ();
+    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_CARD_MEM_CHAN] ();
 
-    axi_stripe_nvme_multi #(.N_STAGES(N_REG_DYN_CARD_S0), .N_CHAN(NVME_NUM_MEM_CHAN)) inst_strp_nvme_card (
+    axi_stripe_nvme_multi #(.N_STAGES(N_REG_DYN_CARD_S0), .N_CHAN(NVME_CARD_MEM_CHAN)) inst_strp_nvme_card (
         .aclk(aclk),
         .aresetn(aresetn),
         .s_axi(axi_nvme_card_mem),
         .m_axi(axi_nvme_mem)
     );
 
-{% for i in range(0, cnfg.nvme_num_mem_chan) %}
-    `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_NUM_MEM_CHAN+{{ i }}])
+{% for i in range(0, cnfg.nvme_card_mem_chan) %}
+    `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_CARD_MEM_CHAN+{{ i }}])
 {% endfor %}
-{% elif cnfg.en_nvme_card %}
+{% elif cnfg.nvme_en_card_mem %}
     // Keep the same HBM address mapping as Coyote's other memory paths while
     // using NVMe-safe AXI fragment and response bookkeeping.
     axi_stripe_nvme inst_strp_nvme_card (
@@ -2044,7 +2043,7 @@ module shell_top (
         .m_axi_ddr(axi_mem[{{ cnfg.n_net_chan }}+:{{ (1+cnfg.n_reg*cnfg.n_card_axi) }}]),
 {% endif %}
 {% if cnfg.en_strm %}
-{% if cnfg.en_nvme_pl %}
+{% if cnfg.nvme_attach_pl %}
         .m_host_dma_rd_req(dma_pl_host_rd[0]),
         .m_host_dma_wr_req(dma_pl_host_wr[0]),
         .s_axis_host(axis_pl_host_rd[0]),
@@ -2097,12 +2096,12 @@ module shell_top (
         .s_axi_nvme_sq(axi_nvme_sq),
         .s_axi_nvme_cq(axi_nvme_cq),
 {% endif %}
-{% if cnfg.en_nvme_host and cnfg.en_nvme_card %}
+{% if cnfg.nvme_card_window %}
         .m_nvme_card_tbl_valid(nvme_card_tbl_valid),
         .m_nvme_card_tbl_idx(nvme_card_tbl_idx),
         .m_nvme_card_tbl_page(nvme_card_tbl_page),
 {% endif %}
-{% if cnfg.en_nvme_pl %}
+{% if cnfg.nvme_attach_pl %}
         .m_axi_nvme_mmio(axi_nvme_mmio),
         .nvme_pl_ready(nvme_pl_ready),
         .nvme_setup_done(nvme_setup_done),

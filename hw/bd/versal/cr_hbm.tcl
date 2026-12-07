@@ -466,8 +466,8 @@ proc cr_bd_design_hbm { parentCell } {
             CONFIG.CATEGORY {pl_hbm} \
          ] \[get_bd_intf_pins inst_hbm_noc/HBM%02d_AXI]" $nmu_idx]
          # NVMe channels: shared bandwidth
-         if {$cnfg(en_nvme_card) eq 1 && $i >= $cnfg(n_mem_chan) - $cnfg(nvme_num_mem_chan)} {
-            set cmd [string map [list "{250}" "{[expr {250 / $cnfg(nvme_num_mem_chan)}]}"] $cmd]
+         if {$cnfg(nvme_en_card_mem) eq 1 && $i >= $cnfg(n_mem_chan) - $cnfg(nvme_card_mem_chan)} {
+            set cmd [string map [list "{250}" "{[expr {250 / $cnfg(nvme_card_mem_chan)}]}"] $cmd]
          }
          eval $cmd
       }

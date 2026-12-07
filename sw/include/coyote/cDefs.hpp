@@ -441,10 +441,10 @@ typedef struct __attribute__((packed)) {
     uint32_t pg_l_bits    : 6;  // [31:26]
 } ctrl_cnfg_reg_bits;
 
-/// @brief Physical connection used by an enabled NVMe controller
-enum class NvmeType : uint8_t {
-    HOST_CONNECTED = 0,
-    PL_CONNECTED = 1,
+/// @brief PCIe attachment of the NVMe SSDs
+enum class NvmeAttach : uint8_t {
+    HOST = 0,
+    PL = 1,
 };
 
 
@@ -477,8 +477,8 @@ enum class NvmeType : uint8_t {
     /// NVMe enabled
     bool en_nvme = { false };
 
-    /// NVMe connection topology; meaningful when en_nvme is true
-    NvmeType nvme_type = { NvmeType::HOST_CONNECTED };
+    /// NVMe SSD attachment; meaningful when en_nvme is true
+    NvmeAttach nvme_attach = { NvmeAttach::HOST };
 
     /// Set to true if either RDMA or TCP is enabled
     bool en_net = { false };
@@ -501,7 +501,7 @@ enum class NvmeType : uint8_t {
         en_rdma = (cnfg >> 16) & 0x1;
         en_tcp = (cnfg >> 17) & 0x1;
         en_nvme = (cnfg >> 18) & 0x1;
-        nvme_type = ((cnfg >> 19) & 0x1) ? NvmeType::PL_CONNECTED : NvmeType::HOST_CONNECTED;
+        nvme_attach = ((cnfg >> 19) & 0x1) ? NvmeAttach::PL : NvmeAttach::HOST;
         n_hdma_chan = (cnfg >> 32) & 0xff;
         n_fpga_reg = (cnfg >> 48) & 0xff;
         en_net = en_rdma || en_tcp;

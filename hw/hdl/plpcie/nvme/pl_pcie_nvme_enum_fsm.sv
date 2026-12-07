@@ -46,9 +46,9 @@
 //   Root Port 00:00.0 -> NVMe endpoint 01:00.0
 //
 // The sequence:
-//   1. Waits for PG344 user_lnk_up (and, optionally, phy_ready).
+//   1. Waits for PG344 user_lnk_up and phy_ready.
 //   2. Programs the Root Port primary/secondary/subordinate bus numbers.
-//   3. Optionally probes and assigns the Root Port's 64-bit inbound DMA BAR.
+//   3. Probes and assigns the Root Port's 64-bit inbound DMA BAR.
 //   4. Identifies the endpoint and verifies the NVMe class code.
 //   5. Disables endpoint decoding, probes and assigns endpoint BAR0/BAR1.
 //   6. Programs the Root Port Type-1 non-prefetchable memory window.
@@ -60,53 +60,19 @@
 //   * One endpoint/function; no switch traversal or multifunction scan.
 //   * Endpoint BAR0 must be a memory BAR.
 //   * Endpoint BAR and Type-1 forwarding window remain below 4 GiB.
-//   * Endpoint BAR is non-prefetchable by default.
+//   * Endpoint BAR must be non-prefetchable.
 //   * One outbound AXI-BAR window and one BDF-table entry.
-//   * The default BDF-table translation value is zero (identity mapping).
+//   * The BDF-table translation value is zero (identity mapping), so the
+//     endpoint BAR has the same address on AXI and on PCIe.
 //   * MSI/MSI-X and NVMe queues are not configured here.
 // -----------------------------------------------------------------------------
 module pl_pcie_nvme_enum_fsm #(
-    parameter integer CFG_ADDR_WIDTH = 32,
-    parameter integer MMIO_ADDR_WIDTH = 64,
-
-    // ECAM system/aperture base.  Use zero for a direct point-to-point
-    // connection to PG344 S_AXIL.  A non-zero value is useful only when an AXI
-    // interconnect maps the PG344 ECAM aperture into a larger system map.
-    parameter logic [CFG_ADDR_WIDTH-1:0] ECAM_BASE = '0,
-
-    // PL-side AXI address issued to PG344 S_AXIB for the endpoint BAR.
-    parameter logic [MMIO_ADDR_WIDTH-1:0] NVME_MMIO_AXI_BASE =
-        64'h0000_0000_8000_0000,
-
-    // PCIe address assigned to the NVMe endpoint BAR0/BAR1.
-    parameter logic [63:0] NVME_PCIE_BAR_BASE =
-        64'h0000_0000_8000_0000,
-
-    // Root Port BAR0/BAR1 is the inbound PCIe address aperture used later by
-    // NVMe DMA.  A 16 TiB BAR is 2^44 bytes and requires 16 TiB alignment.
-    parameter bit          PROGRAM_RP_DMA_BAR = 1'b1,
-    parameter logic [63:0] RP_DMA_PCIE_BASE =
-        64'h0000_1000_0000_0000,
-    parameter logic [63:0] RP_DMA_EXPECTED_SIZE =
-        64'h0000_1000_0000_0000,
-
-    // PG344 slave-bridge (AXI-to-PCIe) BDF table.  Entry zero occupies
-    // 0x2420..0x2434 on S_AXIL_CSR.  Translation value zero preserves the AXI
-    // address, so NVME_MMIO_AXI_BASE must equal NVME_PCIE_BAR_BASE.
-    parameter bit          PROGRAM_BDF_TABLE = 1'b1,
-    parameter logic [31:0] BDF_TABLE_CSR_BASE = 32'h0000_2420,
-    parameter logic [63:0] BDF_ADDR_TRANSLATION = 64'd0,
-    parameter logic [11:0] BDF_FUNCTION_NUMBER = 12'd0,
-    parameter logic [2:0]  BDF_PROTECTION_ID = 3'b000,
-
-    parameter integer LINK_SETTLE_CYCLES = 1024,
-    parameter integer CSR_READY_TIMEOUT_CYCLES = 1_000_000,
-    // Highest PCIe Maximum Payload Size encoding that enumeration may select.
-    // 0=128 B, 1=256 B, 2=512 B, 3=1024 B, 4=2048 B, 5=4096 B.
-    parameter logic [2:0] PCIE_TARGET_MPS = 3'd3,
-    parameter bit     REQUIRE_PHY_READY = 1'b1,
-    parameter bit     REQUIRE_NVME_CLASS = 1'b1,
-    parameter bit     REQUIRE_NON_PREFETCHABLE_BAR = 1'b1
+    // Values and their meaning: pl_pcie_nvme_top_wrapper.v
+    parameter integer CFG_ADDR_WIDTH,
+    parameter integer MMIO_ADDR_WIDTH,
+    parameter integer LINK_SETTLE_CYCLES,
+    parameter integer CSR_READY_TIMEOUT_CYCLES,
+    parameter logic [2:0] PCIE_TARGET_MPS
 ) (
     input  wire                       clk,
     input  wire                       resetn,
@@ -199,6 +165,13 @@ module pl_pcie_nvme_enum_fsm #(
     output logic [MMIO_ADDR_WIDTH-1:0] last_mmio_addr,
     output logic [63:0]               last_read_data
 );
+
+    // Address map (lynx_pkg)
+    localparam logic [63:0] NVME_BAR_BASE    = lynxTypes::NVME_PL_SSD_BAR_BASE;
+    localparam logic [63:0] RP_DMA_PCIE_BASE = lynxTypes::NVME_PL_RP_DMA_PCIE_BASE;
+    localparam logic [63:0] RP_DMA_PCIE_SIZE = lynxTypes::NVME_PL_RP_DMA_PCIE_SIZE;
+    // PG344 BDF table entry 0 (0x2420..0x2434 on S_AXIL_CSR)
+    localparam logic [31:0] BDF_TABLE_CSR_BASE = 32'h0000_2420;
 
     localparam logic [1:0] AXI_OKAY = 2'b00;
 
@@ -353,12 +326,8 @@ module pl_pcie_nvme_enum_fsm #(
     logic [CSR_READY_COUNT_WIDTH-1:0] csr_ready_count;
     logic [2:0] csr_write_index;
 
-    logic [31:0] rp_bar0_original;
-    logic [31:0] rp_bar1_original;
     logic [31:0] rp_bar0_mask;
     logic [31:0] rp_bar1_mask;
-    logic [31:0] bar0_original;
-    logic [31:0] bar1_original;
     logic [31:0] bar0_mask;
     logic [31:0] bar1_mask;
     logic [31:0] rp_command_dword;
@@ -379,7 +348,7 @@ module pl_pcie_nvme_enum_fsm #(
     logic [25:0] bdf_window_size_field;
 
     wire link_ready =
-        user_lnk_up && (!REQUIRE_PHY_READY || phy_ready);
+        user_lnk_up && phy_ready;
     wire cfg_response_failed =
         cfg_rsp_timeout || (cfg_rsp_resp != AXI_OKAY);
     wire csr_response_failed =
@@ -414,7 +383,7 @@ module pl_pcie_nvme_enum_fsm #(
                 function_number,
                 register_offset
             };
-            make_ecam_addr = ECAM_BASE + ecam_offset;
+            make_ecam_addr = ecam_offset;
         end
     endfunction
 
@@ -439,13 +408,13 @@ module pl_pcie_nvme_enum_fsm #(
         bar_size_calculated =
             (~bar_mask_calculated) + 64'd1;
         bar_limit_calculated =
-            NVME_PCIE_BAR_BASE + bar_size_calculated - 64'd1;
+            NVME_BAR_BASE + bar_size_calculated - 64'd1;
 
         // Type-1 non-prefetchable memory windows have 1 MiB granularity.
         rp_memory_window_dword = {
             bar_limit_calculated[31:20],
             4'b0000,
-            NVME_PCIE_BAR_BASE[31:20],
+            NVME_BAR_BASE[31:20],
             4'b0000
         };
 
@@ -703,7 +672,7 @@ module pl_pcie_nvme_enum_fsm #(
                 cfg_cmd_addr =
                     make_ecam_addr(8'd1, 5'd0, 3'd0, 12'h010);
                 cfg_cmd_wdata =
-                    NVME_PCIE_BAR_BASE[31:0] & 32'hFFFF_FFF0;
+                    NVME_BAR_BASE[31:0] & 32'hFFFF_FFF0;
                 cfg_cmd_wstrb = 4'b1111;
             end
 
@@ -712,7 +681,7 @@ module pl_pcie_nvme_enum_fsm #(
                 cfg_cmd_write = 1'b1;
                 cfg_cmd_addr =
                     make_ecam_addr(8'd1, 5'd0, 3'd0, 12'h014);
-                cfg_cmd_wdata = NVME_PCIE_BAR_BASE[63:32];
+                cfg_cmd_wdata = NVME_BAR_BASE[63:32];
                 cfg_cmd_wstrb = 4'b1111;
             end
 
@@ -776,11 +745,11 @@ module pl_pcie_nvme_enum_fsm #(
             case (csr_write_index)
                 3'd0: begin
                     csr_cmd_addr  = BDF_TABLE_CSR_BASE + 32'h00;
-                    csr_cmd_wdata = BDF_ADDR_TRANSLATION[31:0];
+                    csr_cmd_wdata = 32'd0; // address translation, low
                 end
                 3'd1: begin
                     csr_cmd_addr  = BDF_TABLE_CSR_BASE + 32'h04;
-                    csr_cmd_wdata = BDF_ADDR_TRANSLATION[63:32];
+                    csr_cmd_wdata = 32'd0; // address translation, high
                 end
                 3'd2: begin
                     csr_cmd_addr  = BDF_TABLE_CSR_BASE + 32'h08;
@@ -788,14 +757,14 @@ module pl_pcie_nvme_enum_fsm #(
                 end
                 3'd3: begin
                     csr_cmd_addr  = BDF_TABLE_CSR_BASE + 32'h0C;
-                    csr_cmd_wdata = {20'd0, BDF_FUNCTION_NUMBER};
+                    csr_cmd_wdata = 32'd0; // function number
                 end
                 3'd4: begin
                     csr_cmd_addr  = BDF_TABLE_CSR_BASE + 32'h10;
                     csr_cmd_wdata = {
                         2'b11,                 // read/write permission
                         1'b0,                  // R0 access error disabled
-                        BDF_PROTECTION_ID,
+                        3'b000,                // protection ID
                         bdf_window_size_field  // 4 KiB units
                     };
                 end
@@ -822,13 +791,13 @@ module pl_pcie_nvme_enum_fsm #(
         case (state)
             ST_NVME_CAP_RD_REQ: begin
                 mmio_cmd_valid = 1'b1;
-                mmio_cmd_addr  = NVME_MMIO_AXI_BASE;
+                mmio_cmd_addr  = NVME_BAR_BASE;
                 mmio_cmd_size  = 3'd3; // 8-byte CAP
             end
 
             ST_NVME_VS_RD_REQ: begin
                 mmio_cmd_valid = 1'b1;
-                mmio_cmd_addr  = NVME_MMIO_AXI_BASE + 64'h8;
+                mmio_cmd_addr  = NVME_BAR_BASE + 64'h8;
                 mmio_cmd_size  = 3'd3; // 4-byte VS but we read 8-byte (for unknown reason 4-byte fails in some build)
             end
 
@@ -869,12 +838,8 @@ module pl_pcie_nvme_enum_fsm #(
             rp_mps_configured      <= '0;
             ep_mps_configured      <= '0;
             mps_programmed         <= 1'b0;
-            rp_bar0_original       <= '0;
-            rp_bar1_original       <= '0;
             rp_bar0_mask           <= '0;
             rp_bar1_mask           <= '0;
-            bar0_original          <= '0;
-            bar1_original          <= '0;
             bar0_mask              <= '0;
             bar1_mask              <= '0;
             rp_command_dword       <= '0;
@@ -962,9 +927,7 @@ module pl_pcie_nvme_enum_fsm #(
                                     ERR_CFG_TIMEOUT : ERR_CFG_AXI;
                                 state <= ST_ERROR;
                             end else begin
-                                state <= PROGRAM_RP_DMA_BAR ?
-                                    ST_RP_BAR0_ORIG_RD_REQ :
-                                    ST_EP_ID_RD_REQ;
+                                state <= ST_RP_BAR0_ORIG_RD_REQ;
                             end
                         end
 
@@ -985,7 +948,6 @@ module pl_pcie_nvme_enum_fsm #(
                                 error_code <= ERR_RP_BAR_TYPE;
                                 state <= ST_ERROR;
                             end else begin
-                                rp_bar0_original <= cfg_rsp_rdata;
                                 state <= ST_RP_BAR1_ORIG_RD_REQ;
                             end
                         end
@@ -1001,7 +963,6 @@ module pl_pcie_nvme_enum_fsm #(
                                     ERR_CFG_TIMEOUT : ERR_CFG_AXI;
                                 state <= ST_ERROR;
                             end else begin
-                                rp_bar1_original <= cfg_rsp_rdata;
                                 state <= ST_RP_BAR0_PROBE_WR_REQ;
                             end
                         end
@@ -1073,9 +1034,9 @@ module pl_pcie_nvme_enum_fsm #(
                             ((rp_bar_size_calculated &
                               (rp_bar_size_calculated - 64'd1)) !=
                              64'd0) ||
-                            ((RP_DMA_EXPECTED_SIZE != 64'd0) &&
+                            ((RP_DMA_PCIE_SIZE != 64'd0) &&
                              (rp_bar_size_calculated !=
-                              RP_DMA_EXPECTED_SIZE))) begin
+                              RP_DMA_PCIE_SIZE))) begin
                             error_code <= ERR_RP_BAR_SIZE;
                             state <= ST_ERROR;
                         end else if (
@@ -1169,9 +1130,8 @@ module pl_pcie_nvme_enum_fsm #(
                                     (cfg_rsp_rdata[31:8] ==
                                      24'h01_08_02);
 
-                                if (REQUIRE_NVME_CLASS &&
-                                    (cfg_rsp_rdata[31:8] !=
-                                     24'h01_08_02)) begin
+                                if (cfg_rsp_rdata[31:8] !=
+                                    24'h01_08_02) begin
                                     error_code <= ERR_NOT_NVME;
                                     state <= ST_ERROR;
                                 end else begin
@@ -1493,16 +1453,12 @@ module pl_pcie_nvme_enum_fsm #(
                                     ERR_CFG_TIMEOUT : ERR_CFG_AXI;
                                 state <= ST_ERROR;
                             end else begin
-                                bar0_original <= cfg_rsp_rdata;
                                 bar_prefetchable <= cfg_rsp_rdata[3];
 
                                 if (cfg_rsp_rdata[0]) begin
                                     error_code <= ERR_BAR_IS_IO;
                                     state <= ST_ERROR;
-                                end else if (
-                                    REQUIRE_NON_PREFETCHABLE_BAR &&
-                                    cfg_rsp_rdata[3]
-                                ) begin
+                                end else if (cfg_rsp_rdata[3]) begin
                                     error_code <= ERR_BAR_PREFETCH;
                                     state <= ST_ERROR;
                                 end else if (
@@ -1533,7 +1489,6 @@ module pl_pcie_nvme_enum_fsm #(
                                     ERR_CFG_TIMEOUT : ERR_CFG_AXI;
                                 state <= ST_ERROR;
                             end else begin
-                                bar1_original <= cfg_rsp_rdata;
                                 state <= ST_BAR0_PROBE_WR_REQ;
                             end
                         end
@@ -1612,32 +1567,28 @@ module pl_pcie_nvme_enum_fsm #(
                             error_code <= ERR_BAR_SIZE;
                             state <= ST_ERROR;
                         end else if (
-                            (NVME_PCIE_BAR_BASE[63:32] != 32'd0) ||
+                            (NVME_BAR_BASE[63:32] != 32'd0) ||
                             (bar_limit_calculated[63:32] != 32'd0) ||
                             (bar_limit_calculated <
-                             NVME_PCIE_BAR_BASE) ||
+                             NVME_BAR_BASE) ||
                             // Simplified Type-1 window requires 1 MiB base.
-                            (NVME_PCIE_BAR_BASE[19:0] != 20'd0) ||
-                            ((NVME_PCIE_BAR_BASE &
+                            (NVME_BAR_BASE[19:0] != 20'd0) ||
+                            ((NVME_BAR_BASE &
                               (bar_size_calculated - 64'd1)) !=
                              64'd0)
                         ) begin
                             error_code <= ERR_BAR_ADDRESS;
                             state <= ST_ERROR;
                         end else if (
-                            PROGRAM_BDF_TABLE &&
-                            ((bar_size_calculated < 64'h1000) ||
-                             (bar_size_calculated[11:0] != 12'd0) ||
-                             (bar_size_calculated[63:38] != 26'd0) ||
-                             ((BDF_ADDR_TRANSLATION == 64'd0) &&
-                              (NVME_MMIO_AXI_BASE !=
-                               NVME_PCIE_BAR_BASE)))
+                            (bar_size_calculated < 64'h1000) ||
+                            (bar_size_calculated[11:0] != 12'd0) ||
+                            (bar_size_calculated[63:38] != 26'd0)
                         ) begin
                             error_code <= ERR_BDF_WINDOW;
                             state <= ST_ERROR;
                         end else begin
                             bar_size <= bar_size_calculated;
-                            bar_pcie_address <= NVME_PCIE_BAR_BASE;
+                            bar_pcie_address <= NVME_BAR_BASE;
                             state <= ST_BAR0_ASSIGN_WR_REQ;
                         end
                     end
@@ -1730,11 +1681,9 @@ module pl_pcie_nvme_enum_fsm #(
                                 error_code <= cfg_rsp_timeout ?
                                     ERR_CFG_TIMEOUT : ERR_CFG_AXI;
                                 state <= ST_ERROR;
-                            end else if (PROGRAM_BDF_TABLE) begin
+                            end else begin
                                 csr_ready_count <= '0;
                                 state <= ST_WAIT_CSR_READY;
-                            end else begin
-                                state <= ST_NVME_CAP_RD_REQ;
                             end
                         end
 
@@ -1834,14 +1783,5 @@ module pl_pcie_nvme_enum_fsm #(
             end
         end
     end
-
-    // Keep original BAR values available to debug/synthesis tools without
-    // adding user-visible ports.
-    wire _unused_saved_bars_ok = ^{
-        rp_bar0_original,
-        rp_bar1_original,
-        bar0_original,
-        bar1_original
-    };
 
 endmodule

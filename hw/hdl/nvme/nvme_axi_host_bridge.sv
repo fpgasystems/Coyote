@@ -32,7 +32,7 @@ import lynxTypes::*;
  * @brief Convert the PL-NVMe Root Complex AXI master into Coyote host DMA.
  *
  * The PL-NVMe block design sends BD-local [0, 8 TiB) to axi_nvme_host.  This
- * host window is an identity map (HOST_ROUTE_BASE is zero), so the address is
+ * host window is an identity map (NVME_PL_HOST_BASE is zero), so the address is
  * submitted to the host-facing QDMA path unchanged.
  *
  * Each direction keeps up to N_RD_OUTSTANDING/N_WR_OUTSTANDING AXI bursts in
@@ -50,8 +50,8 @@ import lynxTypes::*;
  * AXI requests are completed with DECERR and are not submitted to host DMA.
  */
 module nvme_axi_host_bridge #(
-    parameter logic [63:0] HOST_ROUTE_BASE  = 64'h0000_0000_0000_0000,
-    parameter logic [63:0] HOST_ROUTE_SIZE  = 64'h0000_0800_0000_0000,
+    parameter logic [63:0] NVME_PL_HOST_BASE = lynxTypes::NVME_PL_HOST_BASE,
+    parameter logic [63:0] NVME_PL_HOST_SIZE = lynxTypes::NVME_PL_HOST_SIZE,
     // Queue depths (at least 2); also the outstanding burst limit per direction
     parameter integer      N_RD_OUTSTANDING = 32,
     parameter integer      N_WR_OUTSTANDING = 32
@@ -102,7 +102,7 @@ module nvme_axi_host_bridge #(
                 (axi_burst == AXI_BURST_INCR) &&
                 (axi_size == FULL_SIZE) &&
                 (addr[AXI_BYTE_BITS-1:0] == '0) &&
-                ((addr & ~(HOST_ROUTE_SIZE - 64'd1)) == HOST_ROUTE_BASE);
+                ((addr & ~(NVME_PL_HOST_SIZE - 64'd1)) == NVME_PL_HOST_BASE);
         end
     endfunction
 
@@ -113,7 +113,7 @@ module nvme_axi_host_bridge #(
         begin
             // The window is aligned to its size, so removing the base keeps
             // the offset bits (identity for the current zero-based window).
-            decoded_addr = tagged_addr & (HOST_ROUTE_SIZE - 64'd1);
+            decoded_addr = tagged_addr & (NVME_PL_HOST_SIZE - 64'd1);
             host_paddr = decoded_addr[PADDR_BITS-1:0];
         end
     endfunction
@@ -388,9 +388,9 @@ module nvme_axi_host_bridge #(
     end
 
 `ifndef SYNTHESIS
-    initial assert ((HOST_ROUTE_SIZE & (HOST_ROUTE_SIZE - 64'd1)) == 64'd0 &&
-                    HOST_ROUTE_SIZE >= 64'd4096 &&
-                    (HOST_ROUTE_BASE & (HOST_ROUTE_SIZE - 64'd1)) == 64'd0)
+    initial assert ((NVME_PL_HOST_SIZE & (NVME_PL_HOST_SIZE - 64'd1)) == 64'd0 &&
+                    NVME_PL_HOST_SIZE >= 64'd4096 &&
+                    (NVME_PL_HOST_BASE & (NVME_PL_HOST_SIZE - 64'd1)) == 64'd0)
         else $fatal(1, "nvme_axi_host_bridge: host window must be a power of two >= 4 KiB, aligned to its size");
     // The mask compare relies on AXI bursts never crossing 4 KiB.
     always @(posedge aclk)

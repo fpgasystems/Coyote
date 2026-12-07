@@ -51,37 +51,16 @@
 // logic to DDR or HBM.
 // -----------------------------------------------------------------------------
 module pl_pcie_nvme_enum_top #(
-    parameter integer CFG_ADDR_WIDTH = 32,
-    parameter integer MMIO_ADDR_WIDTH = 64,
-    parameter integer MMIO_ID_WIDTH = 1,
-    parameter integer CFG_TIMEOUT_CYCLES = 1_000_000,
-    parameter integer CSR_TIMEOUT_CYCLES = 1_000_000,
-    parameter integer MMIO_TIMEOUT_CYCLES = 1_000_000,
-    parameter integer LINK_SETTLE_CYCLES = 1024,
-    parameter integer CSR_READY_TIMEOUT_CYCLES = 1_000_000,
-    parameter logic [2:0] PCIE_TARGET_MPS = 3'd3,
-
-    parameter logic [CFG_ADDR_WIDTH-1:0] ECAM_BASE = '0,
-    parameter logic [MMIO_ADDR_WIDTH-1:0] NVME_MMIO_AXI_BASE =
-        64'h0000_0000_8000_0000,
-    parameter logic [63:0] NVME_PCIE_BAR_BASE =
-        64'h0000_0000_8000_0000,
-
-    parameter bit          PROGRAM_RP_DMA_BAR = 1'b1,
-    parameter logic [63:0] RP_DMA_PCIE_BASE =
-        64'h0000_1000_0000_0000,
-    parameter logic [63:0] RP_DMA_EXPECTED_SIZE =
-        64'h0000_1000_0000_0000,
-
-    parameter bit          PROGRAM_BDF_TABLE = 1'b1,
-    parameter logic [31:0] BDF_TABLE_CSR_BASE = 32'h0000_2420,
-    parameter logic [63:0] BDF_ADDR_TRANSLATION = 64'd0,
-    parameter logic [11:0] BDF_FUNCTION_NUMBER = 12'd0,
-    parameter logic [2:0]  BDF_PROTECTION_ID = 3'b000,
-
-    parameter bit REQUIRE_PHY_READY = 1'b1,
-    parameter bit REQUIRE_NVME_CLASS = 1'b1,
-    parameter bit REQUIRE_NON_PREFETCHABLE_BAR = 1'b1
+    // Values and their meaning: pl_pcie_nvme_top_wrapper.v
+    parameter integer CFG_ADDR_WIDTH,
+    parameter integer MMIO_ADDR_WIDTH,
+    parameter integer MMIO_ID_WIDTH,
+    parameter integer CFG_TIMEOUT_CYCLES,
+    parameter integer CSR_TIMEOUT_CYCLES,
+    parameter integer MMIO_TIMEOUT_CYCLES,
+    parameter integer LINK_SETTLE_CYCLES,
+    parameter integer CSR_READY_TIMEOUT_CYCLES,
+    parameter logic [2:0] PCIE_TARGET_MPS
 ) (
     input  wire                           aclk,
     input  wire                           aresetn,
@@ -266,25 +245,9 @@ module pl_pcie_nvme_enum_top #(
     pl_pcie_nvme_enum_fsm #(
         .CFG_ADDR_WIDTH(CFG_ADDR_WIDTH),
         .MMIO_ADDR_WIDTH(MMIO_ADDR_WIDTH),
-        .ECAM_BASE(ECAM_BASE),
-        .NVME_MMIO_AXI_BASE(NVME_MMIO_AXI_BASE),
-        .NVME_PCIE_BAR_BASE(NVME_PCIE_BAR_BASE),
-        .PROGRAM_RP_DMA_BAR(PROGRAM_RP_DMA_BAR),
-        .RP_DMA_PCIE_BASE(RP_DMA_PCIE_BASE),
-        .RP_DMA_EXPECTED_SIZE(RP_DMA_EXPECTED_SIZE),
-        .PROGRAM_BDF_TABLE(PROGRAM_BDF_TABLE),
-        .BDF_TABLE_CSR_BASE(BDF_TABLE_CSR_BASE),
-        .BDF_ADDR_TRANSLATION(BDF_ADDR_TRANSLATION),
-        .BDF_FUNCTION_NUMBER(BDF_FUNCTION_NUMBER),
-        .BDF_PROTECTION_ID(BDF_PROTECTION_ID),
         .LINK_SETTLE_CYCLES(LINK_SETTLE_CYCLES),
         .CSR_READY_TIMEOUT_CYCLES(CSR_READY_TIMEOUT_CYCLES),
-        .PCIE_TARGET_MPS(PCIE_TARGET_MPS),
-        .REQUIRE_PHY_READY(REQUIRE_PHY_READY),
-        .REQUIRE_NVME_CLASS(REQUIRE_NVME_CLASS),
-        .REQUIRE_NON_PREFETCHABLE_BAR(
-            REQUIRE_NON_PREFETCHABLE_BAR
-        )
+        .PCIE_TARGET_MPS(PCIE_TARGET_MPS)
     ) enum_fsm_i (
         .clk(aclk),
         .resetn(aresetn),

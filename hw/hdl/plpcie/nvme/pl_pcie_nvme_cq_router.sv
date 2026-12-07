@@ -58,13 +58,10 @@
  * Raw CQ reads quiesce writes and drain ordinary reads before entering M_CQ.
  */
 module pl_pcie_nvme_cq_router #(
-    parameter integer DEPTH = 32,
-    parameter integer DATA_FIFO_BEATS = 1024,
-    parameter integer CQ_FIFO_BEATS = 512,
-    parameter integer SEQ_BITS = 16,
-    parameter logic [63:0] CQ_BASE = 64'h0000_0fff_f402_0000,
-    parameter logic [63:0] CQ_MASK = 64'hffff_ffff_ffff_0000,
-    parameter logic [63:0] PAYLOAD_LIMIT = 64'h0000_0c00_0000_0000
+    parameter integer DEPTH,
+    parameter integer DATA_FIFO_BEATS,
+    parameter integer CQ_FIFO_BEATS,
+    parameter integer SEQ_BITS
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 aclk CLK",
        X_INTERFACE_PARAMETER = "XIL_INTERFACENAME aclk, ASSOCIATED_BUSIF S_AXI:M_DATA:M_CQ, ASSOCIATED_RESET aresetn" *)
@@ -323,6 +320,12 @@ module pl_pcie_nvme_cq_router #(
     output wire m_cq_rready
 
 );
+    // Address map (lynx_pkg): the CQ window, and the end of the payload
+    // windows (host and card memory are below it)
+    localparam logic [63:0] CQ_BASE       = lynxTypes::NVME_PL_CQ_BASE;
+    localparam logic [63:0] CQ_MASK       = ~(lynxTypes::NVME_PL_CQ_SIZE - 64'd1);
+    localparam logic [63:0] PAYLOAD_LIMIT = lynxTypes::NVME_PL_CARD_BASE + lynxTypes::NVME_PL_CARD_SIZE;
+
     localparam integer PTR_BITS = $clog2(DEPTH);
     localparam integer CNT_BITS = $clog2(DEPTH+1);
     localparam integer DATA_PTR_BITS = $clog2(DATA_FIFO_BEATS);

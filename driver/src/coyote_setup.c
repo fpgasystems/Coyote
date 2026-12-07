@@ -116,7 +116,8 @@ int read_shell_config(struct bus_driver_data *data) {
     dbg_info("enabled TCP/IP %d, port %d\n", data->en_tcp, data->qsfp);
 
     data->en_nvme = (data->shell_cnfg->nvme_cnfg & EN_NVME_MASK) >> EN_NVME_SHIFT;
-    data->nvme_type = (data->shell_cnfg->nvme_cnfg & NVME_TYPE_MASK) >> NVME_TYPE_SHIFT;
+    data->nvme_attach = (data->shell_cnfg->nvme_cnfg & NVME_ATTACH_MASK) >> NVME_ATTACH_SHIFT;
+    data->nvme_card_window = (data->shell_cnfg->nvme_cnfg & NVME_CARD_WINDOW_MASK) >> NVME_CARD_WINDOW_SHIFT;
     data->nvme_queue_depth = (data->shell_cnfg->nvme_cnfg & NVME_QUEUE_DEPTH_MASK) >> NVME_QUEUE_DEPTH_SHIFT;
     if (data->en_nvme && data->nvme_queue_depth != 64 &&
         data->nvme_queue_depth != 128 && data->nvme_queue_depth != 256) {
@@ -130,8 +131,8 @@ int read_shell_config(struct bus_driver_data *data) {
         return -EINVAL;
     }
     dbg_info("NVMe device capacity %u\n", data->nvme_num_devices);
-    dbg_info("enabled NVMe %d, type %s\n", data->en_nvme,
-             data->nvme_type == COYOTE_NVME_TYPE_PL ? "PL-connected" : "host-connected");
+    dbg_info("enabled NVMe %d, attach %s, card window %d\n", data->en_nvme,
+             data->nvme_attach == COYOTE_NVME_ATTACH_PL ? "PL" : "host", data->nvme_card_window);
 
     data->en_net = data->en_rdma | data->en_tcp;
     if(data->en_net) {

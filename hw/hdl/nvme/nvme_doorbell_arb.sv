@@ -39,29 +39,29 @@ import lynxTypes::*;
 module nvme_doorbell_arb (
     input  logic        aclk,
     input  logic        aresetn,
-    
+
     // Port 0
     dmaIntf.s           s_dma_req_0,
     AXI4S.s             s_axis_0,
-    
+
     // Port 1
     dmaIntf.s           s_dma_req_1,
     AXI4S.s             s_axis_1,
-    
+
     // Output: Merged
     dmaIntf.m           m_dma_req,
     AXI4S.m             m_axis
 );
 
-    
+
     // Order
     metaIntf #(.STYPE(mux_host_t)) seq_in (.*), seq_out (.*);
     logic cpl_in_ready, cpl_out_valid, cpl_out_port;
-    
+
     // Port select
     logic sel, sel_C, hold_C, rr_C;
     logic fire;
-    
+
     always_comb begin
         if (hold_C)
             sel = sel_C;
@@ -70,7 +70,7 @@ module nvme_doorbell_arb (
         else
             sel = s_dma_req_1.valid;
     end
-    
+
     always_ff @(posedge aclk) begin
         if (!aresetn) begin
             hold_C <= 1'b0;
@@ -82,7 +82,7 @@ module nvme_doorbell_arb (
             if (fire) rr_C <= sel;
         end
     end
-    
+
     // Request
     assign m_dma_req.valid   = (sel ? s_dma_req_1.valid : s_dma_req_0.valid) && seq_in.ready && cpl_in_ready;
     assign m_dma_req.req     = sel ? s_dma_req_1.req : s_dma_req_0.req;
@@ -95,7 +95,7 @@ module nvme_doorbell_arb (
     assign seq_in.data.vfid = sel;
     assign seq_in.data.len  = (m_dma_req.req.len - 1) >> BEAT_LOG_BITS;
     assign seq_in.data.last = m_dma_req.req.last;
-        
+
     queue_stream #(
         .QTYPE(mux_host_t),
         .QDEPTH(2 * N_OUTSTANDING)
@@ -109,11 +109,11 @@ module nvme_doorbell_arb (
         .rdy_src(seq_out.ready),
         .data_src(seq_out.data)
     );
-            
+
     AXI4S axis_in [2] (.aclk(aclk), .aresetn(aresetn));
     `AXIS_ASSIGN(s_axis_0, axis_in[0])
     `AXIS_ASSIGN(s_axis_1, axis_in[1])
-            
+
     axis_mux_host_sink #(
         .N_ID(2)
     ) inst_data_mux (
@@ -123,7 +123,7 @@ module nvme_doorbell_arb (
         .s_axis(axis_in),
         .m_axis(m_axis)
     );
-            
+
     // Completion sequence
     queue_stream #(
         .QTYPE(logic),
@@ -138,7 +138,7 @@ module nvme_doorbell_arb (
         .rdy_src(m_dma_req.rsp.done),
         .data_src(cpl_out_port)
     );
-            
+
     always_comb begin
         s_dma_req_0.rsp = '0;
         s_dma_req_1.rsp = '0;

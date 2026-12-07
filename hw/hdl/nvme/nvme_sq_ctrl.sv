@@ -38,24 +38,24 @@ import lynxTypes::*;
  * entries) per device, 256 KiB for 16 devices.
  */
 module nvme_sq_ctrl #(
-    parameter int unsigned SQ_ADDR_BITS = 6,  // 64 entries per device
-    parameter int unsigned N_NVME_BITS  = 4,  // number of NVMe devices bits
-    parameter int unsigned NUM_DEVICES  = NVME_NUM_DEVICES   // instantiated devices
+    parameter int unsigned NVME_QUEUE_BITS  = lynxTypes::NVME_QUEUE_BITS,
+    parameter int unsigned N_NVME_BITS      = lynxTypes::N_NVME_BITS,
+    parameter int unsigned NVME_NUM_DEVICES = lynxTypes::NVME_NUM_DEVICES
 )(
     input  logic        aclk,
     input  logic        aresetn,
 
     // From cmd_sqe stage
     metaIntf.s          s_sqe,       // nvme_sqe_t
-    input logic [SQ_ADDR_BITS-1:0] s_cid, // independent of SQ slot
+    input logic [NVME_QUEUE_BITS-1:0] s_cid, // independent of SQ slot
 
     // AXI access to observe/debug SQE contents (512-bit view)
     AXI4.s              s_axi_nvme_sq
 );
 
-    localparam int unsigned ADDR_BITS = SQ_ADDR_BITS + N_NVME_BITS;
+    localparam int unsigned ADDR_BITS = NVME_QUEUE_BITS + N_NVME_BITS;
     // RAM depth
-    localparam int unsigned RAM_BITS  = SQ_ADDR_BITS + ((NUM_DEVICES > 1) ? $clog2(NUM_DEVICES) : 0);
+    localparam int unsigned RAM_BITS  = NVME_QUEUE_BITS + ((NVME_NUM_DEVICES > 1) ? $clog2(NVME_NUM_DEVICES) : 0);
 
     localparam int unsigned BRAM_BYTE_BITS  = 6;  // log2(512/8)
     localparam int unsigned BRAM_ADDR_WIDTH = ADDR_BITS + BRAM_BYTE_BITS;  // 16
@@ -129,7 +129,7 @@ module nvme_sq_ctrl #(
     // The SSD never reads past the last entry of its ring.
     function automatic logic [BRAM_ADDR_WIDTH-1:0] compact_addr(input logic [63:0] addr);
         return {addr[SQ_DEV_STRIDE_BITS +: N_NVME_BITS],
-                addr[BRAM_BYTE_BITS +: SQ_ADDR_BITS],
+                addr[BRAM_BYTE_BITS +: NVME_QUEUE_BITS],
                 addr[BRAM_BYTE_BITS-1:0]};
     endfunction
 
@@ -188,7 +188,7 @@ module nvme_sq_ctrl #(
     assign b_addr = bram_addr_a[BRAM_ADDR_WIDTH-1 : BRAM_BYTE_BITS];
 
 `ifndef SYNTHESIS
-    initial assert (SQ_ADDR_BITS <= SQ_DEV_STRIDE_BITS - BRAM_BYTE_BITS)
+    initial assert (NVME_QUEUE_BITS <= SQ_DEV_STRIDE_BITS - BRAM_BYTE_BITS)
         else $fatal(1, "nvme_sq_ctrl: SQ must fit the fixed 16-KiB per-device stride");
 `endif
 

@@ -45,10 +45,10 @@
 // are discarded.  Queue/PRP parameters therefore only need page alignment.
 // -----------------------------------------------------------------------------
 module pl_pcie_nvme_axi4_ram_slave #(
-    parameter integer ADDR_WIDTH     = 64,
-    parameter integer DATA_WIDTH     = 64,
-    parameter integer ID_WIDTH       = 4,
-    parameter integer RAM_ADDR_WIDTH = 11
+    parameter integer ADDR_WIDTH,
+    parameter integer DATA_WIDTH,
+    parameter integer ID_WIDTH,
+    parameter integer RAM_ADDR_WIDTH
 ) (
     input  wire                       aclk,
     input  wire                       aresetn,

@@ -36,11 +36,11 @@ import lynxTypes::*;
  * or timeout trigger fires, round-robining across devices.
  */
 module nvme_cq_head_tracker #(
-    parameter int unsigned NVME_QUEUE_BITS = 6,
-    parameter int unsigned N_NVME_BITS     = 4,
-    parameter int unsigned BATCH_SIZE      = 4,
-    parameter int unsigned TIMEOUT_CYCLES  = 80,
-    parameter int unsigned NUM_DEVICES = NVME_NUM_DEVICES
+    parameter int unsigned NVME_QUEUE_BITS  = lynxTypes::NVME_QUEUE_BITS,
+    parameter int unsigned N_NVME_BITS      = lynxTypes::N_NVME_BITS,
+    parameter int unsigned BATCH_SIZE       = 4,
+    parameter int unsigned TIMEOUT_CYCLES   = 80,
+    parameter int unsigned NVME_NUM_DEVICES = lynxTypes::NVME_NUM_DEVICES
 )(
     input  logic        aclk,
     input  logic        aresetn,
@@ -60,25 +60,24 @@ module nvme_cq_head_tracker #(
     AXI4S.m             m_cq_dma_data,
 
     // Config: per-device SQ doorbell addresses (CQ doorbell = SQ + 4)
-    input  logic [63:0] sq_db_addr_tbl [NUM_DEVICES]
+    input  logic [63:0] sq_db_addr_tbl [NVME_NUM_DEVICES]
 );
 
     localparam int unsigned CQ_DEPTH     = (1 << NVME_QUEUE_BITS);
-    localparam int unsigned N_NVME       = NUM_DEVICES;
     localparam int unsigned TIMER_BITS   = $clog2(TIMEOUT_CYCLES + 1);
     localparam logic [63:0] CQ_DB_OFFSET = 64'd4;
 
 `ifndef SYNTHESIS
-    initial assert (NUM_DEVICES >= 1 && NUM_DEVICES <= (1 << N_NVME_BITS))
+    initial assert (NVME_NUM_DEVICES >= 1 && NVME_NUM_DEVICES <= (1 << N_NVME_BITS))
         else $fatal(1, "NVMe device capacity must fit the public device ID");
 `endif
 
     // Per-device state
     // Extra wrap bit distinguishes a full CQ of consumed entries from none.
-    logic [NVME_QUEUE_BITS:0] internal_head [N_NVME];
-    logic [NVME_QUEUE_BITS:0] external_head [N_NVME];
+    logic [NVME_QUEUE_BITS:0] internal_head [NVME_NUM_DEVICES];
+    logic [NVME_QUEUE_BITS:0] external_head [NVME_NUM_DEVICES];
     logic [NVME_QUEUE_BITS:0] snapshot_head;
-    logic [TIMER_BITS-1:0]      timer         [N_NVME];
+    logic [TIMER_BITS-1:0]      timer         [NVME_NUM_DEVICES];
 
     // FSM
     typedef enum logic [2:0] {
@@ -149,7 +148,7 @@ module nvme_cq_head_tracker #(
                     state_N = ST_SEND_DMA_REQ;
                 end else begin
                     // Move to next device
-                    scan_dev_N = (scan_dev_C == N_NVME_BITS'(N_NVME-1)) ? '0 : scan_dev_C + 1'b1;
+                    scan_dev_N = (scan_dev_C == N_NVME_BITS'(NVME_NUM_DEVICES-1)) ? '0 : scan_dev_C + 1'b1;
                 end
             end
 
@@ -170,7 +169,7 @@ module nvme_cq_head_tracker #(
 
                 if (m_cq_head_update.ready) begin
                     // Move to next device after servicing
-                    scan_dev_N = (scan_dev_C == N_NVME_BITS'(N_NVME-1)) ? '0 : scan_dev_C + 1'b1;
+                    scan_dev_N = (scan_dev_C == N_NVME_BITS'(NVME_NUM_DEVICES-1)) ? '0 : scan_dev_C + 1'b1;
                     state_N    = ST_SCAN;
                 end
             end
@@ -186,7 +185,7 @@ module nvme_cq_head_tracker #(
             state_C    <= ST_SCAN;
             scan_dev_C <= '0;
             snapshot_head <= '0;
-            for (int d = 0; d < N_NVME; d++) begin
+            for (int d = 0; d < NVME_NUM_DEVICES; d++) begin
                 internal_head[d] <= '0;
                 external_head[d] <= '0;
                 timer[d]         <= '0;
@@ -203,12 +202,12 @@ module nvme_cq_head_tracker #(
                     ((pending_count >= CQ_DEPTH) ? (NVME_QUEUE_BITS+1)'(CQ_DEPTH-1) : pending_count);
 
             // Advance internal_head on each CQE
-            if (cqe_valid && cqe_dev_id < N_NVME) begin
+            if (cqe_valid && cqe_dev_id < NVME_NUM_DEVICES) begin
                 internal_head[cqe_dev_id] <= internal_head[cqe_dev_id] + 1'b1;
             end
 
             // Update timers for all devices
-            for (int d = 0; d < N_NVME; d++) begin
+            for (int d = 0; d < NVME_NUM_DEVICES; d++) begin
                 if (internal_head[d] != external_head[d]) begin
                     if (timer[d] < TIMEOUT_CYCLES)
                         timer[d] <= timer[d] + 1'b1;
@@ -224,7 +223,7 @@ module nvme_cq_head_tracker #(
             end
 
             // Queue recreation is accepted only at an idle transaction boundary.
-            if (queue_reset && queue_reset_dev < N_NVME) begin
+            if (queue_reset && queue_reset_dev < NVME_NUM_DEVICES) begin
                 internal_head[queue_reset_dev] <= '0;
                 external_head[queue_reset_dev] <= '0;
                 timer[queue_reset_dev] <= '0;

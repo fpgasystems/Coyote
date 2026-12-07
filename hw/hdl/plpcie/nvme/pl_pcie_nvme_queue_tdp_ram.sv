@@ -28,8 +28,8 @@
 
 module pl_pcie_nvme_queue_tdp_ram
   #(
-    parameter ADDR_BITS = 10,
-    parameter DATA_BITS = 64
+    parameter integer ADDR_BITS,
+    parameter integer DATA_BITS
   )
   (
     input  logic                          clk,

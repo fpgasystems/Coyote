@@ -45,50 +45,25 @@
 // M_AXIB data bus to this wrapper's 64-bit RAM-facing slave.
 // -----------------------------------------------------------------------------
 module pl_pcie_nvme_setup_top #(
-    parameter integer MMIO_ADDR_WIDTH = 64,
-    parameter integer MMIO_ID_WIDTH   = 1,
-    parameter integer DMA_ADDR_WIDTH  = 64,
-    parameter integer DMA_ID_WIDTH    = 4,
-    parameter integer RAM_ADDR_WIDTH  = 11,
-    parameter integer MMIO_TIMEOUT_CYCLES = 1_000_000,
-
-    parameter logic [MMIO_ADDR_WIDTH-1:0] NVME_MMIO_AXI_BASE =
-        64'h0000_0000_8000_0000,
-    parameter logic [63:0] RP_DMA_PCIE_BASE =
-        64'h0000_1000_0000_0000,
-    parameter logic [63:0] RP_DMA_PCIE_SIZE =
-        64'h0000_1000_0000_0000,
-
-    parameter logic [63:0] KNOWN_CAP = 64'h1800_C030_1E02_3FFF,
-    parameter logic [31:0] KNOWN_VS  = 32'h0002_0000,
-    parameter integer QUEUE_DEPTH = 64, // Admin queues remain in 4 KiB pages.
-    parameter integer IO_QUEUE_DEPTH = 64,
-    parameter integer READY_TIMEOUT_POLLS = 1_000_000,
-    parameter integer CQ_TIMEOUT_POLLS    = 1_000_000,
-    parameter logic [31:0] NVME_NSID      = 32'd1,
-    parameter logic [63:0] DISCOVERY_PCIE_ADDR =
-        RP_DMA_PCIE_BASE + RP_DMA_PCIE_SIZE - 64'h4000,
-    parameter logic [63:0] ADMIN_SQ_PCIE_ADDR =
-        RP_DMA_PCIE_BASE + RP_DMA_PCIE_SIZE - 64'h2000,
-    parameter logic [63:0] ADMIN_CQ_PCIE_ADDR =
-        RP_DMA_PCIE_BASE + RP_DMA_PCIE_SIZE - 64'h1000,
-    parameter logic [63:0] IO_SQ_PCIE_ADDR =
-        64'h0000_1FFF_F404_0000, // Fixed for every depth: 16 KiB per device
-    parameter logic [63:0] IO_CQ_PCIE_ADDR =
-        64'h0000_1FFF_F402_0000,
-    parameter bit ENABLE_SETUP_DEBUG = 1'b0
+    // Values and their meaning: pl_pcie_nvme_top_wrapper.v
+    parameter integer MMIO_ADDR_WIDTH,
+    parameter integer MMIO_ID_WIDTH,
+    parameter integer DMA_ADDR_WIDTH,
+    parameter integer DMA_ID_WIDTH,
+    parameter integer MMIO_TIMEOUT_CYCLES,
+    parameter logic [63:0] KNOWN_CAP,
+    parameter integer QUEUE_DEPTH,
+    parameter integer IO_QUEUE_DEPTH,
+    parameter logic [31:0] DISCOVERY_RAM_OFFSET,
+    parameter logic [31:0] ADMIN_SQ_RAM_OFFSET,
+    parameter logic [31:0] ADMIN_CQ_RAM_OFFSET,
+    parameter integer READY_TIMEOUT_POLLS,
+    parameter integer CQ_TIMEOUT_POLLS,
+    parameter logic [31:0] NVME_NSID
 ) (
     input  wire                         aclk,
     input  wire                         aresetn,
     input  wire                         enum_done,
-    input  wire                         health_snapshot_request,
-
-    // Debug RAM read port for VIO(address/enable) + ILA(data).  FSM accesses
-    // take priority; debug_ram_granted marks cycles in which this read won.
-    input  wire                         debug_ram_read_enable,
-    input  wire [RAM_ADDR_WIDTH-1:0]    debug_ram_read_addr,
-    output wire [63:0]                  debug_ram_read_data,
-    output wire                         debug_ram_granted,
 
     // High-level status and ILA probes.
     output wire                         setup_started,
@@ -121,46 +96,7 @@ module pl_pcie_nvme_setup_top #(
     output wire [15:0]                  discovered_metadata_bytes,
     output wire [31:0]                  discovered_lba_bytes,
 
-    // Read-only post-setup diagnostics; see setup_fsm for probe field layouts.
-    output wire                         health_snapshot_busy,
-    output wire                         health_snapshot_done,
-    output wire [31:0]                 health_snapshot_count,
-    output wire [4:0]                  health_valid,
-    output wire [79:0]                 health_command_status,
-    output wire [7:0]                  health_error_code,
-    output wire [63:0]                 health_firmware_revision,
-    output wire [7:0]                  health_npss,
-    output wire [7:0]                  health_apsta,
-    output wire [79:0]                 health_thermal_caps,
-    output wire [31:0]                 health_power_management,
-    output wire [31:0]                 health_apst,
-    output wire [31:0]                 health_hctm,
-    output wire [63:0]                 health_ps0_summary,
-    output wire [63:0]                 health_current_ps_summary,
-    output wire                         health_current_ps_valid,
-    output wire [63:0]                 health_smart_status,
-    output wire [127:0]                health_media_errors,
-    output wire [127:0]                health_error_log_entries,
-    output wire [63:0]                 health_temperature_time,
-    output wire [127:0]                health_temperature_sensors,
-    output wire [63:0]                 health_thermal_transitions,
-    output wire [63:0]                 health_thermal_time,
-    output wire [7:0]                   setup_state,
     output wire [7:0]                   setup_error_code,
-    output wire [7:0]                   last_opcode,
-    output wire [15:0]                  last_cid,
-    output wire [15:0]                  last_completion_cid,
-    output wire [15:0]                  last_completion_status,
-    output wire [127:0]                 last_cqe,
-    output wire [31:0]                  last_mmio_offset,
-    output wire [63:0]                  last_mmio_rdata,
-    output wire [31:0]                  submitted_command_count,
-    output wire [15:0]                  admin_sq_tail,
-    output wire [15:0]                  admin_cq_head,
-    output wire                         admin_cq_phase,
-    output wire [31:0]                  ready_poll_count,
-    output wire [31:0]                  cq_poll_count,
-    output wire [31:0]                  allocated_io_queues,
     output wire [3:0]                   dma_bridge_state,
     output wire [DMA_ADDR_WIDTH-1:0]    dma_last_axi_addr,
     output wire [1:0]                   dma_last_axi_resp,
@@ -265,6 +201,9 @@ module pl_pcie_nvme_setup_top #(
     wire [1:0] mmio_rsp_resp_i;
     wire mmio_rsp_timeout_i;
 
+    // Setup RAM of 64-bit words, the size of its window (lynx_pkg)
+    localparam integer RAM_ADDR_WIDTH = $clog2(lynxTypes::NVME_PL_RAM_SIZE / 8);
+
     // TDP RAM port A is owned by the inbound AXI/DMA bridge.
     wire                       ram_a_en;
     wire [7:0]                 ram_a_we;
@@ -272,8 +211,7 @@ module pl_pcie_nvme_setup_top #(
     wire [63:0]                ram_a_wdata;
     wire [63:0]                ram_a_rdata;
 
-    // TDP RAM port B is normally owned by the FSM.  A nonintrusive debug read
-    // may use it in any cycle in which the FSM does not request the port.
+    // TDP RAM port B is owned by the FSM.
     wire                       fsm_ram_en;
     wire [7:0]                 fsm_ram_we;
     wire [RAM_ADDR_WIDTH-1:0]  fsm_ram_addr;
@@ -285,38 +223,19 @@ module pl_pcie_nvme_setup_top #(
     wire [RAM_ADDR_WIDTH-1:0] ram_b_addr;
     wire [63:0] ram_b_wdata = fsm_ram_wdata;
 
-    generate
-        if (ENABLE_SETUP_DEBUG) begin : gen_debug_ram
-            assign debug_ram_granted = debug_ram_read_enable && !fsm_ram_en;
-            assign debug_ram_read_data = ram_b_rdata;
-            assign ram_b_en = fsm_ram_en || debug_ram_granted;
-            assign ram_b_we = fsm_ram_en ? fsm_ram_we : 8'h00;
-            assign ram_b_addr = fsm_ram_en ? fsm_ram_addr : debug_ram_read_addr;
-        end else begin : gen_no_debug_ram
-            assign debug_ram_granted = 1'b0;
-            assign debug_ram_read_data = 64'd0;
-            assign ram_b_en = fsm_ram_en;
-            assign ram_b_we = fsm_ram_we;
-            assign ram_b_addr = fsm_ram_addr;
-        end
-    endgenerate
+    assign ram_b_en = fsm_ram_en;
+    assign ram_b_we = fsm_ram_we;
+    assign ram_b_addr = fsm_ram_addr;
 
     pl_pcie_nvme_setup_fsm #(
-        .ENABLE_SETUP_DEBUG(ENABLE_SETUP_DEBUG),
         .MMIO_ADDR_WIDTH(MMIO_ADDR_WIDTH),
         .RAM_ADDR_WIDTH(RAM_ADDR_WIDTH),
-        .NVME_MMIO_AXI_BASE(NVME_MMIO_AXI_BASE),
-        .RP_DMA_PCIE_BASE(RP_DMA_PCIE_BASE),
-        .RP_DMA_PCIE_SIZE(RP_DMA_PCIE_SIZE),
         .KNOWN_CAP(KNOWN_CAP),
-        .KNOWN_VS(KNOWN_VS),
         .QUEUE_DEPTH(QUEUE_DEPTH),
         .IO_QUEUE_DEPTH(IO_QUEUE_DEPTH),
-        .DISCOVERY_PCIE_ADDR(DISCOVERY_PCIE_ADDR),
-        .ADMIN_SQ_PCIE_ADDR(ADMIN_SQ_PCIE_ADDR),
-        .ADMIN_CQ_PCIE_ADDR(ADMIN_CQ_PCIE_ADDR),
-        .IO_SQ_PCIE_ADDR(IO_SQ_PCIE_ADDR),
-        .IO_CQ_PCIE_ADDR(IO_CQ_PCIE_ADDR),
+        .DISCOVERY_RAM_OFFSET(DISCOVERY_RAM_OFFSET),
+        .ADMIN_SQ_RAM_OFFSET(ADMIN_SQ_RAM_OFFSET),
+        .ADMIN_CQ_RAM_OFFSET(ADMIN_CQ_RAM_OFFSET),
         .READY_TIMEOUT_POLLS(READY_TIMEOUT_POLLS),
         .CQ_TIMEOUT_POLLS(CQ_TIMEOUT_POLLS),
         .NVME_NSID(NVME_NSID)
@@ -324,7 +243,6 @@ module pl_pcie_nvme_setup_top #(
         .clk(aclk),
         .resetn(aresetn),
         .enum_done(enum_done),
-        .health_snapshot_request(health_snapshot_request),
         .mmio_cmd_valid(mmio_cmd_valid_i),
         .mmio_cmd_ready(mmio_cmd_ready_i),
         .mmio_cmd_write(mmio_cmd_write_i),
@@ -371,45 +289,7 @@ module pl_pcie_nvme_setup_top #(
         .discovered_lbads(discovered_lbads),
         .discovered_metadata_bytes(discovered_metadata_bytes),
         .discovered_lba_bytes(discovered_lba_bytes),
-        .health_snapshot_busy(health_snapshot_busy),
-        .health_snapshot_done(health_snapshot_done),
-        .health_snapshot_count(health_snapshot_count),
-        .health_valid(health_valid),
-        .health_command_status(health_command_status),
-        .health_error_code(health_error_code),
-        .health_firmware_revision(health_firmware_revision),
-        .health_npss(health_npss),
-        .health_apsta(health_apsta),
-        .health_thermal_caps(health_thermal_caps),
-        .health_power_management(health_power_management),
-        .health_apst(health_apst),
-        .health_hctm(health_hctm),
-        .health_ps0_summary(health_ps0_summary),
-        .health_current_ps_summary(health_current_ps_summary),
-        .health_current_ps_valid(health_current_ps_valid),
-        .health_smart_status(health_smart_status),
-        .health_media_errors(health_media_errors),
-        .health_error_log_entries(health_error_log_entries),
-        .health_temperature_time(health_temperature_time),
-        .health_temperature_sensors(health_temperature_sensors),
-        .health_thermal_transitions(health_thermal_transitions),
-        .health_thermal_time(health_thermal_time),
-        .state_dbg(setup_state),
-        .error_code(setup_error_code),
-        .last_opcode(last_opcode),
-        .last_cid(last_cid),
-        .last_completion_cid(last_completion_cid),
-        .last_completion_status(last_completion_status),
-        .last_cqe(last_cqe),
-        .last_mmio_offset(last_mmio_offset),
-        .last_mmio_rdata(last_mmio_rdata),
-        .submitted_command_count(submitted_command_count),
-        .admin_sq_tail_dbg(admin_sq_tail),
-        .admin_cq_head_dbg(admin_cq_head),
-        .admin_cq_phase_dbg(admin_cq_phase),
-        .ready_poll_count_dbg(ready_poll_count),
-        .cq_poll_count_dbg(cq_poll_count),
-        .allocated_io_queues(allocated_io_queues)
+        .error_code(setup_error_code)
     );
 
     pl_pcie_nvme_axi4_single_master_64 #(
