@@ -170,7 +170,8 @@ Current (GUP) driver has **no MMU notifiers**: pages are pinned `FOLL_LONGTERM`,
 
 ```
 driver tlb_unmap_gup:
-  1. create_tlb_unmapping per (coalesced) page  -> TLB write with valid=0 (removes tag+hpid match)
+  1. create_tlb_unmapping -> TLB write with valid=0 (removes tag+hpid match): lTLB per huge page; for regular
+     buffers sTLB per page and lTLB per aligned huge-page chunk inside the buffer (why: driver.md)
   2. invalidate_tlb_entry(vaddr,n_pages,hpid,last) per page-group:
        isr_pid=hpid<<32; isr_vaddr; isr_len; isr_ctrl = INVLDT (0x10) | INVLDT_LAST (0x30 on last)
   3. wait_event_timeout(waitqueue_invldt, ..., CYT_INVLDT_TIMEOUT_MS) until IRQ_INVLDT sets wait_invldt
