@@ -294,6 +294,8 @@ Cross-layer summary: [coyote_top.md](../coyote_top.md#ultrascale-vs-versal-summa
 | Targets with `EN_PR=1` | `link`, `shell`, `app` | no `link`/`shell` targets; each config linked from synthesized dcps (`flow_dyn_versal`) -> `shell_top.pdi` not generated |
 | User synthesis | in-context | out-of-context (`-mode out_of_context`), resource numbers only valid after PnR |
 | `BUILD_OPT` place directive | `Auto_1` | `Auto_1` (< 2024.2) / `AggressiveExplore` (>= 2024.2), retried with `Explore` if it fails (2025.1 internal placer error `Place 30-8497`) |
+| Placer physical synthesis (PSIP) | Vivado default | Vivado default; on 2025.1 all `-psip_options` except `control_set_opt` ([BLD-13](../known_issues.md)) |
+| `opt_design` | default / `Explore` (`BUILD_OPT`); on 2025.2 two calls, `-retarget -propconst -sweep` then `-bufg_opt -shift_register_opt` ([BLD-14](../known_issues.md)) | default / `Explore` (`BUILD_OPT`) |
 | App flow (`BUILD_APP`) | Supported | Not validated (TODO in `gen_targets`); `flow_app.tcl` is arch-agnostic and `flow_dyn_versal` does write `shell_routed_locked.dcp`, but it has not been tested |
 
 ## 10. How build parameters reach driver & software

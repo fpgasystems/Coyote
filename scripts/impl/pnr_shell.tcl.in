@@ -42,7 +42,12 @@ puts "[color $clr_flow "**"]"
 
 open_checkpoint "$dcp_dir/shell_linked.dcp"
 
-if {$cfg(build_opt) eq 1} {
+# On UltraScale+, the BUFG optimisation of Vivado 2025.2 can crash when it follows sweep in the same opt_design call (see docs/agents/known_issues.md, BLD-14)
+# Hence, opt_design is split into two calls, which run the same phases as the Explore directive
+if {$cfg(fpga_arch) eq "ultrascale_plus" && [string match "2025.2*" [version -short]]} {
+    opt_design -retarget -propconst -sweep
+    opt_design -bufg_opt -shift_register_opt
+} elseif {$cfg(build_opt) eq 1} {
     opt_design -directive Explore
 } else {
     opt_design
@@ -50,6 +55,13 @@ if {$cfg(build_opt) eq 1} {
 write_checkpoint -force "$dcp_dir/shell_opted.dcp"
 puts "[color $clr_flow "** Shell opt_design completed"]"
 puts "[color $clr_flow "**"]"
+
+# On Versal, the control set optimisation of the Vivado 2025.1 placer can corrupt register resets (see docs/agents/known_issues.md, BLD-13)
+# Hence, all the placer physical synthesis (PSIP) optimisations are enabled explicitly, except control_set_opt
+set place_args {}
+if {$cfg(fpga_arch) eq "versal" && [string match "2025.1*" [version -short]]} {
+    set place_args [list -psip_options {critical_cell_opt fanout_opt very_high_fanout_opt equ_drivers_opt dsp_register_opt bram_register_opt uram_register_opt shift_register_opt retime per_slr_replication_opt shift_register_to_pipeline auto_pipeline_insertion}]
+}
 
 if {$cfg(build_opt) eq 1} {
     # Auto_1 is not available on Versal devices starting with Vivado 2024.2; Coyote replaces it with AggressiveExplore
@@ -59,10 +71,10 @@ if {$cfg(build_opt) eq 1} {
         set vivado_ver [version -short]
         if {[package vcompare $vivado_ver "2024.2"] >= 0} {
             # AggressiveExplore can fail with an internal placer error (Place 30-8497, e.g. Example 1 on V80, Vivado 2025.1); retry with Explore
-            if {[catch {place_design -directive AggressiveExplore} err]} {
+            if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
                 puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
                 place_design -unplace
-                place_design -directive Explore
+                place_design {*}$place_args -directive Explore
             }
         } else {
             place_design -directive Auto_1
@@ -71,7 +83,7 @@ if {$cfg(build_opt) eq 1} {
         place_design -directive Auto_1
     } 
 } else {
-    place_design
+    place_design {*}$place_args
 }
 write_checkpoint -force "$dcp_dir/shell_placed.dcp"
 puts "[color $clr_flow "** Shell place_design completed"]"
