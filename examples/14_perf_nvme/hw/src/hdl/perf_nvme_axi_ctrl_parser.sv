@@ -44,6 +44,8 @@ import lynxTypes::*;
  *  10 (WR)  : MAX_OUTSTANDING - Max concurrent NVMe commands per device
  *  11 (RO)  : ERROR           - Last local error, or {1, NVMe status} (0x0000 on success)
  *  12 (WR)  : PID             - Coyote thread ID of the buffer
+ *  13 (WR)  : BUF_CHUNKS      - Buffer size in chunks; the buffer address wraps to VADDR after this many commands
+ *  14 (WR)  : RAND_SPAN       - Random LBAs within [LBA, LBA + RAND_SPAN * CHUNK_SIZE); 0 = sequential LBAs
  *
  * @param[in] aclk Clock signal
  * @param[in] aresetn Active low reset signal
@@ -57,6 +59,8 @@ import lynxTypes::*;
  * @param[out] bench_nsid NVMe namespace identifier
  * @param[out] bench_max_outstanding Maximum in-flight commands per device
  * @param[out] bench_pid Coyote thread ID (ctid) that owns the buffer
+ * @param[out] bench_buf_chunks Buffer size in chunks
+ * @param[out] bench_rand_span Random LBA range in chunks, 0 = sequential
  * @param[in] bench_sent Total commands issued so far
  * @param[in] bench_done Total completions received so far
  * @param[in] bench_timer Clock cycles since go pulse
@@ -78,6 +82,8 @@ module perf_nvme_axi_ctrl_parser (
     output logic [63:0]                 bench_nsid,
     output logic [31:0]                 bench_max_outstanding,
     output logic [PID_BITS-1:0]         bench_pid,
+    output logic [31:0]                 bench_buf_chunks,
+    output logic [31:0]                 bench_rand_span,
 
     // Inputs from the benchmark engine (software-readable)
     input  logic [31:0]                 bench_sent,
@@ -89,7 +95,7 @@ module perf_nvme_axi_ctrl_parser (
 /////////////////////////////////////
 //          CONSTANTS             //
 ///////////////////////////////////
-localparam integer N_REGS = 13;
+localparam integer N_REGS = 15;
 localparam integer ADDR_MSB = $clog2(N_REGS);
 localparam integer ADDR_LSB = $clog2(AXIL_DATA_BITS/8);
 localparam integer AXI_ADDR_BITS = ADDR_LSB + ADDR_MSB;
@@ -129,6 +135,8 @@ localparam integer BENCH_NSID_REG            = 9;
 localparam integer BENCH_MAX_OUTSTANDING_REG = 10;
 localparam integer BENCH_ERROR_REG           = 11;
 localparam integer BENCH_PID_REG             = 12;
+localparam integer BENCH_BUF_CHUNKS_REG      = 13;
+localparam integer BENCH_RAND_SPAN_REG       = 14;
 
 /////////////////////////////////////
 //         WRITE PROCESS          //
@@ -153,7 +161,9 @@ always_ff @(posedge aclk) begin
                 BENCH_DEV_MASK_REG,
                 BENCH_NSID_REG,
                 BENCH_MAX_OUTSTANDING_REG,
-                BENCH_PID_REG: begin
+                BENCH_PID_REG,
+                BENCH_BUF_CHUNKS_REG,
+                BENCH_RAND_SPAN_REG: begin
                     for (int i = 0; i < (AXIL_DATA_BITS/8); i++) begin
                         if (axi_ctrl.wstrb[i])
                             ctrl_reg[axi_awaddr[ADDR_LSB+:ADDR_MSB]][(i*8)+:8] <= axi_ctrl.wdata[(i*8)+:8];
@@ -206,6 +216,8 @@ always_comb begin
     bench_nsid            = ctrl_reg[BENCH_NSID_REG];
     bench_max_outstanding = ctrl_reg[BENCH_MAX_OUTSTANDING_REG][31:0];
     bench_pid             = ctrl_reg[BENCH_PID_REG][PID_BITS-1:0];
+    bench_buf_chunks      = ctrl_reg[BENCH_BUF_CHUNKS_REG][31:0];
+    bench_rand_span       = ctrl_reg[BENCH_RAND_SPAN_REG][31:0];
 end
 
 /////////////////////////////////////

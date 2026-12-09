@@ -1002,8 +1002,6 @@ package lynxTypes;
         logic [N_NVME_BITS-1:0]    dev_id;
         logic [NSID_BITS-1:0]      nsid;
         logic [LBAF_BITS-1:0]      lbaf;
-        logic [63:0]               nsze;
-        logic [63:0]               sq_db_addr;
         logic [63:0]               lba_offset;
     } nvme_info_rsp_t;
 
@@ -1013,7 +1011,6 @@ package lynxTypes;
         logic [N_NVME_BITS-1:0]     dev_id;
         logic [NSID_BITS-1:0]       nsid;
         logic [NVME_QUEUE_BITS-1:0] sq_tail;
-        logic [63:0]                sq_db_addr;
         logic [63:0]                slba;
         logic [15:0]                nlba;
         logic [N_REGIONS_BITS-1:0]  vfid;
@@ -1048,7 +1045,7 @@ package lynxTypes;
 
     // Doorbell request
     typedef struct packed {
-        logic [63:0]                     sq_db_addr;
+        logic [N_NVME_BITS-1:0]          dev_id;
         logic [NVME_QUEUE_BITS-1:0]      sq_tail;
     } sq_db_req_t;
 
@@ -1057,7 +1054,6 @@ package lynxTypes;
         logic [N_NVME_BITS-1:0]          dev_id;
         logic [NSID_BITS-1:0]            nsid;
         logic [LBAF_BITS-1:0]            lbaf;
-        logic [63:0]                     nsze;
         logic [63:0]                     sq_db_addr;
         logic                            valid;
         logic                            reset_queue;
@@ -1072,17 +1068,10 @@ package lynxTypes;
         logic                            valid;     // 0: revoke
     } nvme_perm_update_t;
 
-    // CQ head update
-    typedef struct packed {
-        logic [N_NVME_BITS-1:0]          dev_id;
-        logic [NVME_QUEUE_BITS-1:0]      cq_head;
-    } cq_head_update_t;
-
     // Info table storage types
     typedef struct packed {
+        logic [NSID_BITS-1:0]            nsid;
         logic [LBAF_BITS-1:0]            lbaf;
-        logic [63:0]                     nsze;
-        logic [63:0]                     sq_db_addr;
         logic                            valid;
     } nvme_info_entry_t;
 

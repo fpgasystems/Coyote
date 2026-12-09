@@ -324,7 +324,7 @@ constexpr int const MAX_NVME_DEVICES = 16;
 struct nvmeInitIoctl {
     // Input
     char     bdf[16];                       /**< PCI BDF for HOST; ignored for PL-connected NVMe */
-    uint32_t nsid;                          /**< Namespace for HOST; PL currently requires namespace 1 */
+    uint32_t nsid;                          /**< Namespace; for PL, 0 selects the discovered one (returned here) */
     uint64_t size;                          /**< Requested allocation size, bytes */
 
     // Output

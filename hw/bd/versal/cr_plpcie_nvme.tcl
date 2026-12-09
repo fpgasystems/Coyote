@@ -613,8 +613,8 @@ proc cr_bd_design_plnvme { parentCell } {
     return 3
   }
 
-  if {[can_resolve_reference pl_pcie_nvme_top_wrapper] == 0} {
-    catch {common::send_msg_id "BD_TCL-2021" "ERROR" "Missing module reference <pl_pcie_nvme_top_wrapper>; add hw/hdl/plpcie/nvme before creating the BD."}
+  if {[can_resolve_reference nvme_pl_top_wrapper] == 0} {
+    catch {common::send_msg_id "BD_TCL-2021" "ERROR" "Missing module reference <nvme_pl_top_wrapper>; add hw/hdl/nvme/pl before creating the BD."}
     return 3
   }
 
@@ -757,13 +757,13 @@ proc cr_bd_design_plnvme { parentCell } {
   set ilconstant_0 [ create_bd_cell -type inline_hdl -vlnv xilinx.com:inline_hdl:ilconstant:1.0 ilconstant_0 ]
   set_property CONFIG.CONST_VAL {1} $ilconstant_0
 
-  # Create instance: pl_pcie_nvme_top_wra_0, and set properties
-  set block_name pl_pcie_nvme_top_wrapper
-  set block_cell_name pl_pcie_nvme_top_wra_0
-  if { [catch {set pl_pcie_nvme_top_wra_0 [create_bd_cell -type module -reference $block_name $block_cell_name] } errmsg] } {
+  # Create instance: nvme_pl_top_0, and set properties
+  set block_name nvme_pl_top_wrapper
+  set block_cell_name nvme_pl_top_0
+  if { [catch {set nvme_pl_top_0 [create_bd_cell -type module -reference $block_name $block_cell_name] } errmsg] } {
      catch {common::send_msg_id "BD_TCL-2095" "ERROR" "Unable to add referenced block <$block_name>. Please add the files for ${block_name}'s definition into the project."}
      return 1
-   } elseif { $pl_pcie_nvme_top_wra_0 eq "" } {
+   } elseif { $nvme_pl_top_0 eq "" } {
      catch {common::send_msg_id "BD_TCL-2096" "ERROR" "Unable to add referenced block <$block_name>. Please add the files for ${block_name}'s definition into the project."}
      return 1
    }
@@ -773,7 +773,7 @@ proc cr_bd_design_plnvme { parentCell } {
     CONFIG.PCIE_TARGET_MPS $cnfg(nvme_pl_pcie_target_mps) \
     CONFIG.IO_QUEUE_DEPTH  $cnfg(nvme_queue_depth) \
     CONFIG.KNOWN_CAP       [plnvme_hex64 $cnfg(nvme_pl_known_cap)] \
-  ] $pl_pcie_nvme_top_wra_0
+  ] $nvme_pl_top_0
 
   # Create instance: qdma_0, and set properties. pf0_bar0 is the root-port BAR0
   # window, NVME_PL_RP_DMA_PCIE_SIZE in lynx_pkg.
@@ -828,7 +828,7 @@ proc cr_bd_design_plnvme { parentCell } {
   # Split CQ traffic before the ordinary decoder. The router fences CQ
   # publication on real payload B responses and restores upstream B order.
   set nvme_cq_router [create_bd_cell -type module \
-    -reference pl_pcie_nvme_cq_router_wrapper nvme_cq_router]
+    -reference nvme_pl_cq_router_wrapper nvme_cq_router]
 
   # CQ has its own width conversion and asynchronous clock crossing. It no
   # longer changes the active destination of the ordinary ID-0 write stream.
@@ -868,9 +868,9 @@ proc cr_bd_design_plnvme { parentCell } {
   # Create interface connections
   connect_bd_intf_net -intf_net S01_AXI_0_1 [get_bd_intf_ports axi_nvme_mmio] [get_bd_intf_pins smartconnect_0/S01_AXI]
   connect_bd_intf_net -intf_net nvme_pcie_clk_1 [get_bd_intf_ports nvme_pcie_clk] [get_bd_intf_pins qdma_0_support/pcie_refclk]
-  connect_bd_intf_net -intf_net nvme_pcie_enum_wrapp_0_m_axi_mmio [get_bd_intf_pins pl_pcie_nvme_top_wra_0/m_axi_mmio] [get_bd_intf_pins smartconnect_0/S00_AXI]
-  connect_bd_intf_net -intf_net pl_pcie_nvme_top_wra_0_m_axil_csr [get_bd_intf_pins pl_pcie_nvme_top_wra_0/m_axil_csr] [get_bd_intf_pins smartconnect_1/S00_AXI]
-  connect_bd_intf_net -intf_net pl_pcie_nvme_top_wra_0_m_axil_ecam [get_bd_intf_pins pl_pcie_nvme_top_wra_0/m_axil_ecam] [get_bd_intf_pins smartconnect_2/S00_AXI]
+  connect_bd_intf_net -intf_net nvme_pcie_enum_wrapp_0_m_axi_mmio [get_bd_intf_pins nvme_pl_top_0/m_axi_mmio] [get_bd_intf_pins smartconnect_0/S00_AXI]
+  connect_bd_intf_net -intf_net nvme_pl_top_0_m_axil_csr [get_bd_intf_pins nvme_pl_top_0/m_axil_csr] [get_bd_intf_pins smartconnect_1/S00_AXI]
+  connect_bd_intf_net -intf_net nvme_pl_top_0_m_axil_ecam [get_bd_intf_pins nvme_pl_top_0/m_axil_ecam] [get_bd_intf_pins smartconnect_2/S00_AXI]
   connect_bd_intf_net -intf_net qdma_0_M_AXI_BRIDGE [get_bd_intf_pins qdma_0/M_AXI_BRIDGE] [get_bd_intf_pins qdma_0_w_fifo/S_AXI]
   connect_bd_intf_net -intf_net qdma_0_w_fifo_M_AXI [get_bd_intf_pins qdma_0_w_fifo/M_AXI] [get_bd_intf_pins nvme_cq_router/S_AXI]
   connect_bd_intf_net [get_bd_intf_pins nvme_cq_router/M_DATA] [get_bd_intf_pins smartconnect_3/S00_AXI]
@@ -891,7 +891,7 @@ proc cr_bd_design_plnvme { parentCell } {
   connect_bd_intf_net -intf_net smartconnect_0_M00_AXI [get_bd_intf_pins smartconnect_0/M00_AXI] [get_bd_intf_pins qdma_0/S_AXI_BRIDGE]
   connect_bd_intf_net -intf_net smartconnect_1_M00_AXI [get_bd_intf_pins smartconnect_1/M00_AXI] [get_bd_intf_pins qdma_0/S_AXI_LITE_CSR]
   connect_bd_intf_net -intf_net smartconnect_2_M00_AXI [get_bd_intf_pins smartconnect_2/M00_AXI] [get_bd_intf_pins qdma_0/S_AXI_LITE]
-  connect_bd_intf_net -intf_net smartconnect_3_M00_AXI [get_bd_intf_pins smartconnect_3/M00_AXI] [get_bd_intf_pins pl_pcie_nvme_top_wra_0/s_axi_dma]
+  connect_bd_intf_net -intf_net smartconnect_3_M00_AXI [get_bd_intf_pins smartconnect_3/M00_AXI] [get_bd_intf_pins nvme_pl_top_0/s_axi_dma]
   connect_bd_intf_net -intf_net smartconnect_3_M01_AXI [get_bd_intf_ports axi_nvme_prp] [get_bd_intf_pins smartconnect_3/M01_AXI]
   connect_bd_intf_net -intf_net smartconnect_3_M02_AXI [get_bd_intf_ports axi_nvme_sq] [get_bd_intf_pins smartconnect_3/M02_AXI]
   connect_bd_intf_net -intf_net smartconnect_cq_M00_AXI [get_bd_intf_ports axi_nvme_cq] [get_bd_intf_pins smartconnect_cq/M00_AXI]
@@ -907,32 +907,32 @@ proc cr_bd_design_plnvme { parentCell } {
   # Export the setup result to Coyote. These values are synchronous to aclk and
   # remain stable after the setup FSM reaches its terminal state. Coyote adds a
   # pipeline before using them at the shell/dynamic boundary.
-  connect_bd_net -net plnvme_setup_done [get_bd_pins pl_pcie_nvme_top_wra_0/setup_done] \
+  connect_bd_net -net plnvme_setup_done [get_bd_pins nvme_pl_top_0/setup_done] \
     [get_bd_ports nvme_setup_done]
-  connect_bd_net -net plnvme_setup_error [get_bd_pins pl_pcie_nvme_top_wra_0/setup_error] \
+  connect_bd_net -net plnvme_setup_error [get_bd_pins nvme_pl_top_0/setup_error] \
     [get_bd_ports nvme_setup_error]
-  connect_bd_net -net plnvme_setup_error_code [get_bd_pins pl_pcie_nvme_top_wra_0/setup_error_code] \
+  connect_bd_net -net plnvme_setup_error_code [get_bd_pins nvme_pl_top_0/setup_error_code] \
     [get_bd_ports nvme_setup_error_code]
-  connect_bd_net -net plnvme_namespace_info_valid [get_bd_pins pl_pcie_nvme_top_wra_0/namespace_info_valid] \
+  connect_bd_net -net plnvme_namespace_info_valid [get_bd_pins nvme_pl_top_0/namespace_info_valid] \
     [get_bd_ports nvme_namespace_info_valid]
-  connect_bd_net -net plnvme_target_nsid_found [get_bd_pins pl_pcie_nvme_top_wra_0/target_nsid_found] \
+  connect_bd_net -net plnvme_target_nsid_found [get_bd_pins nvme_pl_top_0/target_nsid_found] \
     [get_bd_ports nvme_target_nsid_found]
-  connect_bd_net -net plnvme_discovered_nsid [get_bd_pins pl_pcie_nvme_top_wra_0/discovered_first_nsid] \
+  connect_bd_net -net plnvme_discovered_nsid [get_bd_pins nvme_pl_top_0/discovered_first_nsid] \
     [get_bd_ports nvme_discovered_nsid]
-  connect_bd_net -net plnvme_discovered_nsze [get_bd_pins pl_pcie_nvme_top_wra_0/discovered_nsze] \
+  connect_bd_net -net plnvme_discovered_nsze [get_bd_pins nvme_pl_top_0/discovered_nsze] \
     [get_bd_ports nvme_discovered_nsze]
-  connect_bd_net -net plnvme_discovered_lba_bytes [get_bd_pins pl_pcie_nvme_top_wra_0/discovered_lba_bytes] \
+  connect_bd_net -net plnvme_discovered_lba_bytes [get_bd_pins nvme_pl_top_0/discovered_lba_bytes] \
     [get_bd_ports nvme_discovered_lba_bytes]
-  connect_bd_net -net plnvme_discovered_mdts [get_bd_pins pl_pcie_nvme_top_wra_0/discovered_controller_mdts] \
+  connect_bd_net -net plnvme_discovered_mdts [get_bd_pins nvme_pl_top_0/discovered_controller_mdts] \
     [get_bd_ports nvme_discovered_mdts]
-  connect_bd_net -net plnvme_cap [get_bd_pins pl_pcie_nvme_top_wra_0/nvme_cap] \
+  connect_bd_net -net plnvme_cap [get_bd_pins nvme_pl_top_0/nvme_cap] \
     [get_bd_ports nvme_cap]
 
   connect_bd_net -net proc_sys_reset_0_peripheral_aresetn  [get_bd_ports aresetn] \
   [get_bd_pins smartconnect_1/aresetn] \
   [get_bd_pins smartconnect_2/aresetn] \
   [get_bd_pins smartconnect_0/aresetn] \
-  [get_bd_pins pl_pcie_nvme_top_wra_0/aresetn]
+  [get_bd_pins nvme_pl_top_0/aresetn]
   connect_bd_net -net qdma_0_axi_aclk  [get_bd_pins qdma_0/axi_aclk] \
   [get_bd_pins qdma_0_w_fifo/aclk] \
   [get_bd_pins nvme_cq_router/aclk] \
@@ -970,13 +970,13 @@ proc cr_bd_design_plnvme { parentCell } {
   [get_bd_pins smartconnect_2/aclk] \
   [get_bd_pins smartconnect_3/aclk1] \
   [get_bd_pins smartconnect_cq/aclk1] \
-  [get_bd_pins pl_pcie_nvme_top_wra_0/aclk]
+  [get_bd_pins nvme_pl_top_0/aclk]
   connect_bd_net -net xpm_cdc_gen_0_dest_out  [get_bd_pins xpm_cdc_gen_0/dest_out] \
-  [get_bd_pins pl_pcie_nvme_top_wra_0/user_lnk_up]
+  [get_bd_pins nvme_pl_top_0/user_lnk_up]
   connect_bd_net -net xpm_cdc_gen_1_dest_out  [get_bd_pins xpm_cdc_gen_1/dest_out] \
-  [get_bd_pins pl_pcie_nvme_top_wra_0/phy_ready]
+  [get_bd_pins nvme_pl_top_0/phy_ready]
   connect_bd_net -net xpm_cdc_gen_2_dest_out  [get_bd_pins xpm_cdc_gen_2/dest_out] \
-  [get_bd_pins pl_pcie_nvme_top_wra_0/csr_prog_done]
+  [get_bd_pins nvme_pl_top_0/csr_prog_done]
 
   # Monitor SSD-initiated transactions at the QDMA bridge master, before the
   # CQ router and SmartConnect decode them.
@@ -999,16 +999,16 @@ proc cr_bd_design_plnvme { parentCell } {
   # The router decodes the 16-TiB root-port aperture internally; its two
   # independent master spaces retain all original destination addresses.
   assign_bd_address -offset 0x000000000000 -range 0x100000000000 -target_address_space [get_bd_addr_spaces qdma_0/M_AXI_BRIDGE] [get_bd_addr_segs nvme_cq_router/S_AXI/reg0] -force
-  assign_bd_address -offset 0x100000000000 -range 0x100000000000 -target_address_space [get_bd_addr_spaces pl_pcie_nvme_top_wra_0/m_axi_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR0] -force
-  assign_bd_address -offset 0x80000000 -range 0x00100000 -target_address_space [get_bd_addr_spaces pl_pcie_nvme_top_wra_0/m_axi_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR1] -force
-  assign_bd_address -offset 0x00000000 -range 0x10000000 -target_address_space [get_bd_addr_spaces pl_pcie_nvme_top_wra_0/m_axil_csr] [get_bd_addr_segs qdma_0/S_AXI_LITE_CSR/CTL0] -force
-  assign_bd_address -offset 0x00000000 -range 0x10000000 -target_address_space [get_bd_addr_spaces pl_pcie_nvme_top_wra_0/m_axil_ecam] [get_bd_addr_segs qdma_0/S_AXI_LITE/CTL0] -force
+  assign_bd_address -offset 0x100000000000 -range 0x100000000000 -target_address_space [get_bd_addr_spaces nvme_pl_top_0/m_axi_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR0] -force
+  assign_bd_address -offset 0x80000000 -range 0x00100000 -target_address_space [get_bd_addr_spaces nvme_pl_top_0/m_axi_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR1] -force
+  assign_bd_address -offset 0x00000000 -range 0x10000000 -target_address_space [get_bd_addr_spaces nvme_pl_top_0/m_axil_csr] [get_bd_addr_segs qdma_0/S_AXI_LITE_CSR/CTL0] -force
+  assign_bd_address -offset 0x00000000 -range 0x10000000 -target_address_space [get_bd_addr_spaces nvme_pl_top_0/m_axil_ecam] [get_bd_addr_segs qdma_0/S_AXI_LITE/CTL0] -force
   assign_bd_address -offset 0x080000000000 -range 0x040000000000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_DATA] [get_bd_addr_segs axi_nvme_card/Reg] -force
   assign_bd_address -offset 0x0FFFF4020000 -range 0x00010000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_CQ] [get_bd_addr_segs axi_nvme_cq/Reg] -force
   assign_bd_address -offset 0x000000000000 -range 0x080000000000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_DATA] [get_bd_addr_segs axi_nvme_host/Reg] -force
   assign_bd_address -offset 0x0FFFF5000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_DATA] [get_bd_addr_segs axi_nvme_prp/Reg] -force
   assign_bd_address -offset 0x0FFFF4040000 -range 0x00040000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_DATA] [get_bd_addr_segs axi_nvme_sq/Reg] -force
-  assign_bd_address -offset 0x0FFFFFFFC000 -range 0x00004000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_DATA] [get_bd_addr_segs pl_pcie_nvme_top_wra_0/s_axi_dma/reg0] -force
+  assign_bd_address -offset 0x0FFFFFFFC000 -range 0x00004000 -target_address_space [get_bd_addr_spaces nvme_cq_router/M_DATA] [get_bd_addr_segs nvme_pl_top_0/s_axi_dma/reg0] -force
   assign_bd_address -offset 0x100000000000 -range 0x100000000000 -target_address_space [get_bd_addr_spaces axi_nvme_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR0] -force
   assign_bd_address -offset 0x80000000 -range 0x00100000 -target_address_space [get_bd_addr_spaces axi_nvme_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR1] -force
 

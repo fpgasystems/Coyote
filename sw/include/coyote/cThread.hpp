@@ -547,7 +547,8 @@ protected:
 	 * One range per device and region.
 	 *
 	 * @param bdf  PCI BDF string for HOST-connected NVMe; ignored for PL-connected NVMe
-	 * @param nsid Namespace identifier for HOST-connected NVMe; PL currently requires 1
+	 * @param nsid Namespace identifier; PL-connected NVMe (one SSD) also accepts 0 for the
+	 *             namespace the FPGA discovered, returned in nsid
 	 * @param size Requested allocation size in bytes
 	 * @return Populated nvmeInitIoctl with result, dev_id, lba_size, lba_offset, lba_count, doorbell addresses and mdts
 	 * @throws std::runtime_error if the kernel ioctl fails
@@ -569,7 +570,7 @@ protected:
 	 * Populates the output fields of the returned nvmeInitIoctl when result == 0.
 	 *
 	 * @param bdf  PCI BDF string of the NVMe device
-	 * @param nsid Namespace identifier
+	 * @param nsid Namespace identifier (PL: 0 matches the discovered namespace)
 	 * @return Populated nvmeInitIoctl with result == 0 when registered, result == -ENOENT otherwise
 	 */
 	nvmeInitIoctl isNVMeRegistered(const std::string& bdf, uint32_t nsid);

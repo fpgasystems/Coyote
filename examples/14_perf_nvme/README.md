@@ -16,7 +16,7 @@ This example exercises the NVMe stack added to the Coyote shell. The vFPGA conta
 A high-level walk-through of a single run:
 
 1. The host claims the requested NVMe SSDs via `IOCTL_NVME_INIT`. Internally the driver takes over the PCI device, brings up the controller, sets up an admin queue, identifies the active namespace and creates an I/O SQ/CQ whose memory lives in FPGA BRAM. The kernel returns the assigned `dev_id` (one per device) plus per-namespace info (LBA size, NSZE, MDTS).
-2. The host writes the benchmark CSRs (buffer base address, chunk size, number of repetitions per device, starting LBA, device mask, max outstanding, namespace, Coyote thread ID) and pulses `CTRL_REG`.
+2. The host writes the benchmark CSRs (buffer base address, chunk size, number of repetitions per device, starting LBA, device mask, max outstanding, namespace, Coyote thread ID, buffer size in chunks, random LBA span) and pulses `CTRL_REG`.
 3. Per-device FSMs in the vFPGA build `nvme_req_t` NVMe submission requests and feed them to a round-robin arbiter, which forwards them to the shell NVMe pipeline on `m_nvme_sq`.
 4. The shell pipeline translates the buffer address, finishes the PRP list, and stores the NVMe SQE. It enqueues an assignment response on `s_nvme_cq_rsp` before requesting the SQ doorbell. The SSD then transfers the payload to/from the buffer (host memory, or HBM with `--fpga-mem`).
 5. Completions flow back through the CQ BRAM, are decoded into `nvme_cqe_t`, and route to the owning region as `s_nvme_cpl`. Each per-device FSM consumes completions targeting its `dev_id`, decrements its inflight counter and increments its done counter. When all devices have reached `dev_done >= N_REPS` with no inflight commands, the bench is complete.
@@ -61,9 +61,12 @@ An application can pair ordered responses with pending requests to learn their `
 ### Per-device FSM + round-robin arbiter
 The vFPGA instantiates `BENCH_MAX_DEVS` (default 4) independent FSMs. Each FSM owns its own inflight counter, send pointer and timer, and produces a single `dev_req` to a round-robin arbiter that feeds the shell on `m_nvme_sq`. This keeps the worst-case bandwidth bounded by the shell's single-NVMe-pipeline arbitration rather than by per-device serial issue.
 
+### Random LBAs and buffer wrap
+With `RAND_SPAN_REG` > 0, each command goes to a random chunk-aligned LBA within `RAND_SPAN_REG` chunks from `LBA_REG` (free-running xorshift32, slot = rnd × span >> 32); with 0, LBAs are sequential. The buffer address advances one chunk per command and wraps to the base after `BUF_CHUNKS_REG` commands, so a small buffer serves a large LBA range. Commands that reuse a buffer chunk while an earlier one is still in flight are not prevented.
+
 ## Software concepts
 ### `coyote::cThread::initNVMe(bdf, nsid, size)`
-Claims an NVMe SSD identified by its PCI BDF for this vFPGA region. The returned `nvmeInitIoctl` exposes the FPGA `dev_id`, the namespace's `lba_size`, total `nsze`, the reserved LBA range (`lba_offset`/`lba_count`) and the device's `mdts` (which the SW uses to clamp the chunk size). The SQ/CQ doorbell addresses are returned for informational purposes.
+Claims an NVMe SSD identified by its PCI BDF for this vFPGA region. The returned `nvmeInitIoctl` exposes the FPGA `dev_id`, the namespace's `lba_size`, total `nsze`, the reserved LBA range (`lba_offset`/`lba_count`) and the device's `mdts` (which the SW uses to clamp the chunk size). The SQ/CQ doorbell addresses are returned for informational purposes. A PL-connected setup supports one SSD; there, `nsid` 0 selects the namespace the FPGA set up and the driver returns it in `nsid`.
 
 ### `coyote::cThread::closeNVMe(dev_id)`
 Releases the LBA range reserved by `initNVMe()` for this region. The SSD stays claimed by the driver, with its I/O queues in place, until the driver is unloaded or the shell is reconfigured.
@@ -77,22 +80,27 @@ Non-throwing query used to discover whether a given `(BDF, NSID)` pair is alread
   ```bash
   echo <BDF> | sudo tee /sys/bus/pci/drivers/nvme/unbind
   ```
+- The FPGA sets up a PL-connected SSD with its first active namespace; without `--bdf` the example claims it with NSID 0. With `--bdf` it claims NSID 1.
 - **WARNING:** The write benchmark overwrites the reserved LBA range, which starts at LBA 0 of the namespace for the first claim.
 - Host-connected SSDs exchange commands, completions and card-memory data with the FPGA by PCIe peer-to-peer, so the IOMMU must be off or in passthrough mode.
-- On the V80, a buffer has to fit in one card memory block, so `--total` must be smaller than 256 MB.
+- On the V80, a buffer has to fit in one card memory block, so `--buffer` must be at most 256 MB.
+- With a PL-connected SSD, buffers must be 64-byte aligned, as `getMem` buffers are. A request on an unaligned buffer fails with local error 3.
+- Many SSDs answer reads of never-written LBAs without a flash access. Write the range sequentially before a random read run.
 
 ### Command line parameters
 - `[--bdf | -b] <BDF>` PCI BDF of the NVMe SSD to claim. Repeat the flag for multi-device tests. **Required** for a host-connected SSD; ignored for a PL-connected SSD.
-- `[--total | -t] <size>` Total transfer per device (suffixes: `K`, `M`, `G`); a multiple of the chunk size, below 4 GB. Default: `64M`.
+- `[--total | -t] <size>` Total transfer per device (suffixes: `K`, `M`, `G`); a multiple of the chunk size. Default: `64M`.
+- `[--buffer | -B] <size>` Buffer size; a multiple of the chunk size. The buffer address wraps, so `--total` can exceed it. Default: `--total`.
 - `[--chunk | -c] <size>` Size of each NVMe command, clamped to 128 KB and to the SSD's MDTS. Default: `4K`.
-- `[--alloc | -a] <size>` Per-device LBA allocation request (default: `total`).
+- `[--alloc | -a] <size>` Per-device LBA allocation request; `0` claims the whole namespace. Default: `--total`.
+- `[--random | -R]` Random chunk-aligned LBAs over the allocated range instead of sequential ones.
 - `[--outstanding | -o] <n>` Maximum in-flight commands per device, from 1 to `NVME_QUEUE_DEPTH - 1`. Default: `16`.
 - `[--vfpga | -v] <id>` vFPGA ID to run on. Default: `0`.
 - `[--read-only | -r]` Run only the READ phase.
 - `[--write-only | -w]` Run only the WRITE phase.
-- `[--fpga-mem | -f]` Place the buffer in FPGA HBM; `--total` is then limited to 128 MB.
+- `[--fpga-mem | -f]` Place the buffer in FPGA HBM; `--buffer` is then limited to 128 MB.
 - `[--mem-block | -m] <n>` Card memory block of the buffer (V80 only). Default: `-1` (chosen by the driver).
-- `[--verify | -V]` Data integrity check, one device at a time: write a pattern, clear the buffer, read it back and compare.
+- `[--verify | -V]` Data integrity check, one device at a time: write a pattern, clear the buffer, read it back and compare. Needs sequential LBAs and `--buffer` equal to `--total`.
 
 ### Example invocations
 Single SSD, 4 KB chunks:
@@ -108,6 +116,12 @@ bin/test -b 0000:01:00.0 -b 0000:02:00.0 -c 128K -t 1G
 Write-only sweep on one SSD with 32 in-flight commands:
 ```
 bin/test -b 0000:01:00.0 -o 32 -w
+```
+
+Random 4 KB reads over 256 GB with 32 in flight, after a sequential write of the same range through a 1 GB buffer:
+```
+bin/test -b 0000:01:00.0 -a 256G -t 256G -B 1G -c 128K -w
+bin/test -b 0000:01:00.0 -a 256G -t 4G -B 1G -o 32 -R -r
 ```
 
 Buffer in HBM, with a data integrity check:

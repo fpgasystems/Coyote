@@ -107,13 +107,20 @@ if {$cfg(en_net) eq 1} {
     }
 }
 if {$cfg(en_nvme) eq 1} {
-    add_files "$hw_dir/hdl/nvme"
+    add_files "$hw_dir/hdl/nvme/core"
+    add_files "$hw_dir/hdl/nvme/common"
     source "$scripts_dir/ip_inst/nvme_infrastructure.tcl"
 }
+if {$cfg(nvme_en_card_mem) eq 1} {
+    add_files "$hw_dir/hdl/nvme/stripe"
+}
+if {$cfg(nvme_attach_host) eq 1} {
+    add_files "$hw_dir/hdl/nvme/host"
+}
 if {$cfg(nvme_attach_pl) eq 1} {
-    # The BD resolves pl_pcie_nvme_top_wrapper as a module reference while it
+    # The BD resolves nvme_pl_top_wrapper as a module reference while it
     # is being created, so add every referenced RTL source first.
-    add_files "$hw_dir/hdl/plpcie/nvme"
+    add_files "$hw_dir/hdl/nvme/pl"
 }
 add_files "$proj_dir/hdl"
 

@@ -25,6 +25,7 @@
  */
 
 // Includes
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -58,7 +59,9 @@ enum class BenchmarkRegisters : uint32_t {
     NSID_REG            = 9,    // WR: NVMe namespace ID
     MAX_OUTSTANDING_REG = 10,   // WR: max in-flight commands per device
     ERROR_REG           = 11,   // RO: last local error, or {1, NVMe status} (sticky until next CTRL pulse)
-    PID_REG             = 12    // WR: Coyote thread ID of the buffer
+    PID_REG             = 12,   // WR: Coyote thread ID of the buffer
+    BUF_CHUNKS_REG      = 13,   // WR: buffer size in chunks; the buffer address wraps after this many commands
+    RAND_SPAN_REG       = 14    // WR: random LBAs within RAND_SPAN chunks from LBA_REG; 0 = sequential LBAs
 };
 
 // 01 written to CTRL_REG starts a read operation and 10 written to CTRL starts a write
@@ -124,7 +127,6 @@ static uint16_t run_bench(
     coyote_thread.setCSR(n_reps,                           static_cast<uint32_t>(BenchmarkRegisters::N_REPS_REG));
     coyote_thread.setCSR(0,                                static_cast<uint32_t>(BenchmarkRegisters::LBA_REG));
     coyote_thread.setCSR(dev_mask,                         static_cast<uint32_t>(BenchmarkRegisters::DEV_MASK_REG));
-    coyote_thread.setCSR(DEFAULT_NSID,                     static_cast<uint32_t>(BenchmarkRegisters::NSID_REG));
     coyote_thread.setCSR(max_outstanding,                  static_cast<uint32_t>(BenchmarkRegisters::MAX_OUTSTANDING_REG));
     coyote_thread.setCSR(coyote_thread.getCtid(),          static_cast<uint32_t>(BenchmarkRegisters::PID_REG));
     coyote_thread.setCSR(static_cast<uint64_t>(oper),      static_cast<uint32_t>(BenchmarkRegisters::CTRL_REG));
@@ -136,11 +138,13 @@ static uint16_t run_bench(
     const double   seconds     = (double) cycles * (double) CLOCK_PERIOD_NS * 1e-9;
     const uint64_t total_bytes = (uint64_t) n_reps * chunk_size * n_active_devs;
     const double   agg_bw      = (double) total_bytes / seconds;
+    const double   iops        = (double) n_reps * n_active_devs / seconds;
 
     std::cout << std::setw(10) << tag
               << " | chunk=" << std::setw(8) << formatSize(chunk_size)
               << " | mask=0x" << std::hex << dev_mask << std::dec
               << " | "       << std::setw(11) << (err ? std::string("FAILED") : formatBW(agg_bw))
+              << " | "       << std::setw(7) << (uint64_t)(iops / 1000) << "K IOPS"
               << " | "       << cycles << " cycles"
               << " | err=0x" << std::hex << err << std::dec
               << std::endl;
@@ -153,6 +157,7 @@ int main(int argc, char* argv[]) {
     std::string total_str;
     std::string chunk_str;
     std::string alloc_str;
+    std::string buffer_str;
     uint32_t max_outstanding;
     int vfpga_id;
     int32_t mem_block;
@@ -160,6 +165,7 @@ int main(int argc, char* argv[]) {
     bool write_only;
     bool use_fpga_mem;
     bool do_verify;
+    bool random_lbas;
 
     namespace po = boost::program_options;
     po::options_description runtime_options("Coyote Perf NVMe Options");
@@ -168,6 +174,8 @@ int main(int argc, char* argv[]) {
         ("total,t",       po::value<std::string>(&total_str)->default_value("64M"),             "Total transfer per device (suffixes: K/M/G)")
         ("chunk,c",       po::value<std::string>(&chunk_str)->default_value("4K"),              "Chunk size per command")
         ("alloc,a",       po::value<std::string>(&alloc_str)->default_value(""),                "NVMe allocation per device (default: total)")
+        ("buffer,B",      po::value<std::string>(&buffer_str)->default_value(""),               "Buffer size; the buffer address wraps (default: total)")
+        ("random,R",      po::bool_switch(&random_lbas),                                              "Random LBAs over the allocated range (default: sequential)")
         ("outstanding,o", po::value<uint32_t>(&max_outstanding)->default_value(16),             "Max outstanding commands per device")
         ("vfpga,v",       po::value<int>(&vfpga_id)->default_value(DEFAULT_VFPGA_ID),            "vFPGA ID")
         ("read-only,r",   po::bool_switch(&read_only),                                          "Run the READ benchmark only")
@@ -183,6 +191,7 @@ int main(int argc, char* argv[]) {
     const uint64_t total_size = parseSize(total_str);
     const uint64_t chunk_size = parseSize(chunk_str);
     const uint64_t alloc_size = alloc_str.empty() ? total_size : parseSize(alloc_str);
+    const uint64_t buf_size   = buffer_str.empty() ? total_size : parseSize(buffer_str);
 
     if (max_outstanding == 0) {
         throw std::runtime_error("max_outstanding must be at least 1");
@@ -193,20 +202,17 @@ int main(int argc, char* argv[]) {
         bdfs.push_back("");
     }
 
-    // getMem takes a 32-bit size
-    if (total_size > UINT32_MAX) {
+    // The HBM buffer moves in one LOCAL_OFFLOAD / LOCAL_SYNC (at most 128 MB)
+    if (use_fpga_mem && buf_size > coyote::MAX_TRANSFER_SIZE) {
         throw std::runtime_error(
-            "--total " + formatSize(total_size) + " is too large; the buffer size must not exceed " +
-            std::to_string(UINT32_MAX) + " bytes (4 GB - 1)"
+            "buffer " + formatSize(buf_size) + " is too large for --fpga-mem; the limit is " +
+            formatSize(coyote::MAX_TRANSFER_SIZE)
         );
     }
 
-    // The HBM buffer moves in one LOCAL_OFFLOAD / LOCAL_SYNC (at most 128 MB)
-    if (use_fpga_mem && total_size > coyote::MAX_TRANSFER_SIZE) {
-        throw std::runtime_error(
-            "--total " + formatSize(total_size) + " is too large for --fpga-mem; the limit is " +
-            formatSize(coyote::MAX_TRANSFER_SIZE)
-        );
+    // The verify pass compares the whole transfer with the buffer
+    if (do_verify && (random_lbas || buf_size != total_size)) {
+        throw std::runtime_error("--verify needs sequential LBAs and a buffer of --total bytes");
     }
 
     const bool do_read  = !write_only;
@@ -216,6 +222,8 @@ int main(int argc, char* argv[]) {
     std::cout << "vFPGA ID:    " << vfpga_id << std::endl;
     std::cout << "Devices:     " << bdfs.size() << std::endl;
     std::cout << "Total/dev:   " << formatSize(total_size) << std::endl;
+    std::cout << "Buffer:      " << formatSize(buf_size) << std::endl;
+    std::cout << "LBAs:        " << (random_lbas ? "random" : "sequential") << std::endl;
     std::cout << "Chunk:       " << formatSize(chunk_size) << std::endl;
     std::cout << "Outstanding: " << max_outstanding << " per device" << std::endl;
     std::cout << "Operations:  " << (do_read ? "READ " : "") << (do_write ? "WRITE" : "") << std::endl;
@@ -230,16 +238,21 @@ int main(int argc, char* argv[]) {
     uint16_t dev_mask = 0;
 
     for (const auto& bdf : bdfs) {
-        coyote::nvmeInitIoctl dev = coyote_thread.initNVMe(bdf, DEFAULT_NSID, alloc_size);
+        // Without a BDF (PL-connected SSD), NSID 0 claims the namespace the FPGA set up
+        coyote::nvmeInitIoctl dev = coyote_thread.initNVMe(bdf, bdf.empty() ? 0 : DEFAULT_NSID, alloc_size);
         devs.push_back(dev);
         dev_mask |= (uint16_t)(1u << dev.dev_id);
         std::cout << "  dev_id=" << dev.dev_id
                   << "  BDF=" << bdf
+                  << "  nsid=" << dev.nsid
                   << "  lba_size=" << dev.lba_size
                   << "  nsze=" << dev.nsze
+                  << "  lba_offset=" << dev.lba_offset
+                  << "  lba_count=" << dev.lba_count
                   << "  mdts=" << dev.mdts << std::endl;
     }
     std::cout << "DEV_MASK:    0x" << std::hex << dev_mask << std::dec << std::endl;
+    coyote_thread.setCSR(devs[0].nsid, static_cast<uint32_t>(BenchmarkRegisters::NSID_REG));
     const uint32_t n_active_devs = (uint32_t) __builtin_popcount(dev_mask);
 
     // The vFPGA drives device IDs 0 .. BENCH_MAX_DEVS - 1 only
@@ -290,34 +303,57 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Every run transfers the whole buffer in n_reps commands
-    if (total_size < actual_chunk || (total_size % actual_chunk) != 0) {
+    // Every run transfers --total bytes in n_reps commands; the buffer wraps after whole chunks
+    if (total_size < actual_chunk || (total_size % actual_chunk) != 0 ||
+        buf_size < actual_chunk || (buf_size % actual_chunk) != 0) {
         for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
         throw std::runtime_error(
-            "total size " + std::to_string(total_size) +
-            " is not a multiple of the chunk size " + std::to_string(actual_chunk)
+            "total size " + std::to_string(total_size) + " and buffer size " + std::to_string(buf_size) +
+            " must be multiples of the chunk size " + std::to_string(actual_chunk)
         );
+    }
+    // SENT_REG and DONE_REG count all devices in 32 bits
+    if (total_size / actual_chunk * n_active_devs > UINT32_MAX) {
+        for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
+        throw std::runtime_error("too many commands: reduce --total or increase --chunk");
     }
     const uint32_t n_reps = (uint32_t)(total_size / actual_chunk);
 
+    // Random LBAs: chunk slots in the smallest allocated range (RAND_SPAN_REG is 32 bits)
+    uint64_t rand_span = 0;
+    if (random_lbas) {
+        rand_span = UINT32_MAX;
+        for (const auto& dev : devs) {
+            rand_span = std::min<uint64_t>(rand_span, dev.lba_count * dev.lba_size / actual_chunk);
+        }
+        if (rand_span == 0) {
+            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
+            throw std::runtime_error("the allocated LBA range is smaller than one chunk");
+        }
+        std::cout << "Random span: " << formatSize(rand_span * actual_chunk) << " per device" << std::endl;
+    }
+
     // Allocate the host buffer; populate with a pattern (so writes to the SSD have meaningful bytes)
-    coyote::CoyoteAlloc buf_alloc = {coyote::CoyoteAllocType::HPF, static_cast<uint32_t>(total_size)};
+    coyote::CoyoteAlloc buf_alloc = {coyote::CoyoteAllocType::HPF, buf_size};
     buf_alloc.mem_block = mem_block;
     void* buf = coyote_thread.getMem(std::move(buf_alloc));
     if (!buf) {
         for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
         throw std::runtime_error("could not allocate host buffer");
     }
-    std::memset(buf, 0xAB, total_size);
+    std::memset(buf, 0xAB, buf_size);
 
     // With --fpga-mem, offload the buffer to FPGA HBM. This re-maps the TLB so the buffer's physical
     // pages now live in card memory; the NVMe PRP entries then reference HBM and the SSD DMAs straight
     // to/from HBM (peer-to-peer) instead of host DRAM.
     if (use_fpga_mem) {
-        std::cout << "Offloading " << formatSize(total_size) << " to FPGA HBM..." << std::endl;
+        std::cout << "Offloading " << formatSize(buf_size) << " to FPGA HBM..." << std::endl;
         coyote_thread.invoke(coyote::CoyoteOper::LOCAL_OFFLOAD,
-                             coyote::syncSg{buf, static_cast<uint32_t>(total_size)});
+                             coyote::syncSg{buf, buf_size});
     }
+
+    coyote_thread.setCSR(buf_size / actual_chunk, static_cast<uint32_t>(BenchmarkRegisters::BUF_CHUNKS_REG));
+    coyote_thread.setCSR(rand_span,               static_cast<uint32_t>(BenchmarkRegisters::RAND_SPAN_REG));
 
     // Per-device sweep
     HEADER("PER-DEVICE BENCHMARK");
@@ -348,7 +384,7 @@ int main(int argc, char* argv[]) {
             for (uint64_t i = 0; i < total_size; i++) host_buf[i] = patternByte(i, salt);
             if (use_fpga_mem) {
                 coyote_thread.invoke(coyote::CoyoteOper::LOCAL_OFFLOAD,
-                                     coyote::syncSg{host_buf, static_cast<uint32_t>(total_size)});
+                                     coyote::syncSg{host_buf, total_size});
             }
             std::cout << "OK" << std::endl;
 
@@ -360,7 +396,7 @@ int main(int argc, char* argv[]) {
             std::memset(host_buf, 0x00, total_size);
             if (use_fpga_mem) {
                 coyote_thread.invoke(coyote::CoyoteOper::LOCAL_OFFLOAD,
-                                     coyote::syncSg{host_buf, static_cast<uint32_t>(total_size)});
+                                     coyote::syncSg{host_buf, total_size});
             }
             std::cout << "OK" << std::endl;
 
@@ -371,7 +407,7 @@ int main(int argc, char* argv[]) {
             if (use_fpga_mem) {
                 std::cout << "5. Sync HBM -> host... " << std::flush;
                 coyote_thread.invoke(coyote::CoyoteOper::LOCAL_SYNC,
-                                     coyote::syncSg{host_buf, static_cast<uint32_t>(total_size)});
+                                     coyote::syncSg{host_buf, total_size});
                 std::cout << "OK" << std::endl;
             }
 

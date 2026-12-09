@@ -28,17 +28,6 @@
 ## NVMe infrastructure IP instantiation
 ##
 
-# Buffer NVMe-to-HBM write data independently of the stripe mapper's AW
-# expansion latency. The stripe still regenerates physical WLAST at each
-# 1 KiB fragment boundary.
-create_ip -name axis_data_fifo -vendor xilinx.com -library ip -version 2.0 -module_name axis_data_fifo_nvme_w
-set_property -dict [list \
-    CONFIG.TDATA_NUM_BYTES {64} \
-    CONFIG.FIFO_DEPTH {32} \
-    CONFIG.HAS_TSTRB {1} \
-    CONFIG.HAS_TLAST {1} \
-] [get_ips axis_data_fifo_nvme_w]
-
 # ============================================================================
 # AXI BRAM Controllers
 # ============================================================================
@@ -78,38 +67,19 @@ if {$cfg(nvme_card_window) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
 
 # These legacy ILA 6.2 definitions are not available for the V80 part. Their
 # corresponding RTL instantiations are all disabled by default, so omit the IP
-# definitions on the V80. The existing UltraScale+/HOST
-# project continues to create exactly the same optional debug cores as before.
+# definitions on the V80.
 if {$cfg(nvme_attach_host) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
 
-create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_top
-set_property -dict [list \
-    CONFIG.C_NUM_OF_PROBES {34} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
-    CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
-    CONFIG.C_PROBE0_WIDTH {1}  CONFIG.C_PROBE1_WIDTH {1}  CONFIG.C_PROBE2_WIDTH {4} \
-    CONFIG.C_PROBE3_WIDTH {48} CONFIG.C_PROBE4_WIDTH {28} CONFIG.C_PROBE5_WIDTH {1} \
-    CONFIG.C_PROBE6_WIDTH {4}  CONFIG.C_PROBE7_WIDTH {1}  CONFIG.C_PROBE8_WIDTH {1} \
-    CONFIG.C_PROBE9_WIDTH {16} CONFIG.C_PROBE10_WIDTH {1} CONFIG.C_PROBE11_WIDTH {1} \
-    CONFIG.C_PROBE12_WIDTH {4} CONFIG.C_PROBE13_WIDTH {15} CONFIG.C_PROBE14_WIDTH {1} \
-    CONFIG.C_PROBE15_WIDTH {1} CONFIG.C_PROBE16_WIDTH {1} CONFIG.C_PROBE17_WIDTH {1} \
-    CONFIG.C_PROBE18_WIDTH {1} CONFIG.C_PROBE19_WIDTH {16} CONFIG.C_PROBE20_WIDTH {1} \
-    CONFIG.C_PROBE21_WIDTH {1} CONFIG.C_PROBE22_WIDTH {1} CONFIG.C_PROBE23_WIDTH {1} \
-    CONFIG.C_PROBE24_WIDTH {1} CONFIG.C_PROBE25_WIDTH {1} CONFIG.C_PROBE26_WIDTH {1} \
-    CONFIG.C_PROBE27_WIDTH {1} CONFIG.C_PROBE28_WIDTH {1} CONFIG.C_PROBE29_WIDTH {1} \
-    CONFIG.C_PROBE30_WIDTH {1} CONFIG.C_PROBE31_WIDTH {1} CONFIG.C_PROBE32_WIDTH {1} \
-    CONFIG.C_PROBE33_WIDTH {1} \
-] [get_ips ila_nvme_top]
-
-create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_s0
+create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_req_parser
 set_property -dict [list \
     CONFIG.C_NUM_OF_PROBES {9} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
     CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
     CONFIG.C_PROBE0_WIDTH {1} CONFIG.C_PROBE1_WIDTH {1} CONFIG.C_PROBE2_WIDTH {1} \
     CONFIG.C_PROBE3_WIDTH {1} CONFIG.C_PROBE4_WIDTH {4} CONFIG.C_PROBE5_WIDTH {4} \
     CONFIG.C_PROBE6_WIDTH {1} CONFIG.C_PROBE7_WIDTH {1} CONFIG.C_PROBE8_WIDTH {2} \
-] [get_ips ila_nvme_s0]
+] [get_ips ila_nvme_req_parser]
 
-create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_s1
+create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_prp_dispatch
 set_property -dict [list \
     CONFIG.C_NUM_OF_PROBES {17} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
     CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
@@ -119,9 +89,9 @@ set_property -dict [list \
     CONFIG.C_PROBE9_WIDTH {1} CONFIG.C_PROBE10_WIDTH {1} CONFIG.C_PROBE11_WIDTH {1} \
     CONFIG.C_PROBE12_WIDTH {1} CONFIG.C_PROBE13_WIDTH {64} CONFIG.C_PROBE14_WIDTH {3} \
     CONFIG.C_PROBE15_WIDTH {1} CONFIG.C_PROBE16_WIDTH {1} \
-] [get_ips ila_nvme_s1]
+] [get_ips ila_nvme_prp_dispatch]
 
-create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_s2
+create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_sqe_builder
 set_property -dict [list \
     CONFIG.C_NUM_OF_PROBES {13} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
     CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
@@ -130,7 +100,7 @@ set_property -dict [list \
     CONFIG.C_PROBE6_WIDTH {4} CONFIG.C_PROBE7_WIDTH {64} CONFIG.C_PROBE8_WIDTH {16} \
     CONFIG.C_PROBE9_WIDTH {1} CONFIG.C_PROBE10_WIDTH {1} CONFIG.C_PROBE11_WIDTH {64} \
     CONFIG.C_PROBE12_WIDTH {3} \
-] [get_ips ila_nvme_s2]
+] [get_ips ila_nvme_sqe_builder]
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_info_table
 set_property -dict [list \
@@ -146,7 +116,7 @@ set_property -dict [list \
     CONFIG.C_PROBE21_WIDTH {4} CONFIG.C_PROBE22_WIDTH {1} CONFIG.C_PROBE23_WIDTH {1} \
 ] [get_ips ila_nvme_info_table]
 
-create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_manage_prp
+create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_prp_builder
 set_property -dict [list \
     CONFIG.C_NUM_OF_PROBES {16} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
     CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
@@ -156,7 +126,7 @@ set_property -dict [list \
     CONFIG.C_PROBE9_WIDTH {1} CONFIG.C_PROBE10_WIDTH {48} CONFIG.C_PROBE11_WIDTH {1} \
     CONFIG.C_PROBE12_WIDTH {1} CONFIG.C_PROBE13_WIDTH {1} CONFIG.C_PROBE14_WIDTH {4} \
     CONFIG.C_PROBE15_WIDTH {64} \
-] [get_ips ila_nvme_manage_prp]
+] [get_ips ila_nvme_prp_builder]
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_cnfg_slave
 set_property -dict [list \
@@ -210,14 +180,13 @@ set_property -dict [list \
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_cq_head_tracker
 set_property -dict [list \
-    CONFIG.C_NUM_OF_PROBES {16} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
+    CONFIG.C_NUM_OF_PROBES {12} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
     CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
     CONFIG.C_PROBE0_WIDTH {1} CONFIG.C_PROBE1_WIDTH {4} CONFIG.C_PROBE2_WIDTH {3} \
     CONFIG.C_PROBE3_WIDTH {4} CONFIG.C_PROBE4_WIDTH {1} CONFIG.C_PROBE5_WIDTH {1} \
-    CONFIG.C_PROBE6_WIDTH {4} CONFIG.C_PROBE7_WIDTH $nvme_queue_bits CONFIG.C_PROBE8_WIDTH {1} \
-    CONFIG.C_PROBE9_WIDTH {1} CONFIG.C_PROBE10_WIDTH {48} CONFIG.C_PROBE11_WIDTH {1} \
-    CONFIG.C_PROBE12_WIDTH {1} CONFIG.C_PROBE13_WIDTH [expr {1 + $nvme_queue_bits}] CONFIG.C_PROBE14_WIDTH {1} \
-    CONFIG.C_PROBE15_WIDTH {64} \
+    CONFIG.C_PROBE6_WIDTH {48} CONFIG.C_PROBE7_WIDTH {1} CONFIG.C_PROBE8_WIDTH {1} \
+    CONFIG.C_PROBE9_WIDTH [expr {1 + $nvme_queue_bits}] CONFIG.C_PROBE10_WIDTH {1} \
+    CONFIG.C_PROBE11_WIDTH {64} \
 ] [get_ips ila_nvme_cq_head_tracker]
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_sq_doorbell_writer
@@ -250,7 +219,7 @@ set_property -dict [list \
 # Reuse the existing RTL ILA probe layouts with the Versal-compatible AXIS ILA
 # implementation. Only the runtime datapath monitors enabled in RTL are needed
 # for the PL-connected debug build.
-create_ip -name axis_ila -vendor xilinx.com -library ip -module_name ila_nvme_manage_prp
+create_ip -name axis_ila -vendor xilinx.com -library ip -module_name ila_nvme_prp_builder
 set_property -dict [list \
     CONFIG.C_NUM_OF_PROBES {16} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \
     CONFIG.ALL_PROBE_SAME_MU_CNT {4} CONFIG.C_DATA_DEPTH {1024} \
@@ -260,7 +229,7 @@ set_property -dict [list \
     CONFIG.C_PROBE9_WIDTH {1} CONFIG.C_PROBE10_WIDTH {48} CONFIG.C_PROBE11_WIDTH {1} \
     CONFIG.C_PROBE12_WIDTH {1} CONFIG.C_PROBE13_WIDTH {1} CONFIG.C_PROBE14_WIDTH {4} \
     CONFIG.C_PROBE15_WIDTH {64} \
-] [get_ips ila_nvme_manage_prp]
+] [get_ips ila_nvme_prp_builder]
 
 create_ip -name axis_ila -vendor xilinx.com -library ip -module_name ila_nvme_sq_ctrl
 set_property -dict [list \

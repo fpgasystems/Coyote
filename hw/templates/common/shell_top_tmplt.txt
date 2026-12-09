@@ -486,6 +486,7 @@ module shell_top (
     logic [31:0] nvme_discovered_lba_bytes;
     logic [7:0] nvme_discovered_mdts;
     logic [3:0] nvme_mpsmin;
+    logic [151:0] nvme_status;
     {% endif %}
 {% endif %}
 
@@ -849,38 +850,24 @@ module shell_top (
     // Keep the BD discovery bundle aligned and register it before the long
     // shell-to-dynamic route. CAP.MPSMIN is sufficient to convert the Identify
     // Controller MDTS exponent into the byte count used by the driver ABI.
-    nvme_pl_status_pipeline #(
-        .PIPE_STAGES(3)
-    ) inst_nvme_pl_status_pipeline (
-        .aclk                  (aclk),
-        .aresetn               (aresetn),
-        .s_setup_done          (raw_nvme_setup_done),
-        .s_setup_error         (raw_nvme_setup_error),
-        .s_setup_error_code    (raw_nvme_setup_error_code),
-        .s_namespace_info_valid(raw_nvme_namespace_info_valid),
-        .s_target_nsid_found   (raw_nvme_target_nsid_found),
-        .s_nsid                (raw_nvme_discovered_nsid),
-        .s_nsze                (raw_nvme_discovered_nsze),
-        .s_lba_bytes           (raw_nvme_discovered_lba_bytes),
-        .s_mdts                (raw_nvme_discovered_mdts),
-        .s_mpsmin              (raw_nvme_cap[51:48]),
-        .m_ready               (nvme_pl_ready),
-        .m_setup_done          (nvme_setup_done),
-        .m_setup_error         (nvme_setup_error),
-        .m_setup_error_code    (nvme_setup_error_code),
-        .m_namespace_info_valid(nvme_namespace_info_valid),
-        .m_target_nsid_found   (nvme_target_nsid_found),
-        .m_nsid                (nvme_discovered_nsid),
-        .m_nsze                (nvme_discovered_nsze),
-        .m_lba_bytes           (nvme_discovered_lba_bytes),
-        .m_mdts                (nvme_discovered_mdts),
-        .m_mpsmin              (nvme_mpsmin)
+    logic_reg_array #(.N_STAGES(4), .DATA_BITS(152)) inst_nvme_status_reg (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_data({raw_nvme_setup_done, raw_nvme_setup_error, raw_nvme_setup_error_code, raw_nvme_namespace_info_valid,
+                 raw_nvme_target_nsid_found, raw_nvme_discovered_nsid, raw_nvme_discovered_nsze,
+                 raw_nvme_discovered_lba_bytes, raw_nvme_discovered_mdts, raw_nvme_cap[51:48]}),
+        .m_data(nvme_status)
     );
+
+    assign {nvme_setup_done, nvme_setup_error, nvme_setup_error_code, nvme_namespace_info_valid,
+            nvme_target_nsid_found, nvme_discovered_nsid, nvme_discovered_nsze,
+            nvme_discovered_lba_bytes, nvme_discovered_mdts, nvme_mpsmin} = nvme_status;
+    assign nvme_pl_ready = nvme_setup_done && !nvme_setup_error && nvme_namespace_info_valid && nvme_target_nsid_found;
 
 {% if cnfg.en_strm %}
     // Convert the BD-local [0, 8 TiB) host window (identity) into ordinary Coyote
     // host DMA requests. Client 0 is the existing vFPGA path; client 1 is NVMe.
-    nvme_axi_host_bridge inst_nvme_axi_host_bridge (
+    nvme_pl_dma_bridge inst_nvme_pl_dma_bridge (
         .aclk                 (aclk),
         .aresetn              (aresetn),
         .enable               (nvme_pl_ready),
@@ -1109,9 +1096,8 @@ module shell_top (
 
 {% if cnfg.nvme_attach_pl and cnfg.en_strm %}
     // Share the existing shell host channel without changing the static QDMA
-    // interface. dma_stream_mux is a standalone common component and leaves
-    // the existing shell_split_data infrastructure unchanged.
-    dma_stream_mux #(
+    // interface or the existing shell_split_data infrastructure.
+    nvme_pl_dma_mux #(
         .N_CLIENTS(N_PL_HOST_CLIENTS)
     ) inst_pl_nvme_host_mux (
         .aclk            (aclk),
@@ -1412,11 +1398,16 @@ module shell_top (
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
 
-{% if cnfg.nvme_en_card_mem and cnfg.nvme_card_mem_chan > 1 %}
+{% if cnfg.nvme_en_card_mem %}
     // NVMe card memory channels
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_CARD_MEM_CHAN] ();
 
-    axi_stripe_nvme_multi #(.N_STAGES(N_REG_DYN_CARD_S0), .N_CHAN(NVME_CARD_MEM_CHAN)) inst_strp_nvme_card (
+    nvme_stripe #(
+{% if cnfg.nvme_card_mem_chan > 1 %}
+        .N_STAGES(N_REG_DYN_CARD_S0),
+{% endif %}
+        .N_CHAN(NVME_CARD_MEM_CHAN)
+    ) inst_strp_nvme_card (
         .aclk(aclk),
         .aresetn(aresetn),
         .s_axi(axi_nvme_card_mem),
@@ -1426,15 +1417,6 @@ module shell_top (
 {% for i in range(0, cnfg.nvme_card_mem_chan) %}
     `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_CARD_MEM_CHAN+{{ i }}])
 {% endfor %}
-{% elif cnfg.nvme_en_card_mem %}
-    // Keep the same HBM address mapping as Coyote's other memory paths while
-    // using NVMe-safe AXI fragment and response bookkeeping.
-    axi_stripe_nvme inst_strp_nvme_card (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_axi(axi_nvme_card_mem),
-        .m_axi(axi_mem[N_MEM_CHAN-1])
-    );
 {% endif %}
 	
 {% if cnfg.en_tcp and cnfg.en_rdma %}

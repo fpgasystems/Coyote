@@ -799,8 +799,8 @@ static void nvme_revoke_permission(volatile struct nvme_fpga_cnfg_regs *cnfg,
 
 /*
  * Wait for the PL setup FSM and snapshot its read-only discovery registers.
- * nvme_pl_status_pipeline keeps all fields aligned, and design_plnvme holds
- * them once setup_done is asserted.
+ * The shell registers all fields together, and design_plnvme holds them once
+ * setup_done is asserted.
  */
 static int pl_nvme_read_discovery(volatile struct nvme_fpga_cnfg_regs *cnfg,
                                   struct pl_nvme_discovery_params *params) {
@@ -866,8 +866,8 @@ static int pl_nvme_read_discovery(volatile struct nvme_fpga_cnfg_regs *cnfg,
         return -EAGAIN;
     }
 
-    if (params->nsid == 0 || params->nsze == 0 || params->lba_size == 0 ||
-        (params->lba_size & (params->lba_size - 1)) != 0) {
+    if (params->nsid == 0 || params->nsid > NVME_MAX_NSID || params->nsze == 0 ||
+        params->lba_size == 0 || (params->lba_size & (params->lba_size - 1)) != 0) {
         pr_err("PL NVMe reported invalid geometry: nsid=%u lba_size=%u nsze=%llu\n",
                params->nsid, params->lba_size, params->nsze);
         return -EINVAL;
@@ -991,6 +991,10 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
     if (ret) {
         req->result = ret;
         return ret;
+    }
+    /* nsid 0 selects the namespace the FPGA set up; it is returned in req->nsid */
+    if (req->nsid == 0) {
+        req->nsid = discovery.nsid;
     }
     if (req->nsid != discovery.nsid) {
         pr_err("vfpga_nvme_init_pl: namespace %u is not configured (discovered %u)\n",
@@ -1116,7 +1120,8 @@ static long vfpga_nvme_is_registered_pl(struct vfpga_dev *device,
     mutex_lock(&mgr->lock);
     ds = &mgr->devices[pl_nvme_topology.dev_id];
     alloc = &mgr->region_allocs[region_id][pl_nvme_topology.dev_id];
-    if (mgr->num_devices == 0 || !ds->active || req->nsid != ds->nsid || !alloc->active) {
+    if (mgr->num_devices == 0 || !ds->active || (req->nsid != 0 && req->nsid != ds->nsid) ||
+        !alloc->active) {
         /* Not registered to this region */
         mutex_unlock(&mgr->lock);
         req->result = -ENOENT;
@@ -1124,6 +1129,7 @@ static long vfpga_nvme_is_registered_pl(struct vfpga_dev *device,
     }
 
     req->result           = 0;
+    req->nsid             = ds->nsid;
     req->dev_id           = ds->dev_id;
     req->lba_size         = ds->ctx.lba_size;
     req->nsze             = ds->ctx.nsze;

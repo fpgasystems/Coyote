@@ -27,6 +27,7 @@
 /**
  * NVMe SSD bandwidth test: per-device FSMs issue commands through a round-robin
  * arbiter into the shared NVMe queue; SW polls bench_done for completion.
+ * LBAs are sequential or random; the buffer address is sequential and wraps.
  */
 
 import lynxTypes::*;
@@ -46,6 +47,8 @@ logic [15:0]              bench_dev_mask;
 logic [63:0]              bench_nsid;
 logic [31:0]              bench_max_outstanding;
 logic [PID_BITS-1:0]      bench_pid;
+logic [31:0]              bench_buf_chunks;
+logic [31:0]              bench_rand_span;
 
 logic [31:0]              bench_sent;
 logic [31:0]              bench_done;
@@ -65,6 +68,8 @@ perf_nvme_axi_ctrl_parser inst_axi_ctrl_parser (
     .bench_nsid(bench_nsid),
     .bench_max_outstanding(bench_max_outstanding),
     .bench_pid(bench_pid),
+    .bench_buf_chunks(bench_buf_chunks),
+    .bench_rand_span(bench_rand_span),
     .bench_sent(bench_sent),
     .bench_done(bench_done),
     .bench_timer(bench_timer),
@@ -96,6 +101,8 @@ logic                       latch_wr;
 logic [BENCH_MAX_DEVS-1:0]  latch_dev_mask;
 logic [NSID_BITS-1:0]       latch_nsid;
 logic [PID_BITS-1:0]        latch_pid;
+logic [31:0]                latch_buf_chunks;
+logic [31:0]                latch_rand_span;
 
 always_ff @(posedge aclk) begin
     if (!aresetn) begin
@@ -108,6 +115,8 @@ always_ff @(posedge aclk) begin
         latch_dev_mask        <= '0;
         latch_nsid            <= '0;
         latch_pid             <= '0;
+        latch_buf_chunks      <= '0;
+        latch_rand_span       <= '0;
     end
     else if (go_pulse) begin
         latch_vaddr           <= bench_vaddr;
@@ -119,7 +128,37 @@ always_ff @(posedge aclk) begin
         latch_dev_mask        <= bench_dev_mask[BENCH_MAX_DEVS-1:0];
         latch_nsid            <= bench_nsid[NSID_BITS-1:0];
         latch_pid             <= bench_pid;
+        latch_buf_chunks      <= bench_buf_chunks;
+        latch_rand_span       <= bench_rand_span;
     end
+end
+
+///////////////////////////////////////
+//        RANDOM LBA OFFSET         //
+/////////////////////////////////////
+// Free-running xorshift32; slot = rnd * RAND_SPAN >> 32, offset = LBA + slot * CHUNK_SIZE.
+// rnd_naddr follows the latched parameters 5 cycles after go_pulse.
+// The registers after each multiplier are for DSP inference.
+function automatic logic [31:0] xorshift32(logic [31:0] x);
+    x = x ^ (x << 13);
+    x = x ^ (x >> 17);
+    return x ^ (x << 5);
+endfunction
+
+logic [31:0] rnd;
+logic [63:0] rnd_mul, rnd_mul_q, rnd_off, rnd_off_q, rnd_naddr;
+
+always_ff @(posedge aclk) begin
+    if (!aresetn) rnd <= 32'd1;
+    else          rnd <= xorshift32(rnd);
+end
+
+always_ff @(posedge aclk) begin
+    rnd_mul   <= 64'(rnd) * 64'(latch_rand_span);
+    rnd_mul_q <= rnd_mul;
+    rnd_off   <= 64'(rnd_mul_q[63:32]) * 64'(latch_chunk_size);
+    rnd_off_q <= rnd_off;
+    rnd_naddr <= latch_lba + rnd_off_q;
 end
 
 ///////////////////////////////////////
@@ -134,6 +173,7 @@ typedef enum logic [1:0] {
 dev_state_t              dev_state    [BENCH_MAX_DEVS];
 logic [VADDR_BITS-1:0]   dev_vaddr    [BENCH_MAX_DEVS];
 logic [63:0]             dev_offset   [BENCH_MAX_DEVS];
+logic [31:0]             dev_buf_idx  [BENCH_MAX_DEVS];
 logic [31:0]             dev_sent     [BENCH_MAX_DEVS];
 logic [31:0]             dev_done     [BENCH_MAX_DEVS];
 logic [31:0]             dev_inflight [BENCH_MAX_DEVS];
@@ -161,6 +201,7 @@ for (genvar d = 0; d < BENCH_MAX_DEVS; d++) begin : gen_dev
             dev_state[d]     <= DEV_IDLE;
             dev_vaddr[d]     <= '0;
             dev_offset[d]    <= '0;
+            dev_buf_idx[d]   <= '0;
             dev_sent[d]      <= '0;
             dev_done[d]      <= '0;
             dev_inflight[d]  <= '0;
@@ -178,6 +219,7 @@ for (genvar d = 0; d < BENCH_MAX_DEVS; d++) begin : gen_dev
             if (go_pulse) begin
                 dev_vaddr[d]     <= bench_vaddr;
                 dev_offset[d]    <= bench_lba;
+                dev_buf_idx[d]   <= '0;
                 dev_sent[d]      <= '0;
                 dev_done[d]      <= '0;
                 dev_inflight[d]  <= '0;
@@ -196,25 +238,35 @@ for (genvar d = 0; d < BENCH_MAX_DEVS; d++) begin : gen_dev
                         dev_inflight[d] <= dev_inflight[d] + 32'(req_accepted) - 32'(fin_cnt);
 
                         // Issue next command while below the outstanding cap
+                        // (random LBAs: once rnd_naddr follows this run's parameters)
                         if (!dev_req_valid[d] &&
                             dev_sent[d] < latch_n_reps &&
-                            dev_inflight[d] < latch_max_outstanding) begin
+                            dev_inflight[d] < latch_max_outstanding &&
+                            (latch_rand_span == 0 || dev_timer[d] >= 5)) begin
                             dev_req[d]           <= '0;
                             dev_req[d].pid       <= latch_pid;
                             dev_req[d].vaddr     <= dev_vaddr[d];
                             dev_req[d].len       <= latch_chunk_size;
-                            dev_req[d].naddr     <= dev_offset[d];
+                            dev_req[d].naddr     <= (latch_rand_span != 0) ? rnd_naddr : dev_offset[d];
                             dev_req[d].dev_id    <= d[DEV_BITS-1:0];
                             dev_req[d].nsid      <= latch_nsid;
                             dev_req[d].writeRead <= latch_wr;
                             dev_req_valid[d]     <= 1'b1;
                         end
 
-                        // Advance buffer pointer + LBA offset on accepted request
+                        // Advance buffer pointer + LBA offset on accepted request;
+                        // the buffer pointer wraps to VADDR after BUF_CHUNKS commands
                         if (req_accepted) begin
                             dev_sent[d]   <= dev_sent[d] + 1;
-                            dev_vaddr[d]  <= dev_vaddr[d] + latch_chunk_size;
                             dev_offset[d] <= dev_offset[d] + latch_chunk_size;
+                            if (dev_buf_idx[d] == latch_buf_chunks - 1) begin
+                                dev_buf_idx[d] <= '0;
+                                dev_vaddr[d]   <= latch_vaddr;
+                            end
+                            else begin
+                                dev_buf_idx[d] <= dev_buf_idx[d] + 1;
+                                dev_vaddr[d]   <= dev_vaddr[d] + latch_chunk_size;
+                            end
                         end
 
                         // Count completions and rejections targeting this device

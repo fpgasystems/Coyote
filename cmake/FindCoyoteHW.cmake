@@ -183,7 +183,7 @@ set_property(CACHE NVME_CARD_MEM_CHAN PROPERTY STRINGS 1 2 4 8)
 # Block to GT quad: PG343, "GT Quad Locations"; bank to MCIO: DS1013, "Adaptive SoC Bank Allocation".
 set(NVME_PL_PCIE_BLK_LOCN "X1Y2" CACHE STRING "PL PCIe hard block of the root port; must match the GT pins in v80_shell_plnvme.xdc")
 set(NVME_PL_PCIE_TARGET_MPS 2 CACHE STRING "Highest PCIe Max Payload Size to select (0 = 128 B ... 5 = 4096 B), limited at run time by both ends; the root port supports up to 3 (1024 B)")
-set(NVME_PL_KNOWN_CAP "0x1800C0301E023FFF" CACHE STRING "Optional fence: CAP register of the target SSD; elaboration fails if it does not meet the CAP assumptions of pl_pcie_nvme_setup_fsm; 0 skips the check")
+set(NVME_PL_KNOWN_CAP "0x1800C0301E023FFF" CACHE STRING "Optional fence: CAP register of the target SSD; elaboration fails if it does not meet the CAP assumptions of nvme_pl_setup_fsm; 0 skips the check")
 
 ##
 ## RECONFIGURATION

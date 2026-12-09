@@ -1329,8 +1329,8 @@ struct nvme_manager {
  * @brief NVMe initialization IOCTL request/response; passed to IOCTL_NVME_INIT
  *
  * Input fields: bdf, nsid, size (requested byte range in the namespace).
- * For PL-connected NVMe, bdf is ignored and the current single-device
- * contract fixes nsid to 1.
+ * PL-connected NVMe supports one SSD: bdf is ignored and nsid 0 selects the
+ * namespace the FPGA set up (first active); the driver returns it in nsid.
  * Output fields: result, dev_id, lba_size, nsze, lba_offset, lba_count, doorbell addresses, mdts, queue_depth
  * IOCTL_NVME_IS_REGISTERED: result = -ENOENT if not registered
  */
