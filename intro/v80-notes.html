@@ -101,7 +101,7 @@
 <span id="id1"></span><h1>V80 notes<a class="headerlink" href="#v80-notes" title="Link to this heading"></a></h1>
 <section id="introduction">
 <h2>Introduction<a class="headerlink" href="#introduction" title="Link to this heading"></a></h2>
-<p><a class="reference external" href="https://github.com/fpgasystems/Coyote/pull/193">PR #193</a> introduces support for the V80 in Coyote, while maintaining full compatibilty with supported UltraScale+ devices (U55C, U250, U280).
+<p><a class="reference external" href="https://github.com/fpgasystems/Coyote/pull/193">PR #193</a> introduces support for the V80 in Coyote, while maintaining full compatibilty with supported UltraScale+ devices (U55C, U250, U280, U200).
 In short, the new features for the V80 are:</p>
 <ul class="simple">
 <li><p>Data movement via the hardended QDMA, with support for both PCIe Gen 4x16 and PCIe Gen 5x8 configurations. The QDMA is configured in streaming and bypass mode, similar to the XDMA on UltraScale+ devices.</p></li>
@@ -155,6 +155,12 @@ In short, the new features for the V80 are:</p>
 <tr class="row-even"><td><p>11 Traffic sniffer</p></td>
 <td><p>❌</p></td>
 </tr>
+<tr class="row-odd"><td><p>12 SpinalHDL</p></td>
+<td><p>✅</p></td>
+</tr>
+<tr class="row-even"><td><p>13 TCP/IP</p></td>
+<td><p>❌</p></td>
+</tr>
 </tbody>
 </table>
 <div class="admonition tip">
@@ -174,7 +180,7 @@ In short, the new features for the V80 are:</p>
 </div>
 <p>Additionally, with the introduction of the V80, when compiling the driver, the target platform must be specified:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>make<span class="w"> </span><span class="nv">TARGET_PLATFORM</span><span class="o">=</span>versal<span class="w">             </span><span class="c1"># For Versal devices, i.e. the V80</span>
-make<span class="w"> </span><span class="nv">TARGET_PLATFORM</span><span class="o">=</span>ultrascale_plus<span class="w">    </span><span class="c1"># For UltraScale+ devices, i.e. U55C, U250, U280</span>
+make<span class="w"> </span><span class="nv">TARGET_PLATFORM</span><span class="o">=</span>ultrascale_plus<span class="w">    </span><span class="c1"># For UltraScale+ devices, i.e. U55C, U250, U280, U200</span>
 </pre></div>
 </div>
 <dl class="simple">
@@ -252,7 +258,7 @@ set<span class="o">(</span>PCIE_GEN<span class="w"> </span><span class="m">5</sp
 <p>Higher throughput can be achieved by increasing the clock frequency. More details can be found in the section on tuning clock frequency and timing closure below.</p>
 </div>
 <p>In case of stalling host-to-device transfers, it is recommended to query the QDMA debug registers from sysfs and compare against the QDMA specification for Versal:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cat<span class="w"> </span>/sys/kernel/coyte_sysfs_0/cyt_attr_qdma_debug_regs
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cat<span class="w"> </span>/sys/kernel/coyote_sysfs_0/cyt_attr_qdma_debug_regs
 </pre></div>
 </div>
 </section>
@@ -295,7 +301,7 @@ coyote::localSg<span class="w"> </span><span class="nv">sg</span><span class="w"
 to automatically spread out the HBM_NMUs accross the FPGA fabric. However, Coyote also includes abstractions (memory virtualization), as well as clock domain crossing (CDCs), to ensure
 data is delivered to the vFPGA at the correct clock frequency, increasing design complexity.</p>
 <p>On the V80, Coyote has been tested up to 32 HBM_NMUs. More channels can be used by reducing the
-clock frequencies (<cite>SCLK_F</cite>, <cite>ACLK_F</cite>, <cite>HCLK_F</cite>), tuning number of outstanding transaction (<cite>N_OUTSANDING</cite>) and packetization size (<cite>PMTU_CARD</cite>), which affect data FIFO depths,
+clock frequencies (<cite>SCLK_F</cite>, <cite>ACLK_F</cite>, <cite>HCLK_F</cite>), tuning number of outstanding transaction (<cite>N_OUTSTANDING</cite>) and packetization size (<cite>PMTU_CARD</cite>), which affect data FIFO depths,
 and/or disabling the shell floorplan (see section on tuning clock frequency and timing closure below).</p>
 </section>
 <section id="dynamic-reconfiguration">
@@ -341,13 +347,13 @@ As such, achieving high-throughput designs on the V80 can be done by increasing 
 </div>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># An example of setting the static and shell clock frequency to 350 MHz</span>
 <span class="c1"># Place-route-is done with optimisation directives for better timing closure (BUILD_OPT=1)</span>
-cmake<span class="w"> </span>-DFDEV_NAME<span class="o">=</span>v80<span class="w"> </span>-DBUILD_STATIC<span class="o">=</span><span class="m">1</span><span class="w"> </span>-DBUILD_SHELL<span class="o">=</span><span class="m">0</span><span class="w"> </span>-DSCLK_F<span class="o">=</span><span class="m">350</span><span class="w"> </span>-ACLK_F<span class="o">=</span><span class="m">350</span><span class="w"> </span>-DBUILD_OPT<span class="o">=</span><span class="m">1</span><span class="w"> </span>../
+cmake<span class="w"> </span>-DFDEV_NAME<span class="o">=</span>v80<span class="w"> </span>-DBUILD_STATIC<span class="o">=</span><span class="m">1</span><span class="w"> </span>-DBUILD_SHELL<span class="o">=</span><span class="m">0</span><span class="w"> </span>-DSCLK_F<span class="o">=</span><span class="m">350</span><span class="w"> </span>-DACLK_F<span class="o">=</span><span class="m">350</span><span class="w"> </span>-DBUILD_OPT<span class="o">=</span><span class="m">1</span><span class="w"> </span>../
 make<span class="w"> </span>project<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>make<span class="w"> </span>bitgen
 </pre></div>
 </div>
 <div class="admonition attention">
 <p class="admonition-title">Attention</p>
-<p>When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. <cite>Auto_*</cite> directives) are no longer supported. Instead Coyote defaults to <cite>AggressiveExplore</cite> for placement. In case of timing closure issues, please refer to Vivado documentation for other placement directives to try and modify <cite>scripts/impl/pnr_shell.tcl</cite> accordingly.</p>
+<p>When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. <cite>Auto_*</cite> directives) are no longer supported. Instead Coyote defaults to <cite>AggressiveExplore</cite> for placement. In case of timing closure issues, please refer to Vivado documentation for other placement directives to try and modify <cite>scripts/impl/pnr_shell.tcl.in</cite> accordingly. If <cite>AggressiveExplore</cite> fails with an internal placer error (Place 30-8497, seen on Vivado 2025.1), the flow automatically retries with <cite>Explore</cite>.</p>
 </div>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
@@ -377,7 +383,7 @@ make<span class="w"> </span>project<span class="w"> </span><span class="o">&amp;
   <hr/>
 
   <div role="contentinfo">
-    <p>&#169; Copyright 2025, System Group, ETH Zurich.</p>
+    <p>&#169; Copyright 2025-2026, System Group, ETH Zurich.</p>
   </div>
 
   Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a

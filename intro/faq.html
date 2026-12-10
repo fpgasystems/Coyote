@@ -162,8 +162,8 @@ For more details on the nuances of shell reconfiguration, see <em>Example 5: She
 <span class="w">    </span><span class="s">VFPGA_C0_1</span><span class="w"> </span><span class="s2">"apps/vector_add"</span>
 
 <span class="w">    </span><span class="c"># Second configuration, of 2 vFPGAs</span>
-<span class="w">    </span><span class="s">VFPGA_C0_0</span><span class="w"> </span><span class="s2">"apps/compression"</span>
-<span class="w">    </span><span class="s">VFPGA_C0_1</span><span class="w"> </span><span class="s2">"apps/vector_multiply"</span>
+<span class="w">    </span><span class="s">VFPGA_C1_0</span><span class="w"> </span><span class="s2">"apps/compression"</span>
+<span class="w">    </span><span class="s">VFPGA_C1_1</span><span class="w"> </span><span class="s2">"apps/vector_multiply"</span>
 <span class="p">)</span>
 
 <span class="nb">create_hw</span><span class="p">()</span>
@@ -172,7 +172,7 @@ For more details on the nuances of shell reconfiguration, see <em>Example 5: She
 <p>In the example above, Coyote is initially loaded with two applications: encryption and a vector addition module. Later, these two apps can be swapped out for compression and vector multiplication logic.
 However, in both configurations, memory and RDMA remain enabled.
 Unlike shell reconfiguration, which can be done at any time from software, PR must be enabled before hardware synthesis and requires a manual floorplan for each vFPGA.
-For more details on the nuances of partial reconfiguration, see <em>Example 9: Partial reconfiguration</em>.</p>
+For more details on the nuances of partial reconfiguration, see <em>Example 10: Application reconfiguration and background services</em>.</p>
 <p><strong>What happens when an application is too big for a vFPGA?</strong></p>
 <p>There is a common misconception that needs to be clarified before answering this question: vFPGAs with strict physical boundaries only exist if Coyote is built with partial reconfiguration (PR) (see above for more details).
 If this is not the case (<code class="code docutils literal notranslate"><span class="pre">EN_PR</span> <span class="pre">=</span> <span class="pre">0</span></code>), Coyote’s dynamic layer will contain the services and user applications (vFPGAs). All user applications will be placed in the dynamic layer, and with no need for reconfiguration of them, they are only limited by the available resources on the FPGA.
@@ -193,7 +193,7 @@ Therefore, when using Coyote with PR, you should ensure your floorplan can accom
 <span class="nb">create_hw</span><span class="p">()</span>
 </pre></div>
 </div>
-<p>A good example for an application with more than one input stream to host memory is Example 3: Multi-threaded AES Encryption.</p>
+<p>A good example for an application with more than one input stream to host memory is Example 8: Multi-threaded AES Encryption.</p>
 <p><strong>What kind of memory allocation does Coyote support? Are there any restrictions on the buffer type used for data transfers in Coyote?</strong></p>
 <p>To allocate memory in Coyote, there are two options:</p>
 <ul class="simple">
@@ -226,7 +226,7 @@ Therefore, when using Coyote with PR, you should ensure your floorplan can accom
 <blockquote>
 <div><ul class="simple">
 <li><p>Coyote currently supports the AMD Alveo U55C, V80, U280, U250 and U200.</p></li>
-<li><p>Coyote has to be built with Vivado design suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS &gt;= 2022.1. Note, on the V80, we recommend using Vivado 2024.2 or newer.</p></li>
+<li><p>Coyote has to be built with Vivado design suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). Note, on the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (<code class="docutils literal notranslate"><span class="pre">BUILD_STATIC=1</span> <span class="pre">BUILD_SHELL=0</span></code>).</p></li>
 <li><p>All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained.</p></li>
 </ul>
 </div></blockquote>
@@ -296,7 +296,7 @@ Since the static layer seldom changes Coyote provides a pre-routed and locked st
 Now, recall that Place-and-Route is not deterministic; therefore, even if we used the same static layer module, its routed checkpoint can differ from one Vivado run to another.
 This can cause issues in shell reconfiguration as there is no guarantee that the connections from the two shells (which are linked against different static layers) are in the same place.
 Therefore, if both the shells where built using the <em>shell</em> build flow, they can be reconfigured at run-time.
-But, if we tried to program the FPGA with the bitstream from <em>Example 1: Static HW Design &amp; Data Movement Initiated by the CPU</em> (built using <em>static</em> flow, routing the static layer from scratch) and then reconfigure with the shell from <em>Example 2: HLS Vector Addition</em> (built using <em>shell</em> flow and linked using the pre-provided design checkpoint), it would not work.</p>
+But, if we tried to program the FPGA with a bitstream built using the <em>static</em> flow (<code class="docutils literal notranslate"><span class="pre">BUILD_STATIC</span> <span class="pre">=</span> <span class="pre">1</span></code>, routing the static layer from scratch) and then reconfigure with the shell from <em>Example 2: HLS Vector Addition</em> (built using the <em>shell</em> flow and linked using the pre-provided design checkpoint), it would not work.</p>
 <p>If you tried reconfiguring and your system is stuck, a full system reboot is often required. At the very least, terminating the program, re-programming the FPGA and re-inserting the driver are a must.</p>
 <p><strong>Help, socket can’t bind during RDMA set-up</strong>
 If you get the following error:</p>
@@ -365,7 +365,7 @@ A typical example where an ILA is connected an AXI Stream could look like the fo
 </dd>
 </dl>
 </li>
-<li><p><strong>TCL script</strong> In this case, the entry should be added to <em>common_infrastructure.tcl</em>. An example TCL script for above ILA is:</p>
+<li><p><strong>TCL script</strong> In this case, the entry should be added to the vFPGA’s <em>init_ip.tcl</em> (see <em>examples/01_hello_world/hw/src/init_ip.tcl</em>); on Versal, use <code class="docutils literal notranslate"><span class="pre">axis_ila</span></code> instead of <code class="docutils literal notranslate"><span class="pre">ila</span></code>. An example TCL script for above ILA is:</p>
 <blockquote>
 <div><div class="highlight-tcl notranslate"><div class="highlight"><pre><span></span><span class="nv">create_ip</span><span class="w"> </span><span class="o">-</span>name<span class="w"> </span>ila<span class="w"> </span><span class="o">-</span>vendor<span class="w"> </span>xilinx.com<span class="w"> </span><span class="o">-</span>library<span class="w"> </span>ip<span class="w"> </span><span class="o">-</span>module_name<span class="w"> </span>ila_axi_check
 
@@ -449,7 +449,7 @@ Make sure to include as much information as possible (i.e. your system setup, co
   <hr/>
 
   <div role="contentinfo">
-    <p>&#169; Copyright 2025, System Group, ETH Zurich.</p>
+    <p>&#169; Copyright 2025-2026, System Group, ETH Zurich.</p>
   </div>
 
   Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a

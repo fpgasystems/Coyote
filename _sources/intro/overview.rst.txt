@@ -2,7 +2,7 @@ System overview
 =====================================
 
 In this section, we will give a high-level overview of Coyote, which is required fully understand Coyote's :ref:`features`. 
-For a more in-depth description of Coyote's system architecture, refer to *System architecture* in the documentation. Broadly speaking, Coyote consists of a:
+Broadly speaking, Coyote consists of a:
 
 * Hardware stack
 

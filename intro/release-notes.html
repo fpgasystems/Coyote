@@ -53,6 +53,7 @@
 <li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently asked questions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="publications.html">Citation and publications</a></li>
 <li class="toctree-l1 current"><a class="current reference internal" href="#">Release notes</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#v0-3-dalatal">v0.3 - dalatal</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#v0-2-1-centovalli">v0.2.1 - centovalli</a></li>
 </ul>
 </li>
@@ -93,6 +94,39 @@
              
   <section id="release-notes">
 <h1>Release notes<a class="headerlink" href="#release-notes" title="Link to this heading"></a></h1>
+<section id="v0-3-dalatal">
+<h2>v0.3 - dalatal<a class="headerlink" href="#v0-3-dalatal" title="Link to this heading"></a></h2>
+<dl>
+<dt>Coyote v0.3 includes the following fixes and features:</dt><dd><ul>
+<li><p>Support for the AMD Alveo V80</p></li>
+<li><p>Support for the AMD Alveo U200</p></li>
+<li><p>A Python package, <a class="reference external" href="https://github.com/fpgasystems/pyCoyote">pyCoyote</a></p></li>
+<li><p>A TCP/IP offload engine (new Example 13)</p></li>
+<li><p>A packet sniffer for capturing network traffic from the FPGA (new Example 11)</p></li>
+<li><p>SpinalHDL support for vFPGA kernels (new Example 12)</p></li>
+<li><p>FPGA - GPU DMA support for NVIDIA GPUs</p></li>
+<li><p>Extended simulation environment with basic RDMA support, emulated page faults, AXI4-Lite read bursts, interface assertions, and much faster start-up of Python unit tests</p></li>
+<li><p>Various bug fixes for:</p>
+<blockquote>
+<div><ul class="simple">
+<li><p>Fair sharing in the host request arbiter</p></li>
+<li><p>RDMA retransmission, response back-pressure, acknowledgement registers and QP lookup</p></li>
+<li><p>Deadlocks between host and card memory crediting</p></li>
+<li><p>Atomicity of the writeback queues and mapping of the writeback region</p></li>
+<li><p>User interrupt delivery and ordering</p></li>
+<li><p>Repeated RDMA initialisation on the same port</p></li>
+<li><p>Allocation sizes above 4 GB</p></li>
+<li><p>Timing closure in the TLB state machine and many synthesis warnings</p></li>
+<li><p>Page pinning and release in the driver</p></li>
+<li><p>Various reconfiguration lifetime fixes in the driver</p></li>
+<li><p>Simulation: deadlocks, race conditions, CSR reads and <code class="docutils literal notranslate"><span class="pre">tlast</span></code> handling</p></li>
+</ul>
+</div></blockquote>
+</li>
+</ul>
+</dd>
+</dl>
+</section>
 <section id="v0-2-1-centovalli">
 <h2>v0.2.1 - centovalli<a class="headerlink" href="#v0-2-1-centovalli" title="Link to this heading"></a></h2>
 <dl>
@@ -132,7 +166,7 @@
   <hr/>
 
   <div role="contentinfo">
-    <p>&#169; Copyright 2025, System Group, ETH Zurich.</p>
+    <p>&#169; Copyright 2025-2026, System Group, ETH Zurich.</p>
   </div>
 
   Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a

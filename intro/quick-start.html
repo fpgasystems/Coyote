@@ -118,10 +118,10 @@
 <div><ul class="simple">
 <li><p><strong>Linux</strong>: For the basic Coyote functionality, Linux &gt;= 5 is sufficient. We have extensively tested Coyote with Linux 5.4, Linux 5.15, Linux 6.2 and Linux 6.8.</p></li>
 <li><p><strong>CMake</strong>: <em>CMake</em> &gt;= 3.16 with support for <em>C++17</em></p></li>
-<li><p><strong>Vivado/Vitis</strong>: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS &gt;= 2022.1. On the V80, we recommend using Vivado 2024.2 or newer.
+<li><p><strong>Vivado/Vitis</strong>: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). On the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (<code class="docutils literal notranslate"><span class="pre">BUILD_STATIC=1</span> <span class="pre">BUILD_SHELL=0</span></code>).
 All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained.</p></li>
 <li><p><strong>Hugepages enabled</strong></p></li>
-<li><p><strong>Additional information</strong>: For GPU peer-to-peer (P2P) support, Linux &gt;= 6.2 is required with AMD ROCm &gt;= 6.0. If using Coyote’s Python run-time, pyCoyote, Python &gt;= 3.8 is required with pip installed.</p></li>
+<li><p><strong>Additional information</strong>: For GPU peer-to-peer (P2P) support, Linux &gt;= 6.2 is required with AMD ROCm &gt;= 6.0 or NVIDIA CUDA &gt;= 12.2 (open-source driver, built with <code class="docutils literal notranslate"><span class="pre">-DEN_CUDA=1</span></code>). If using Coyote’s Python run-time, pyCoyote, Python &gt;= 3.8 is required with pip installed.</p></li>
 </ul>
 </div></blockquote>
 </li>
@@ -129,7 +129,7 @@ All network-related Coyote configurations are built using the UltraScale+ Integr
 <blockquote>
 <div><ul class="simple">
 <li><p><strong>FPGA</strong>: Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80 (though currently without networking).</p></li>
-<li><p><strong>GPU</strong>: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards. We extensively tested P2P functionality on AMD Instinct MI100 and MI210.</p></li>
+<li><p><strong>GPU</strong>: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards and NVIDIA GPUs. We extensively tested P2P functionality on AMD Instinct MI100 and MI210 and NVIDIA L4 GPUs, but other similar GPUs will also work.</p></li>
 </ul>
 </div></blockquote>
 </li>
@@ -148,7 +148,7 @@ All network-related Coyote configurations are built using the UltraScale+ Integr
 </section>
 <section id="getting-started-examples">
 <h2>Getting started examples<a class="headerlink" href="#getting-started-examples" title="Link to this heading"></a></h2>
-<p>Coyote currently includes ten examples, covering the following concepts:</p>
+<p>Coyote currently includes thirteen examples, covering the following concepts:</p>
 <p><strong>Example 1: Hello World!:</strong> How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and <em>Coyote threads</em> are covered, which enable easy integration from a high-level language (C++) with the FPGA.</p>
 <p><strong>Example 2: HLS vector addition:</strong> How to deploy high-level synthesis (HLS) kernels with Coyote and enable multiple data streams at once.</p>
 <p><strong>Example 3: Multiple, parallel AES encryption blocks:</strong> How to set control registers on the FPGA from C++ and deploy multiple, parallel and indendent applications (vFPGAs) on hardware.</p>
@@ -373,7 +373,7 @@ For this purpose, the script <code class="docutils literal notranslate"><span cl
 </div>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>Bitstreams with <code class="docutils literal notranslate"><span class="pre">.bin</span></code> extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with <code class="docutils literal notranslate"><span class="pre">.bit</span></code> extension.</p>
+<p>Bitstreams with <code class="docutils literal notranslate"><span class="pre">.bin</span></code> (UltraScale+) or <code class="docutils literal notranslate"><span class="pre">.pdi</span></code> (Versal) extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with <code class="docutils literal notranslate"><span class="pre">.bit</span></code> extension.</p>
 </div>
 <p>A successful completion of the FPGA programming and driver insertion can be checked via a call to:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>dmesg
@@ -396,9 +396,10 @@ If you see this, your system is all ready to run the accompanying Coyote softwar
 <li><p>Rescan the PCIe devices and run PCI hot-plug.</p></li>
 <li><p>Insert the driver using (the parameters IP and MAC must only be specified when using networking on the FPGA):</p></li>
 </ol>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>insmod<span class="w"> </span>Coyote/driver/coyote_driver.ko<span class="w"> </span><span class="nv">ip_addr</span><span class="o">=</span><span class="nv">$qsfp_ip</span><span class="w"> </span><span class="nv">mac_addr</span><span class="o">=</span><span class="nv">$qsfp_mac</span>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span>insmod<span class="w"> </span>driver/build/coyote_driver.ko<span class="w"> </span><span class="nv">ip_addr</span><span class="o">=</span><span class="nv">$qsfp_ip</span><span class="w"> </span><span class="nv">mac_addr</span><span class="o">=</span><span class="nv">$qsfp_mac</span>
 </pre></div>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">ip_addr</span></code> and <code class="docutils literal notranslate"><span class="pre">mac_addr</span></code> are hex strings without separators, e.g., <code class="docutils literal notranslate"><span class="pre">ip_addr=0B01D4D1</span></code> for 11.1.212.209.</p>
 <p>A successful completion of the FPGA programming and driver insertion can be checked via a call to:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>dmesg
 </pre></div>
@@ -431,7 +432,7 @@ For example, if our project builds a <code class="docutils literal notranslate">
 </pre></div>
 </div>
 <p>It will automatically start Vivado in the background and start the testbench environment to simulate the vFPGA.</p>
-<p>Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in <code class="docutils literal notranslate"><span class="pre">sim/unit-test/README.md</span></code>.</p>
+<p>Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in <code class="docutils literal notranslate"><span class="pre">sim/unit_test/README.md</span></code>.</p>
 </section>
 </section>
 
@@ -446,7 +447,7 @@ For example, if our project builds a <code class="docutils literal notranslate">
   <hr/>
 
   <div role="contentinfo">
-    <p>&#169; Copyright 2025, System Group, ETH Zurich.</p>
+    <p>&#169; Copyright 2025-2026, System Group, ETH Zurich.</p>
   </div>
 
   Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
