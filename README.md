@@ -54,7 +54,7 @@ Additional details on Coyote's features and internals can be found in the [docum
 - **CMake**: CMake >= 3.16 with support for C++17.
 - **FPGA**: Coyote supports the following FPGA platforms: AMD Alveo U55C, U200, U250, U280 and, recently, V80 (currently without networking).
 - **Vivado & Vitis**: 
-  - For UltraScale+ devices (U55c, U200, U250, U280), Coyote supports all Vivado versions from 2022.1 to 2026.1. All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained.
+  - For UltraScale+ devices (U55c, U200, U250, U280), Coyote supports all Vivado versions from 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained.
   - For Versal devices (V80), Coyote supports all Vivado versions from 2024.2 to 2026.1. When targetting the V80, it's also possible to use Vivado 2024.1 or 2023.2; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated. Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms between Vivado versions etc. 
 
 Additional requirements for certain features (e.g. GPU peer-to-peer) are covered in the respective example covering the feature.

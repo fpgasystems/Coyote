@@ -47,7 +47,7 @@ Before building, it's recommended to inspect the `CMakeLists.txt`, to understand
 Note, when targeting the V80, a programmable device image (.pdi) instead of a bitstream (.bit), is generated. However, the flow of flashing the device remains the same. Currently, examples 1-8, 10 and 12 work as expected on the V80. Networking examples (9, 11 and 13) are under development and will be supported soon.
 
 **NOTE - Supported Vivado versions:**
-- For UltraScale+ devices (u55c, u200, u250, u280), Coyote supports all Vivado versions from 2022.1 to 2026.1.
+- For UltraScale+ devices (u55c, u200, u250, u280), Coyote supports all Vivado versions from 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work).
 
 - For Versal devices (v80), Coyote supports all Vivado versions from 2024.2 to 2026.1. When targetting the V80, it's also possible to use Vivado 2024.1 or 2023.2; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated. For a hardware build, this can be accomplished using `cmake ../ -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0` (for more details refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware)). Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms etc. 
 
@@ -100,7 +100,7 @@ Before deploying Coyote on an independent set-up, ensure the following system re
 - One of the following AMD Alveo boards: U55C, U280, U250, U200, V80.
 - Linux >= 5; for GPU P2P >= 6.2. We have extensively tested Coyote with Linux 5.4, 5.15, 6.2 and 6.8.
 - CMake >= 3.16 supporting C++17 standard
-- Vivado suite, including Vitis HLS, 2022.1 to 2026.1. If running Examples 9, 11 or 13 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
+- Vivado suite, including Vitis HLS, 2022.2 to 2026.1 (2022.1 is deprecated, but should still work). If running Examples 9, 11 or 13 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
 - For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0, as well as NVIDIA GPUs with CUDA >= 12.2 and the open-source driver (build with `-DEN_CUDA=1`)
 - Hugepages enabled; while Coyote works just fine with regular pages, most of the examples assume available hugepages and, in general, hugepages significantly improve performance. Coyote works with standard Linux 2MB hugepages out of the box, and we are also working on adding support for 1GB hugepages.
 

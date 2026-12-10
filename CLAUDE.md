@@ -10,7 +10,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - Known bugs: docs/agents/known_issues.md. Check it before assuming a feature works or before "fixing" behaviour that other code depends on.
 
 ## Stack
-- HW: SystemVerilog, Vitis HLS and Tcl scripts driven by CMake. Top-level modules are implemented Jinja templates in `hw/templates/`, rendered at `make project`. `hw/services/network` is a git submodule containing the network stacks (HLS RoCE/TCP/IP). Supported Vivado versions: 2022.1 to 2026.1 for UltraScale+, 2024.2 to 2026.1 for Versal.
+- HW: SystemVerilog, Vitis HLS and Tcl scripts driven by CMake. Top-level modules are implemented Jinja templates in `hw/templates/`, rendered at `make project`. `hw/services/network` is a git submodule containing the network stacks (HLS RoCE/TCP/IP). Supported Vivado versions: 2022.2 to 2026.1 for UltraScale+ (2022.1 deprecated, should still work), 2024.2 to 2026.1 for Versal.
 - Driver: Linux kernel module, C (GPL-2.0; the rest of the repo is MIT).
 - SW: C++17 (libcoyote, `sw/`), with Boost. Minimum CMake version is 3.16.
 

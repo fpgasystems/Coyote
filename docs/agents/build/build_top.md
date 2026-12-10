@@ -319,7 +319,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 
 ## 11. Gotchas
 
-- **Vivado versions:** US+ 2022.1 to 2026.1; V80 2024.2 to 2026.1 (static checkpoint). HLS: `vitis_hls` or, if absent, `vitis-run` (2025.1+).
+- **Vivado versions:** US+ 2022.2 to 2026.1 (2022.1 deprecated, should still work); V80 2024.2 to 2026.1 (static checkpoint). HLS: `vitis_hls` or, if absent, `vitis-run` (2025.1+).
 - Environment: `XILINX_VIVADO` / `XILINX_VITIS_HLS` must point to the install (`find_path` searches `VIVADO_ROOT_DIR`, `$XILINX_VIVADO` and CMake's default prefixes, which include `PATH` entries with a `bin` suffix; setting the env var is the most reliable). Vivado is spawned with `PYTHONPATH/PYTHONHOME` unset and the `cr_*` scripts call the system `python3` (needs `jinja2`); `bootgen` must be on `PATH` (Versal).
 - `cr_*` and `pnr_shell` scripts `exit 1` on any Tcl error (`catch` wrapper); read `vivado.log`/`logs/`.
 - `make project` must be re-run after changing any CMake parameter or user source; user `hdl/` and `vfpga_top.svh` are *copied* into the project at `project` time. Re-run `make project` (not just `synth`) after editing app sources.
