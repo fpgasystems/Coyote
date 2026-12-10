@@ -14,8 +14,8 @@ RDMA is the RoCEv2 ("BALBOA") stack. TCP/IP (TOE) uses the generic vFPGA interfa
 | [network_packet_sniffer.sv](../../../hw/hdl/network/stack/network_packet_sniffer.sv) | `packet_filter` + `packet_sniffer` (RX/TX tap, header-only truncation) |
 | [network_ccross_early.sv](../../../hw/hdl/network/stack/network_ccross_early.sv), [common/network_ccross_late.sv](../../../hw/hdl/network/stack/common/network_ccross_late.sv) | CDC 322 MHz -> nclk (early) and nclk -> aclk (late, control/stats) |
 | [net_mem_intf.sv](../../../hw/hdl/network/stack/net_mem_intf.sv) | AXI datamover wrapper: stack mem cmds -> AXI4 to card memory (adds `ddr_offset_addr_*`) |
-| [roce_stack.sv](../../../hw/hdl/network/rdma/roce_stack.sv) | RoCE wrapper: `rdma_flow`, `rocev2_ip` (HLS), ICRC, read-request trimmer, ACK gap enforcer, retransmission mux |
-| [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv), [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv), [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv), [read_request_trimmer.sv](../../../hw/hdl/network/rdma/read_request_trimmer.sv), [ack_gap_enforcer.sv](../../../hw/hdl/network/rdma/ack_gap_enforcer.sv) | RDMA sub-blocks (see below) |
+| [roce_stack.sv](../../../hw/hdl/network/rdma/roce_stack.sv) | RoCE wrapper: `rdma_flow`, `rocev2_ip` (HLS), ICRC, ACK gap enforcer, retransmission mux |
+| [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv), [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv), [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv), [ack_gap_enforcer.sv](../../../hw/hdl/network/rdma/ack_gap_enforcer.sv) | RDMA sub-blocks (see below) |
 | [rdma_arbiter.sv](../../../hw/hdl/network/rdma/rdma_arbiter.sv), [rdma_meta_tx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_tx_arbiter.sv), [rdma_meta_rx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_rx_arbiter.sv), [rdma_mux_cmd_rd.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_rd.sv), [rdma_mux_cmd_wr.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_wr.sv) | Per-vFPGA multiplexing (instantiated from `dynamic_top`) |
 | [rdma/common/](../../../hw/hdl/network/rdma/common/), [tcp/common/](../../../hw/hdl/network/tcp/common/), [stack/common/](../../../hw/hdl/network/stack/common/) | CDC (`*_ccross_*`) and register-slice (`*_slice*`) wrappers per interface bundle |
 | [tcp_stack.sv](../../../hw/hdl/network/tcp/tcp_stack.sv), [tcp_port_table.sv](../../../hw/hdl/network/tcp/tcp_port_table.sv), [tcp_conn_table.sv](../../../hw/hdl/network/tcp/tcp_conn_table.sv), [tcp_rx.sv](../../../hw/hdl/network/tcp/tcp_rx.sv), [tcp_tx.sv](../../../hw/hdl/network/tcp/tcp_tx.sv) | TOE wrapper, listen-port/session tables, per-vFPGA RX queues, TX |
@@ -111,7 +111,7 @@ Build flow:
 ### 4.2 `roce_stack` pipeline
 ```
 RX: s_axis_rx(IP pkts, no Ethernet) -> axis_data_fifo_512_cc_tx ("incoming_traffic_fifo") -> ack_gap_enforcer -> rocev2_ip
-TX: rocev2_ip -> read_request_trimmer -> icrc -> m_axis_tx
+TX: rocev2_ip -> icrc -> m_axis_tx
 Ctrl: s_rdma_sq -> rdma_flow -> rocev2_ip.s_axis_sq_meta ; rocev2_ip.m_axis_rx_ack_meta -> rdma_flow -> m_rdma_ack
 Mem : rocev2_ip.m_axis_mem_{write,read}_cmd -> rdma_wr_req (to user) / rdma_rd_req -> rdma_mux_retrans
 ```
@@ -138,7 +138,7 @@ Both are posted by writing the last of three 64-bit registers (`RDMA_CTX_REG_2`,
 4. [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv): per `(is_read, vfid, pid)` window of `RDMA_N_WR_OUTSTANDING=16` (used for reads too; `RDMA_N_RD_OUTSTANDING=8` is used by the vFPGA-side [dreq_credits_rd.sv](../../../hw/hdl/user/credits/dreq_credits_rd.sv)). Tags the descriptor with `offs = head` = retransmission-buffer slot, and queues ACKs (`ack_que_in`) so the vFPGA/host see completions only for `last` ACKs.
 5. `rocev2_ip` builds BTH (+RETH/AETH/IMM), emits packets; payload comes from `m_axis_mem_read_data` <- `rdma_mux_retrans.m_axis_net`.
 6. [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv): for `actv=1` WRITE/SEND data it **copies the payload to card memory** (`m_req_ddr_wr` + `m_axis_ddr`) while forwarding to the stack; for `actv=0` read commands (= retransmission) it **reads payload back from card memory** (`m_req_ddr_rd`). READ RESPONSE payloads (`actv=1`, read-response opcodes) come from the responder-side vFPGA stream `axis_rrsp_send` and are *not* buffered. Buffer address = `{vfid, pid, slot(offs)}` (each field shifted by the preceding widths, zeros below `offs << log2(PMTU)`) then `<< RDMA_MEM_SHIFT(27)`, + `ddr_offset_addr_rdma` (shell reg `RDMA_OFFS_REG`, default 0).
-7. TX: [read_request_trimmer.sv](../../../hw/hdl/network/rdma/read_request_trimmer.sv) shortens READ_REQUEST (opcode `0x0C`) to a single 56 B beat; [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv) (16-stage CRC32 pipeline, masking of variable fields) appends the real ICRC.
+7. TX: a READ_REQUEST leaves `rocev2_ip` as a single 56 B beat (`generate_exh`); [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv) (16-stage CRC32 pipeline, masking of variable fields) appends the real ICRC.
 
 ### 4.5 Response path (responder) and ACKs
 - RX: [ack_gap_enforcer.sv](../../../hw/hdl/network/rdma/ack_gap_enforcer.sv) inserts 85 cycles (`8'h55`) of back-pressure after an ACK packet so the HLS ACK handling (tables) is not overrun. `rocev2_ip` validates QPN/PSN (`drop_ooo_ibh`, `roce_psn_drop_counter`), then:

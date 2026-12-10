@@ -13,7 +13,7 @@ Welcome to Coyote - the open-source FPGA shell! Coyote provides typical OS abstr
 [Per-device example overview](#per-device-example-overview)
 
 ## Examples overview
-Coyote currently includes ten examples, covering the following concepts:
+Coyote currently includes 13 examples, covering the following concepts:
 - **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 - **Example 2: HLS vector addition:** How to deploy high-level synthesis (HLS) kernels with Coyote and enable multiple data streams at once.
 - **Example 3: Multiple, parallel AES encryption blocks:** How to set control registers on the FPGA from C++ and deploy multiple, parallel and indendent applications (vFPGAs) on hardware.
@@ -44,15 +44,15 @@ Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recent
 
 Before building, it's recommended to inspect the `CMakeLists.txt`, to understand the Coyote's configuration and synthesis parameters. For more details on the build flow and the various configuration parameters, please refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware). Once complete, a bitstream can be found in: `Coyote/examples/01_hello_world/hw/build_hw/bitstreams/cyt_top.bit`
 
-Note, when targeting the V80, a programmable device image (.pdi) instead of a bitstream (.bit), is generated. However, the flow of flashing the device remains the same. Currently, examples 1-8 and 10 work as expected on the V80. Networking examples (9 & 11) are under development and will be supported soon.
+Note, when targeting the V80, a programmable device image (.pdi) instead of a bitstream (.bit), is generated. However, the flow of flashing the device remains the same. Currently, examples 1-8, 10 and 12 work as expected on the V80. Networking examples (9, 11 and 13) are under development and will be supported soon.
 
 **NOTE - Supported Vivado versions:**
-- For UltraScale+ devices (u55c, u200, u250, u280), Coyote requires Vivado 2022.1 or newer and has been tested extensively on all versions between 2022.1 and 2025.1. Prior versions should work but may require minor fixes.
+- For UltraScale+ devices (u55c, u200, u250, u280), Coyote supports all Vivado versions from 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work).
 
-- For Versal devices (v80), Coyote requires Vivado 2024.2 or newer and has been extensively tested with Vivado 2024.2 and 2025.1. When targetting the V80, it's also possible to use Vivado 2024.1 or 2023.2; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer, must be regenerated). For a hardware build, this can be accomplished using `cmake ../ -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0` (for more details refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware)). Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms etc. 
+- For Versal devices (v80), Coyote supports all Vivado versions from 2024.2 to 2026.1. When targetting the V80, it's also possible to use Vivado 2024.1 or 2023.2; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated. For a hardware build, this can be accomplished using `cmake ../ -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0` (for more details refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware)). Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms etc. 
 
 #### Software compilation
-The software follows a largely similar process, but, is typically much faster (compilation typically within a minute). The software rarely has additional parameters to it: the only exceptions are Examples 6 and 9, which are covered in the individual README files.
+The software follows a largely similar process, but, is typically much faster (compilation typically within a minute). The software rarely has additional parameters to it: the only exceptions are Examples 6, 9, 10 and 13, which are covered in the individual README files.
 ```bash
 cd Coyote/examples/01_hello_world/sw
 mkdir build_sw && cd build_sw                
@@ -65,9 +65,9 @@ We cover how to deploy the examples in two set-ups: The Heterogeneous Accelerate
 ```bash
 cd Coyote/driver/
 make TARGET_PLATFORM=<versal|ultrascale_plus>
+```
 
 Alveo U55C, U280, U250 and U200 are UltraScale+ devices, and the V80 is a Versal device.
-```
 
 #### ETHZ HACC
 The [ETHZ HACC](https://github.com/fpgasystems/hacc/tree/main) is a premiere cluster for research in systems, architecture, and applications. Its hardware equipment provides the ideal environment to run Coyote examples, since users can book various compute nodes (Alveo U55C, V80, U250, U280, Instinct GPU etc.) which are connected via a high-speed (100G) network.
@@ -99,16 +99,16 @@ Congrats! You just completed your first Coyote example.
 Before deploying Coyote on an independent set-up, ensure the following system requirements are met:
 - One of the following AMD Alveo boards: U55C, U280, U250, U200, V80.
 - Linux >= 5; for GPU P2P >= 6.2. We have extensively tested Coyote with Linux 5.4, 5.15, 6.2 and 6.8.
-- CMake >= 3.5 supporting C++17 standard
-- Vivado suite, including Vitis HLS, >= 2022.1. If running Example 8 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
-- For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0
+- CMake >= 3.16 supporting C++17 standard
+- Vivado suite, including Vitis HLS, 2022.2 to 2026.1 (2022.1 is deprecated, but should still work). If running Examples 9, 11 or 13 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
+- For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0, as well as NVIDIA GPUs with CUDA >= 12.2 and the open-source driver (build with `-DEN_CUDA=1`)
 - Hugepages enabled; while Coyote works just fine with regular pages, most of the examples assume available hugepages and, in general, hugepages significantly improve performance. Coyote works with standard Linux 2MB hugepages out of the box, and we are also working on adding support for 1GB hugepages.
 
 The steps to follow when deploying Coyote on an independent set-up are:
 0. (Only applicable to Alveo V80) If running Coyote on a V80 which is loaded with an AVED/SLASH bitstream, the AMI driver must be removed before loading a Coyote bitstream and driver. This can be done by running the command `sudo rmmod ami`.
-1. Program the FPGA using the synthesized bitstream using Vivado Hardware Manager via the GUI or a custom script (an example structure is given in `util/program_alveo.tcl`). An example path for the bitstream for the first example would be: `Coyote/examples/01_hello_world/hw/build_hw/bitstreams/cyt_top.bit` (on Versal devices, the file extension is .pdi).
-2. Rescan the PCIe devices; an example script of this is given in `util/hot_reset.sh`. It may require some tuning for your system.
-3. Insert the driver using `sudo insmod Coyote/driver/build/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac` (the parameters IP and MAC must only be specified when using networking on the FPGA; i.e. Example 8)
+1. Program the FPGA using the synthesized bitstream using Vivado Hardware Manager via the GUI or a custom script. An example path for the bitstream for the first example would be: `Coyote/examples/01_hello_world/hw/build_hw/bitstreams/cyt_top.bit` (on Versal devices, the file extension is .pdi).
+2. Rescan the PCIe devices (e.g., by removing the FPGA's PCIe device and rescanning the bus via `/sys/bus/pci`); this may require some tuning for your system.
+3. Insert the driver using `sudo insmod Coyote/driver/build/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac` (the parameters IP and MAC must only be specified when using networking on the FPGA; i.e. Examples 9, 11 and 13)
 
 If the driver insertion and bitstream programming went correctly through, the last printed message should be `probe returning 0`. If you see this, your system is all ready to run the accompanying software, by simply executing:
 ```bash
@@ -152,10 +152,10 @@ make
 COYOTE_SIM_DIR=../../hw/build_sim/ ./test 
 ```
 
-If you need verbose output for debugging purposes, put a `#define VERBOSE` into `sim/sw/include/Common.hpp`. More details on simulation can be found in the corresponding README, `Coyote/sim/README.md`
+If you need verbose output for debugging purposes, put a `#define VERBOSE` into `sim/sw/include/coyote/Common.hpp`. More details on simulation can be found in the corresponding README, `Coyote/sim/README.md`
 
 ## Per-device example overview
-The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs.
+The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs, GPU memory or more than one `cThread` per process.
 
 | Example                  	| v80 	| u55c 	| u280 	| u250 	| u200 	| Simulation 	|
 |--------------------------	|:---:	|:----:	|:----:	|:----:	|:----:	|------------	|
@@ -164,9 +164,9 @@ The following table shows the status of each example on Coyote-supported platfor
 | 3 Multi-tenancy          	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 4 User interrupts        	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
 | 5 Shell reconfiguration  	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 6 GPU P2P                	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 6 GPU P2P                	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 7 FPGA-initiated DMA     	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
-| 8 Multi-threading        	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 8 Multi-threading        	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅ (`-t 1`)  	|
 | 9 RDMA                   	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 10 vFPGA reconfiguration 	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 11 Traffic sniffer       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|

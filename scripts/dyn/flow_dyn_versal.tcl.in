@@ -37,6 +37,13 @@ if {[catch {
 # Config
 source "${CMAKE_BINARY_DIR}/base.tcl"
 
+# The control set optimisation of the Vivado 2025.1 placer can corrupt register resets (see docs/agents/known_issues.md, BLD-13)
+# Hence, all the placer physical synthesis (PSIP) optimisations are enabled explicitly, except control_set_opt
+set place_args {}
+if {[string match "2025.1*" [version -short]]} {
+    set place_args [list -psip_options {critical_cell_opt fanout_opt very_high_fanout_opt equ_drivers_opt dsp_register_opt bram_register_opt uram_register_opt shift_register_opt retime per_slr_replication_opt shift_register_to_pipeline auto_pipeline_insertion}]
+}
+
 ########################################################################################################
 # LINK, PLACE & ROUTE, CONFIG #0
 ########################################################################################################
@@ -115,9 +122,14 @@ write_checkpoint -force "$dcp_dir/shell_opted.dcp"
 
 if {$cfg(build_opt) eq 1} {
     # From Vivado 2024.2, Auto_1 doesn't exist on Versal devices; instead Coyote defaults to AggressiveExplore
-    place_design -directive AggressiveExplore
+    # AggressiveExplore can fail with an internal placer error (Place 30-8497, e.g. Example 1 on V80, Vivado 2025.1); retry with Explore
+    if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
+        puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+        place_design -unplace
+        place_design {*}$place_args -directive Explore
+    }
 } else {
-    place_design
+    place_design {*}$place_args
 }
 write_checkpoint -force "$dcp_dir/config_0/shell_placed_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_placed.dcp"
@@ -202,9 +214,13 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
     if {$cfg(build_opt) eq 1} {
-        place_design -directive AggressiveExplore
+        if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
+            puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+            place_design -unplace
+            place_design {*}$place_args -directive Explore
+        }
     } else {
-        place_design
+        place_design {*}$place_args
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_placed_c$i.dcp"
 

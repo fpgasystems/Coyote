@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -357,37 +357,14 @@ int tlb_unmap_gup(struct vfpga_dev *device, struct user_pages *user_pg, pid_t hp
         }
     } else {
         // Unmap - regular and coalesced
-        int i = 0;
-        uint64_t paddr_tmp, paddr_curr;
-        while((i < n_pages)) {
-            // Coalesce, if possible
-            bool is_huge = false;
-            if (n_pages >= bd_data->n_pages_in_huge) {
-                if (i <= n_pages - bd_data->n_pages_in_huge) {
-                    if ((vaddr_tmp & bd_data->dif_order_page_mask) == 0) {
-                        paddr_tmp = (user_pg->host == HOST_ACCESS) ? user_pg->hpages[i] : user_pg->cpages[i];
-                        if ((paddr_tmp & ~bd_data->ltlb_meta->page_mask) == 0) {
-                            is_huge = true; 
-                            for (int j = i + 1; j < i + bd_data->n_pages_in_huge; j++) {
-                                paddr_curr = (user_pg->host == HOST_ACCESS) ? user_pg->hpages[j] : user_pg->cpages[j];
-                                if(paddr_curr != paddr_tmp + PAGE_SIZE) {
-                                    is_huge = false;
-                                    break;
-                                } else {
-                                    paddr_tmp = paddr_curr;
-                                }
-                            }
-                        }
-                    }
-                }
+        // tlb_map_gup coalesces based on the range it maps (e.g., a page fault), so the same page can be
+        // mapped as regular or as part of a huge page; remove both, the missing one is ignored by the TLB
+        for (int i = 0; i < n_pages; i++) {
+            if ((vaddr_tmp & bd_data->dif_order_page_mask) == 0 && i + bd_data->n_pages_in_huge <= n_pages) {
+                create_tlb_unmapping(device, bd_data->ltlb_meta, vaddr_tmp, hpid);
             }
-
-            // Unmap
-            create_tlb_unmapping(device, is_huge ? bd_data->ltlb_meta : bd_data->stlb_meta, vaddr_tmp, hpid);
-            
-            // Proceed to next page
-            vaddr_tmp += is_huge ? bd_data->n_pages_in_huge : 1;
-            i += is_huge ? bd_data->n_pages_in_huge : 1;
+            create_tlb_unmapping(device, bd_data->stlb_meta, vaddr_tmp, hpid);
+            vaddr_tmp++;
         }
     }
     

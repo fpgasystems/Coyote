@@ -5,7 +5,7 @@ V80 notes
 
 Introduction
 ------------------------------------------
-`PR #193 <https://github.com/fpgasystems/Coyote/pull/193>`_ introduces support for the V80 in Coyote, while maintaining full compatibilty with supported UltraScale+ devices (U55C, U250, U280). 
+`PR #193 <https://github.com/fpgasystems/Coyote/pull/193>`_ introduces support for the V80 in Coyote, while maintaining full compatibilty with supported UltraScale+ devices (U55C, U250, U280, U200). 
 In short, the new features for the V80 are:
 
 - Data movement via the hardended QDMA, with support for both PCIe Gen 4x16 and PCIe Gen 5x8 configurations. The QDMA is configured in streaming and bypass mode, similar to the XDMA on UltraScale+ devices.
@@ -34,6 +34,8 @@ Example                      Status
 9 RDMA                       ❌
 10 vFPGA reconfiguration     ✅
 11 Traffic sniffer           ❌
+12 SpinalHDL                 ✅
+13 TCP/IP                    ❌
 ============================ ======
 
 
@@ -57,7 +59,7 @@ Additionally, with the introduction of the V80, when compiling the driver, the t
 .. code-block:: bash
 
     make TARGET_PLATFORM=versal             # For Versal devices, i.e. the V80
-    make TARGET_PLATFORM=ultrascale_plus    # For UltraScale+ devices, i.e. U55C, U250, U280
+    make TARGET_PLATFORM=ultrascale_plus    # For UltraScale+ devices, i.e. U55C, U250, U280, U200
 
 Finally, it is important to note the difference in bitstream / programmable image extensions between UltraScale+ and Versal devices:
     - On UltraScale+ devices, full bitstreams have the extension `.bit`, while partial bitstreams for vFPGAs have the extension `.bin`.
@@ -138,7 +140,7 @@ In case of stalling host-to-device transfers, it is recommended to query the QDM
 
 .. code-block:: bash
 
-   cat /sys/kernel/coyte_sysfs_0/cyt_attr_qdma_debug_regs
+   cat /sys/kernel/coyote_sysfs_0/cyt_attr_qdma_debug_regs
 
 
 
@@ -190,7 +192,7 @@ to automatically spread out the HBM_NMUs accross the FPGA fabric. However, Coyot
 data is delivered to the vFPGA at the correct clock frequency, increasing design complexity. 
 
 On the V80, Coyote has been tested up to 32 HBM_NMUs. More channels can be used by reducing the 
-clock frequencies (`SCLK_F`, `ACLK_F`, `HCLK_F`), tuning number of outstanding transaction (`N_OUTSANDING`) and packetization size (`PMTU_CARD`), which affect data FIFO depths, 
+clock frequencies (`SCLK_F`, `ACLK_F`, `HCLK_F`), tuning number of outstanding transaction (`N_OUTSTANDING`) and packetization size (`PMTU_CARD`), which affect data FIFO depths, 
 and/or disabling the shell floorplan (see section on tuning clock frequency and timing closure below).
 
 Dynamic reconfiguration
@@ -239,10 +241,10 @@ Specifically, on the V80, one can configure:
 
     # An example of setting the static and shell clock frequency to 350 MHz
     # Place-route-is done with optimisation directives for better timing closure (BUILD_OPT=1)
-    cmake -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DSCLK_F=350 -ACLK_F=350 -DBUILD_OPT=1 ../
+    cmake -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DSCLK_F=350 -DACLK_F=350 -DBUILD_OPT=1 ../
     make project && make bitgen
 
-.. attention::  When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. `Auto_*` directives) are no longer supported. Instead Coyote defaults to `AggressiveExplore` for placement. In case of timing closure issues, please refer to Vivado documentation for other placement directives to try and modify `scripts/impl/pnr_shell.tcl` accordingly.
+.. attention::  When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. `Auto_*` directives) are no longer supported. Instead Coyote defaults to `AggressiveExplore` for placement. In case of timing closure issues, please refer to Vivado documentation for other placement directives to try and modify `scripts/impl/pnr_shell.tcl.in` accordingly. If `AggressiveExplore` fails with an internal placer error (Place 30-8497, seen on Vivado 2025.1), the flow automatically retries with `Explore`.
     
 .. tip:: In most cases, the shell and static layers should use the same clock frequency, as the bottleneck is typically on the lowest frequency path (unless there is data compression). As such, there is rarely advantages in setting one clock frequency higher than the other; in fact, it can lead to timing closure issues. 
 

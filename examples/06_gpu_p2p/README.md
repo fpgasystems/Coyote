@@ -43,7 +43,7 @@ The function `getMem()` returns a standard pointer, and the `CoyoteAllocType::GP
 
 ### System requirements and common pitfalls when running GPU P2P
 For this example, there are a number of system and software requirements you should ensure are met. Most of these are readily available on the ETHZ HACC Boxes (hacc-box-01/02/03/04/05), which are recommended to be used for this example.
-- GPU P2P requires a Coyote-compatible AMD Alveo card (V80, U55C, U250, U280) and either an AMD Instinct GPU (tested on MI100 and MI210) with ROCm >= 6.0, or an NVIDIA GPU with CUDA >= 12.2 with the open-source driver installed, supporting `CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD`
+- GPU P2P requires a Coyote-compatible AMD Alveo card (V80, U55C, U280, U250, U200) and either an AMD Instinct GPU (tested on MI100 and MI210) with ROCm >= 6.0, or an NVIDIA GPU with CUDA >= 12.2 with the open-source driver installed, supporting `CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD`
 - GPU P2P works on Linux >= 6.2. While the rest of Coyote works with Linux 5, GPU P2P is built around exported DMA Buffs, which were only recently added to Linux
 - The following flags should be set (this is done by default on most systems running Linux):
 ```bash
