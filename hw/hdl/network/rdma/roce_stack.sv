@@ -132,28 +132,19 @@ rdma_flow inst_rdma_flow (
 
 ///////////////////////////////////////////////////////////////////////////
 //
-// Additions on the TX-path: Read Request Cutter sits before the ICRC and brings RDMA READ REQUESTs into the right format for Mellanox-cards
+// Additions on the TX-path: the ICRC is computed and appended after the HLS-stack
 //
 //////////////////////////////////////////////////////////////////////////
 
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) roce_to_icrc (.aclk(nclk), .aresetn(nresetn));
-AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) trimmer_to_icrc (.aclk(nclk), .aresetn(nresetn));
-AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) trimmer_to_icrc_r (.aclk(nclk), .aresetn(nresetn));
+AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) roce_to_icrc_r (.aclk(nclk), .aresetn(nresetn));
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tx_r (.aclk(nclk), .aresetn(nresetn));
 
-// Read Request Cutter before the ICRC
-read_request_trimmer inst_read_request_trimmer (
-    .nclk(nclk), 
-    .nresetn(nresetn), 
-    .input_stream(roce_to_icrc), 
-    .output_stream(trimmer_to_icrc)
-);
-
-axis_reg_array inst_reg_array_trimmer (.aclk(nclk), .aresetn(nresetn), .s_axis(trimmer_to_icrc), .m_axis(trimmer_to_icrc_r));
+axis_reg_array inst_reg_array_icrc (.aclk(nclk), .aresetn(nresetn), .s_axis(roce_to_icrc), .m_axis(roce_to_icrc_r));
 
 // Integrate the ICRC-module on the outgoing datapath 
 icrc inst_icrc (
-    .m_axis_rx(trimmer_to_icrc_r), 
+    .m_axis_rx(roce_to_icrc_r), 
     .m_axis_tx(axis_tx_r), 
     .nclk(nclk), 
     .nresetn(nresetn)
