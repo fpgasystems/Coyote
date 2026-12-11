@@ -148,7 +148,7 @@ Both are posted by writing the last of three 64-bit registers (`RDMA_CTX_REG_2`,
 3. [rdma_meta_tx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_tx_arbiter.sv) round-robins across vFPGAs (`MULT_REGIONS`) and muxes the payload stream in descriptor order (sequence queue of `{vfid,len}`).
 4. [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv): per `(is_read, vfid, pid)` window of `RDMA_N_WR_OUTSTANDING=16` (used for reads too; `RDMA_N_RD_OUTSTANDING=8` is used by the vFPGA-side [dreq_credits_rd.sv](../../../hw/hdl/user/credits/dreq_credits_rd.sv)). Tags the descriptor with `offs = head` = retransmission-buffer slot, and queues ACKs (`ack_que_in`) so the vFPGA/host see completions only for `last` ACKs.
 5. `rocev2_ip` builds BTH (+RETH/AETH/IMM), emits packets; payload comes from `m_axis_mem_read_data` <- `rdma_mux_retrans.m_axis_net`.
-6. [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv): for `actv=1` WRITE/SEND data it **copies the payload to card memory** (`m_req_ddr_wr` + `m_axis_ddr`) while forwarding to the stack; for `actv=0` read commands (= retransmission) it **reads payload back from card memory** (`m_req_ddr_rd`). READ RESPONSE payloads (`actv=1`, read-response opcodes) come from the responder-side vFPGA stream `axis_rrsp_send` and are *not* buffered. Buffer address = `{vfid, pid, slot(offs)}` (each field shifted by the preceding widths, zeros below `offs << log2(PMTU)`) then `<< RDMA_MEM_SHIFT(27)`, + `ddr_offset_addr_rdma` (shell reg `RDMA_OFFS_REG`, default 0).
+6. [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv): for `actv=1` WRITE/SEND data it **copies the payload to card memory** (`m_req_ddr_wr` + `m_axis_ddr`) while forwarding to the stack; for `actv=0` read commands (= retransmission) it **reads payload back from card memory** (`m_req_ddr_rd`). READ RESPONSE payloads (`actv=1`, read-response opcodes) come from the responder-side vFPGA stream `axis_rrsp_send` and are *not* buffered. Buffer address (`slot_addr`) = `2^RDMA_MEM_SHIFT` (128 MiB) + `{vfid, pid, slot(offs)} << log2(PMTU)` + `ddr_offset_addr_rdma` (shell reg `RDMA_OFFS_REG`, default 0): 64 MiB on US+, inside the first 256 MiB that the driver never hands out (`MEM_START`).
 7. TX: a READ_REQUEST leaves `rocev2_ip` as a single 56 B beat (`generate_exh`); [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv) masks the variable header fields, computes a CRC-32 per 64 B beat (a partial last beat is zero-padded and corrected by a per-tail-length `UNSHIFT` matrix, so no stall) and appends the real ICRC; after a full last beat the ICRC needs its own beat, so the input takes one bubble.
 
 ### 4.5 Response path (responder) and ACKs
@@ -405,7 +405,7 @@ V80 networking is used by SCENIC with `EN_RDMA` + `EN_HOST_NETWORKING`; TCP and 
 - SW handshake: `usleep` after `writeQpContext`/`doArpLookup` is the only synchronisation (`ready` bits are not polled); the server must start first and accepts one connection per `initRDMA` (a server can call `initRDMA` again on the same port, `SO_REUSEADDR`). Server `closeConn` blocks in `read()` until the client sends `DEF_OP_CLOSE_CONN` or disconnects (NET-14).
 - Change HLS sources by committing in the `hw/services/network` submodule and bumping the pointer in the parent repo.
 
-Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MMU-16`, `MEM-12`, `REG-05`, `DOC-03`).
+Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MMU-16`, `REG-05`, `DOC-03`).
 
 ## How to modify / extend
 

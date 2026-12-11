@@ -124,20 +124,19 @@ always_comb begin
     end
 end
 
+// One slot of PMTU_RDMA bytes per (vfid, pid, offs), packed from 2^RDMA_MEM_SHIFT upwards
+logic [63:0] slot_addr;
+assign slot_addr = (64'd1 << RDMA_MEM_SHIFT) |
+                   ({s_req_net.data.vfid, s_req_net.data.pid, s_req_net.data.offs[RDMA_OST_BITS-1:0]} << $clog2(PMTU_RDMA));
+
 // Construct the required control-signals towards the top-level-module from the s_req_net-port that is fed by the HLS-stack
 always_comb begin
     req_ddr_rd.data = 0;
-    req_ddr_rd.data[0+:64] = (64'b0 | 
-                             (s_req_net.data.vfid << PID_BITS + RDMA_OST_BITS + $clog2(PMTU_RDMA)) | 
-                             (s_req_net.data.pid   << RDMA_OST_BITS + $clog2(PMTU_RDMA)) | 
-                             (s_req_net.data.offs  << $clog2(PMTU_RDMA))) << RDMA_MEM_SHIFT;
+    req_ddr_rd.data[0+:64] = slot_addr;
     req_ddr_rd.data[64+:32] = s_req_net.data.len;
 
     req_ddr_wr.data = 0;
-    req_ddr_wr.data[0+:64] = (64'b0 | 
-                             (s_req_net.data.vfid << PID_BITS + RDMA_OST_BITS + $clog2(PMTU_RDMA)) | 
-                             (s_req_net.data.pid   << RDMA_OST_BITS + $clog2(PMTU_RDMA)) | 
-                             (s_req_net.data.offs  << $clog2(PMTU_RDMA))) << RDMA_MEM_SHIFT;
+    req_ddr_wr.data[0+:64] = slot_addr;
     req_ddr_wr.data[64+:32] = s_req_net.data.len;
 
     req_user.data = s_req_net.data;
