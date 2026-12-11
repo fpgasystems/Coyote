@@ -55,7 +55,7 @@ module nvme_info_table #(
     input logic resolve_abort,
     input logic [N_NVME_BITS-1:0] resolve_dev,
     input logic [NVME_QUEUE_BITS-1:0] resolve_cid,
-    metaIntf.s          s_update_tbl,      // update_tbl_t (device info)
+    metaIntf.s          s_update_tbl,      // nvme_update_tbl_t (device info)
     metaIntf.s          s_perm_update      // nvme_perm_update_t (region permission)
 );
 
@@ -253,14 +253,12 @@ module nvme_info_table #(
         // this response slot, so stalled admission cannot block completions.
         if (rsp_free) begin
             if (s_update_tbl.valid) begin
-                // Queue recreation is quiescent; SQHD alone cannot prove that
-                // the SSD has finished reading a live command's PRP storage.
+                // A queue reset frees all command IDs of the device; the driver has
+                // disabled the controller before, so their commands are gone. It only
+                // waits for a command that holds an unpublished SQ slot.
                 // Inactive device writes are acknowledged and ignored.
-                s_update_tbl.ready = 1'b1;
-                if (s_update_tbl.data.dev_id < NVME_NUM_DEVICES && s_update_tbl.data.reset_queue)
-                    s_update_tbl.ready = pool_ready[s_update_tbl.data.dev_id] &&
-                        (free_count[s_update_tbl.data.dev_id] +
-                         (NVME_QUEUE_BITS+1)'(recycled_valid[s_update_tbl.data.dev_id]) == CID_COUNT);
+                s_update_tbl.ready = !(s_update_tbl.data.dev_id < NVME_NUM_DEVICES &&
+                    s_update_tbl.data.reset_queue && sq_reserved[s_update_tbl.data.dev_id]);
             end
             else if (s_perm_update.valid) begin
                 s_perm_update.ready = 1'b1;

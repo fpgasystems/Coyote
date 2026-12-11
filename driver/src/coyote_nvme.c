@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -67,7 +67,7 @@
 /* ============================================================
  * FPGA-side BRAM layout for NVMe queues (offsets within BAR_SHELL_CONFIG)
  * Per-device SQ/CQ memory regions; the SSD DMAs SQEs and CQEs to/from these.
- * Layout must match the HDL nvme_prp_dispatch/nvme_cnfg_slave region map.
+ * Same offsets as the NVMe SQ/CQ address segments in hw/bd/<arch>/cr_ctrl.tcl.
  * ============================================================ */
 #define NVME_SQ_BASE        0x04040000UL    /* SQ BRAM, 16 KB (256 entries) per device at every depth */
 #define NVME_SQ_SIZE        0x4000UL
@@ -96,20 +96,11 @@
 #define PL_NVME_MPSMIN_MASK             GENMASK_ULL(11, 8)
 
 /*
- * design_plnvme owns PCIe enumeration, controller initialization, and I/O
- * queue creation, so Linux cannot use the PCI/NVMe APIs for this topology. The
- * namespace geometry and MDTS are discovered by the BD and read through
- * nvme_cnfg_slave. Only the fixed queue/BAR topology remains here.
- *
- * This remains deliberately PL-only: host-connected NVMe continues to discover
- * all of these values from the device at run time.
+ * PL-attached NVMe: the FPGA brings up the SSD (nvme_pl_setup_fsm) and writes
+ * its device 0 entry (nvme_cnfg_slave). The driver only reads the setup
+ * results and writes the region permissions.
  */
-struct pl_nvme_topology_params {
-    uint32_t dev_id;
-    uint64_t controller_bar_base;
-    uint32_t doorbell_stride;
-    uint16_t io_qid;
-};
+#define PL_NVME_DEV_ID  0
 
 struct pl_nvme_discovery_params {
     uint32_t nsid;
@@ -118,12 +109,10 @@ struct pl_nvme_discovery_params {
     uint32_t mdts;
 };
 
-static const struct pl_nvme_topology_params pl_nvme_topology = {
-    .dev_id              = 0,
-    .controller_bar_base = 0x80000000ULL,
-    .doorbell_stride     = 4,
-    .io_qid              = 1,              /* queue 1, CAP.DSTRD=0 */
-};
+/* MDTS in bytes for the 32-bit ioctl field, limited to 2 GB; 0 means no limit */
+static uint32_t nvme_mdts_bytes(uint32_t mdts, uint32_t mpsmin) {
+    return mdts ? 1U << min(12 + mpsmin + mdts, 31U) : 0;
+}
 
 /* ============================================================
  * Forward declarations (static helpers)
@@ -166,13 +155,11 @@ static resource_size_t nvme_fpga_bar_size(struct bus_driver_data *bd) {
 /* ============================================================
  * Device table helpers (caller holds mgr->lock)
  * ============================================================ */
-static struct nvme_device_state *nvme_find_device(struct nvme_manager *mgr,
-                                                  const char *bdf, uint32_t nsid) {
+static struct nvme_device_state *nvme_find_device(struct nvme_manager *mgr, const char *bdf) {
     int i;
     for (i = 0; i < mgr->num_devices; i++) {
         if (mgr->devices[i].active &&
-            strncmp(mgr->devices[i].bdf, bdf, sizeof(mgr->devices[i].bdf)) == 0 &&
-            mgr->devices[i].nsid == nsid) {
+            strncmp(mgr->devices[i].bdf, bdf, sizeof(mgr->devices[i].bdf)) == 0) {
             return &mgr->devices[i];
         }
     }
@@ -242,15 +229,19 @@ static void nvme_release_alloc(volatile struct nvme_fpga_cnfg_regs *cnfg, struct
 /* Parse "DDDD:BB:SS.F" or "BB:SS.F" (domain 0) */
 static int nvme_parse_bdf(const char *bdf, unsigned int *domain, unsigned int *bus,
                           unsigned int *slot, unsigned int *func) {
-    if (sscanf(bdf, "%x:%x:%x.%x", domain, bus, slot, func) == 4) {
-        return 0;
+    int end = 0;
+
+    if (sscanf(bdf, "%x:%x:%x.%x%n", domain, bus, slot, func, &end) != 4) {
+        *domain = 0;
+        end = 0;
+        if (sscanf(bdf, "%x:%x.%x%n", bus, slot, func, &end) != 3) {
+            return -EINVAL;
+        }
     }
-    *domain = 0;
-    if (sscanf(bdf, "%x:%x.%x", bus, slot, func) == 3) {
-        return 0;
+    if (bdf[end] != '\0' || *domain > 0xffff || *bus > 0xff || *slot > 0x1f || *func > 7) {
+        return -EINVAL;
     }
-    pr_err("invalid NVMe BDF: '%s'\n", bdf);
-    return -EINVAL;
+    return 0;
 }
 
 /* Rewrite a BDF as dddd:bb:ss.f */
@@ -261,6 +252,84 @@ static int nvme_canon_bdf(char *bdf, size_t len) {
     }
     snprintf(bdf, len, "%04x:%02x:%02x.%x", domain, bus, slot, func);
     return 0;
+}
+
+/*
+ * SSDs that HOST-attached NVMe may claim (module parameter nvme_allow): BDFs
+ * separated by ',', '+' or a space (hdev turns commas into spaces), empty by default.
+ * Changing it needs CAP_SYS_ADMIN; allocations already made are kept.
+ */
+#define NVME_ALLOW_MAX  16
+
+static char nvme_allow_bdf[NVME_ALLOW_MAX][16];
+static int nvme_allow_n;
+static DEFINE_MUTEX(nvme_allow_lock);
+
+static int nvme_allow_set(const char *val, const struct kernel_param *kp) {
+    char list[NVME_ALLOW_MAX][16];
+    char *copy, *p, *tok;
+    int n = 0, ret = 0;
+
+    if (!capable(CAP_SYS_ADMIN)) {
+        return -EPERM;
+    }
+    copy = kstrdup(val, GFP_KERNEL);
+    if (!copy) {
+        return -ENOMEM;
+    }
+    p = strim(copy);
+    while ((tok = strsep(&p, ",+ ")) != NULL) {
+        if (*tok == '\0') {
+            continue;
+        }
+        if (n == NVME_ALLOW_MAX || strscpy(list[n], tok, sizeof(list[n])) < 0 ||
+            nvme_canon_bdf(list[n], sizeof(list[n]))) {
+            ret = -EINVAL;
+            break;
+        }
+        n++;
+    }
+    kfree(copy);
+    if (ret) {
+        return ret;
+    }
+
+    mutex_lock(&nvme_allow_lock);
+    memcpy(nvme_allow_bdf, list, sizeof(list));
+    nvme_allow_n = n;
+    mutex_unlock(&nvme_allow_lock);
+    return 0;
+}
+
+static int nvme_allow_get(char *buf, const struct kernel_param *kp) {
+    int i, len = 0;
+
+    mutex_lock(&nvme_allow_lock);
+    for (i = 0; i < nvme_allow_n; i++) {
+        len += scnprintf(buf + len, PAGE_SIZE - len, "%s%s", i ? "," : "", nvme_allow_bdf[i]);
+    }
+    mutex_unlock(&nvme_allow_lock);
+    len += scnprintf(buf + len, PAGE_SIZE - len, "\n");
+    return len;
+}
+
+static const struct kernel_param_ops nvme_allow_ops = {
+    .set = nvme_allow_set,
+    .get = nvme_allow_get,
+};
+module_param_cb(nvme_allow, &nvme_allow_ops, NULL, 0644);
+MODULE_PARM_DESC(nvme_allow, "BDFs of the SSDs that HOST-attached NVMe may claim, separated by ',', '+' or a space");
+
+static bool nvme_bdf_allowed(const char *bdf) {
+    bool allowed = false;
+    int i;
+
+    mutex_lock(&nvme_allow_lock);
+    for (i = 0; i < nvme_allow_n && !allowed; i++) {
+        allowed = strcmp(nvme_allow_bdf[i], bdf) == 0;
+    }
+    mutex_unlock(&nvme_allow_lock);
+    return allowed;
 }
 
 static int nvme_open_pci(struct nvme_dev_ctx *ctx, const char *bdf) {
@@ -308,7 +377,6 @@ static int nvme_open_pci(struct nvme_dev_ctx *ctx, const char *bdf) {
     dbg_info("vendor ID after PM resume: 0x%04x\n", vendor);
     if (vendor == 0xFFFF) {
         pr_err("nvme_open_pci: device not reachable (vendor=0xFFFF, PCIe link down)\n");
-        pr_err("nvme_open_pci: try: echo 1 > /sys/bus/pci/devices/%s/remove && echo 1 > /sys/bus/pci/rescan\n", bdf);
         pm_runtime_put(&pdev->dev);
         pci_dev_put(pdev);
         return -ENODEV;
@@ -332,6 +400,7 @@ static int nvme_open_pci(struct nvme_dev_ctx *ctx, const char *bdf) {
         return ret;
     }
 
+    ctx->pdev = pdev;
     pci_set_master(pdev);
     /* Admin queue is polled, no INTx */
     pci_intx(pdev, 0);
@@ -350,10 +419,7 @@ static int nvme_open_pci(struct nvme_dev_ctx *ctx, const char *bdf) {
         ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
         if (ret) {
             pr_err("nvme_open_pci: dma_set_mask failed\n");
-            pci_release_mem_regions(pdev);
-            pci_disable_device(pdev);
-            pm_runtime_put(&pdev->dev);
-            pci_dev_put(pdev);
+            nvme_close_pci(ctx);
             return ret;
         }
     }
@@ -363,13 +429,9 @@ static int nvme_open_pci(struct nvme_dev_ctx *ctx, const char *bdf) {
     ctx->bar0 = pci_iomap(pdev, 0, ctx->bar0_size);
     if (!ctx->bar0) {
         pr_err("nvme_open_pci: pci_iomap failed\n");
-        pci_release_mem_regions(pdev);
-        pci_disable_device(pdev);
-        pm_runtime_put(&pdev->dev);
-        pci_dev_put(pdev);
+        nvme_close_pci(ctx);
         return -ENOMEM;
     }
-    ctx->pdev = pdev;
 
     cap = readq(ctx->bar0 + NVME_REG_CAP);
     ctx->db_stride = 4 << ((cap >> 32) & 0xF);
@@ -506,7 +568,7 @@ static int nvme_enable_controller(struct nvme_dev_ctx *ctx) {
         writel(0, ctx->bar0 + NVME_REG_CC);
         ret = nvme_wait_ready(ctx, false, NVME_CTRL_TIMEOUT_MS);
         if (ret) {
-            pr_warn("nvme_enable: disable timed out, attempting subsystem reset\n");
+            pr_warn("nvme_enable: disable timed out, writing CC=0 again\n");
             writel(0, ctx->bar0 + NVME_REG_CC);
             msleep(500);
         }
@@ -615,7 +677,7 @@ static int nvme_identify(struct nvme_dev_ctx *ctx, uint32_t nsid) {
     uint32_t sqe[16] = {0};
     uint8_t *bytes;
     uint64_t *qwords;
-    uint8_t flbas, lbads, mdts_pow;
+    uint8_t flbas, lbads;
     uint32_t *lbaf_p;
     int ret;
 
@@ -636,8 +698,7 @@ static int nvme_identify(struct nvme_dev_ctx *ctx, uint32_t nsid) {
     }
 
     bytes    = (uint8_t *)buf;
-    mdts_pow = bytes[77];
-    ctx->mdts = mdts_pow ? ((1U << mdts_pow) * 4096) : 0;
+    ctx->mdts = nvme_mdts_bytes(bytes[77], 0); /* CAP.MPSMIN is 0 */
     dbg_info("identify ctrl: MDTS=%u bytes\n", ctx->mdts);
 
     /* Identify Namespace (CNS=0) */
@@ -805,14 +866,14 @@ static void nvme_revoke_permission(volatile struct nvme_fpga_cnfg_regs *cnfg,
 static int pl_nvme_read_discovery(volatile struct nvme_fpga_cnfg_regs *cnfg,
                                   struct pl_nvme_discovery_params *params) {
     unsigned long deadline;
-    uint64_t status, value, mdts_cap;
-    uint32_t mdts_shift;
+    uint64_t status, mdts_cap;
 
     deadline = jiffies + msecs_to_jiffies(PL_NVME_SETUP_TIMEOUT_MS);
     for (;;) {
         status = readq((const volatile void __iomem *)&cnfg->pl_status);
 
         if (status & PL_NVME_STATUS_ERROR) {
+            /* Codes of nvme_pl_setup_fsm, or 0x80 + code of nvme_pl_enum_fsm */
             pr_err("PL NVMe setup failed (error code 0x%02llx)\n",
                    (status & PL_NVME_STATUS_ERROR_CODE_MASK) >>
                    PL_NVME_STATUS_ERROR_CODE_SHIFT);
@@ -828,49 +889,19 @@ static int pl_nvme_read_discovery(volatile struct nvme_fpga_cnfg_regs *cnfg,
         usleep_range(1000, 2000);
     }
 
-    value = readq((const volatile void __iomem *)&cnfg->pl_nsid);
-    if (value > U32_MAX) {
-        pr_err("PL NVMe reported an invalid NSID value 0x%llx\n", value);
-        return -EINVAL;
-    }
-    params->nsid = (uint32_t)value;
-
-    value = readq((const volatile void __iomem *)&cnfg->pl_lba_bytes);
-    if (value > U32_MAX) {
-        pr_err("PL NVMe reported an invalid LBA byte count 0x%llx\n", value);
-        return -EINVAL;
-    }
-    params->lba_size = (uint32_t)value;
-    params->nsze = readq((const volatile void __iomem *)&cnfg->pl_nsze);
+    params->nsid     = (uint32_t)readq((const volatile void __iomem *)&cnfg->pl_nsid);
+    params->lba_size = (uint32_t)readq((const volatile void __iomem *)&cnfg->pl_lba_bytes);
+    params->nsze     = readq((const volatile void __iomem *)&cnfg->pl_nsze);
 
     mdts_cap = readq((const volatile void __iomem *)&cnfg->pl_mdts_cap);
-    value = mdts_cap & PL_NVME_MDTS_MASK;
-    if (value == 0) {
-        params->mdts = 0; /* NVMe: zero means no MDTS limit is reported. */
-    } else {
-        mdts_shift = 12 +
-                     ((mdts_cap & PL_NVME_MPSMIN_MASK) >> PL_NVME_MPSMIN_SHIFT) +
-                     value;
-        if (mdts_shift >= 32) {
-            pr_err("PL NVMe MDTS does not fit the 32-bit driver ABI (shift=%u)\n",
-                   mdts_shift);
-            return -ERANGE;
-        }
-        params->mdts = 1U << mdts_shift;
-    }
+    params->mdts = nvme_mdts_bytes(mdts_cap & PL_NVME_MDTS_MASK,
+                                   (mdts_cap & PL_NVME_MPSMIN_MASK) >> PL_NVME_MPSMIN_SHIFT);
 
     /* Confirm setup remained valid while the multi-register snapshot was read. */
     status = readq((const volatile void __iomem *)&cnfg->pl_status);
     if (!(status & PL_NVME_STATUS_READY) || (status & PL_NVME_STATUS_ERROR)) {
         pr_err("PL NVMe setup status changed while reading discovery data\n");
         return -EAGAIN;
-    }
-
-    if (params->nsid == 0 || params->nsid > NVME_MAX_NSID || params->nsze == 0 ||
-        params->lba_size == 0 || (params->lba_size & (params->lba_size - 1)) != 0) {
-        pr_err("PL NVMe reported invalid geometry: nsid=%u lba_size=%u nsze=%llu\n",
-               params->nsid, params->lba_size, params->nsze);
-        return -EINVAL;
     }
 
     return 0;
@@ -938,6 +969,7 @@ void nvme_mgr_free(struct bus_driver_data *bd_data) {
             if (nvme_disable_controller(&ds->ctx)) {
                 pr_warn("nvme_mgr_free: dev_id=%u did not acknowledge disable\n", ds->dev_id);
             }
+            /* Bus mastering is off before the queues are freed, also after a disable timeout */
             pci_clear_master(ds->ctx.pdev);
             nvme_destroy_admin_queue(&ds->ctx);
             if (ds->ctx.iova_size && ds->ctx.pdev) {
@@ -1014,25 +1046,14 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
         }
 
         memset(ds, 0, sizeof(*ds));
-        ds->dev_id          = pl_nvme_topology.dev_id;
+        ds->dev_id          = PL_NVME_DEV_ID;
         ds->nsid            = discovery.nsid;
-        ds->io_qid          = pl_nvme_topology.io_qid;
         ds->ctx.nsid        = discovery.nsid;
         ds->ctx.lba_size    = discovery.lba_size;
         ds->ctx.nsze        = discovery.nsze;
         ds->ctx.mdts        = discovery.mdts;
-        ds->ctx.db_iova     = pl_nvme_topology.controller_bar_base;
-        ds->ctx.db_stride   = pl_nvme_topology.doorbell_stride;
         ds->ctx.initialized = true;
         mutex_init(&ds->ctx.lock);
-
-        /*
-         * The PL attachment supplies its SSD-visible card and PRP addresses directly,
-         * so FPGA_BAR_BASE is unused for PL requests. Device information and
-         * queue reset still use the common nvme_top configuration table.
-         */
-        nvme_write_device_info(cnfg, ds, 0);
-
         ds->active = true;
         mgr->num_devices = 1;
 
@@ -1040,7 +1061,7 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
                  ds->dev_id, ds->ctx.nsid, ds->ctx.lba_size,
                  ds->ctx.nsze, ds->ctx.mdts);
     } else {
-        ds = &mgr->devices[pl_nvme_topology.dev_id];
+        ds = &mgr->devices[PL_NVME_DEV_ID];
         if (!ds->active) {
             mutex_unlock(&mgr->lock);
             req->result = -ENODEV;
@@ -1063,9 +1084,16 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
         return -EBUSY;
     }
 
+    /* lba_size is not zero: nvme_pl_setup_fsm reports ready only with a valid LBA format */
     lba_count = req->size / ds->ctx.lba_size;
-    if (lba_count == 0) {
-        lba_count = ds->ctx.nsze;
+    if (req->size == 0) {
+        lba_count = ds->ctx.nsze; /* size=0 -> whole namespace */
+    } else if (lba_count == 0) {
+        pr_err("vfpga_nvme_init_pl: size %llu is smaller than one LBA (%u bytes)\n",
+               req->size, ds->ctx.lba_size);
+        mutex_unlock(&mgr->lock);
+        req->result = -EINVAL;
+        return -EINVAL;
     }
 
     ret = nvme_find_free_lba(mgr, ds->dev_id, ds->ctx.nsze, lba_count, &lba_offset);
@@ -1091,9 +1119,8 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
     req->nsze              = ds->ctx.nsze;
     req->lba_offset        = lba_offset;
     req->lba_count         = lba_count;
-    req->sq_doorbell_addr  = ds->ctx.db_iova + NVME_REG_DOORBELL
-                             + (2 * ds->io_qid * ds->ctx.db_stride);
-    req->cq_doorbell_addr  = req->sq_doorbell_addr + ds->ctx.db_stride;
+    req->sq_doorbell_addr  = 0;  /* formed by the FPGA */
+    req->cq_doorbell_addr  = 0;
     req->mdts              = ds->ctx.mdts;
     req->queue_depth       = bd->nvme_queue_depth;
 
@@ -1118,8 +1145,8 @@ static long vfpga_nvme_is_registered_pl(struct vfpga_dev *device,
     }
 
     mutex_lock(&mgr->lock);
-    ds = &mgr->devices[pl_nvme_topology.dev_id];
-    alloc = &mgr->region_allocs[region_id][pl_nvme_topology.dev_id];
+    ds = &mgr->devices[PL_NVME_DEV_ID];
+    alloc = &mgr->region_allocs[region_id][PL_NVME_DEV_ID];
     if (mgr->num_devices == 0 || !ds->active || (req->nsid != 0 && req->nsid != ds->nsid) ||
         !alloc->active) {
         /* Not registered to this region */
@@ -1135,9 +1162,8 @@ static long vfpga_nvme_is_registered_pl(struct vfpga_dev *device,
     req->nsze             = ds->ctx.nsze;
     req->lba_offset       = alloc->lba_offset;
     req->lba_count        = alloc->lba_count;
-    req->sq_doorbell_addr = ds->ctx.db_iova + NVME_REG_DOORBELL
-                            + (2 * ds->io_qid * ds->ctx.db_stride);
-    req->cq_doorbell_addr = req->sq_doorbell_addr + ds->ctx.db_stride;
+    req->sq_doorbell_addr = 0;  /* formed by the FPGA */
+    req->cq_doorbell_addr = 0;
     req->mdts             = ds->ctx.mdts;
     req->queue_depth      = device->bd_data->nvme_queue_depth;
     mutex_unlock(&mgr->lock);
@@ -1186,6 +1212,11 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
         req->result = -EINVAL;
         return -EINVAL;
     }
+    if (!nvme_bdf_allowed(req->bdf)) {
+        pr_err("vfpga_nvme_init: %s is not in the nvme_allow module parameter\n", req->bdf);
+        req->result = -EPERM;
+        return -EPERM;
+    }
     if (req->nsid == 0 || req->nsid > NVME_MAX_NSID) {
         pr_err("vfpga_nvme_init: nsid %u not supported (1..%u)\n", req->nsid, NVME_MAX_NSID);
         req->result = -EINVAL;
@@ -1195,7 +1226,14 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
     mutex_lock(&mgr->lock);
 
     /* 1. Find or create the device */
-    ds = nvme_find_device(mgr, req->bdf, req->nsid);
+    ds = nvme_find_device(mgr, req->bdf);
+    if (ds && ds->nsid != req->nsid) {
+        pr_err("vfpga_nvme_init: %s is claimed with namespace %u (one namespace per SSD)\n",
+               req->bdf, ds->nsid);
+        mutex_unlock(&mgr->lock);
+        req->result = -EOPNOTSUPP;
+        return -EOPNOTSUPP;
+    }
     if (ds) {
         dbg_info("reusing dev_id=%u for bdf=%s\n", ds->dev_id, req->bdf);
     } else {
@@ -1215,8 +1253,7 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
 
         memset(ds, 0, sizeof(*ds));
         ds->dev_id      = mgr->num_devices;
-        strncpy(ds->bdf, req->bdf, sizeof(ds->bdf) - 1);
-        ds->bdf[sizeof(ds->bdf) - 1] = '\0';
+        strscpy(ds->bdf, req->bdf, sizeof(ds->bdf));
         ds->nsid          = req->nsid;
         ds->io_qid        = 1;
 
@@ -1264,9 +1301,16 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
         ds->ctx.db_iova = dma_map_resource(&bd->pci_dev->dev, ds->ctx.bar0_phys,
                                            ds->ctx.db_iova_size, DMA_BIDIRECTIONAL, 0);
         if (dma_mapping_error(&bd->pci_dev->dev, ds->ctx.db_iova)) {
-            pr_warn("vfpga_nvme_init: SSD doorbell BAR P2P map failed; falling back to raw PA\n");
-            ds->ctx.db_iova      = ds->ctx.bar0_phys;
-            ds->ctx.db_iova_size = 0;
+            pr_err("vfpga_nvme_init: dma_map_resource failed for the SSD doorbell BAR\n");
+            ret = -ENOMEM;
+            goto err_io;
+        }
+        /* The FPGA writes the doorbell with a DMA request; its address has TLB_PADDR_RANGE bits */
+        if ((ds->ctx.db_iova + ds->ctx.db_iova_size - 1) >> TLB_PADDR_RANGE) {
+            pr_err("vfpga_nvme_init: SSD doorbell address 0x%llx does not fit %d bits\n",
+                   (uint64_t)ds->ctx.db_iova, TLB_PADDR_RANGE);
+            ret = -ERANGE;
+            goto err_db;
         }
 
         /* Push device info to FPGA; the FPGA stamps this base into PRP entries,
@@ -1333,6 +1377,9 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
     mutex_unlock(&mgr->lock);
     return 0;
 
+err_db:
+    dma_unmap_resource(&bd->pci_dev->dev, ds->ctx.db_iova, ds->ctx.db_iova_size,
+                       DMA_BIDIRECTIONAL, 0);
 err_io:
 err_identify:
 err_enable:
@@ -1357,13 +1404,13 @@ err_pci:
 }
 
 /* ============================================================
- * IOCTL: revoke this region's permissions and free its LBA ranges
+ * IOCTL: revoke this region's permission on one device and free its LBA range.
+ * Allocations belong to the vFPGA, so any process that opened it may close them.
  * ============================================================ */
 long vfpga_nvme_close(struct vfpga_dev *device, uint32_t dev_id) {
     struct bus_driver_data *bd;
     struct nvme_manager *mgr;
     int region_id;
-    int i;
 
     if (!device) {
         return -EINVAL;
@@ -1377,20 +1424,12 @@ long vfpga_nvme_close(struct vfpga_dev *device, uint32_t dev_id) {
     if (!mgr) {
         return -ENODEV;
     }
-    if (region_id < 0 || region_id >= MAX_N_REGIONS) {
+    if (region_id < 0 || region_id >= MAX_N_REGIONS || dev_id >= MAX_NVME_DEVICES) {
         return -EINVAL;
     }
 
     mutex_lock(&mgr->lock);
-    if (dev_id < MAX_NVME_DEVICES) {
-        /* Release allocations for the specified device only */
-        nvme_release_alloc(bd->nvme_cnfg_regs, mgr, region_id, dev_id);
-    } else {
-        /* dev_id out of range: release every allocation for this region */
-        for (i = 0; i < MAX_NVME_DEVICES; i++) {
-            nvme_release_alloc(bd->nvme_cnfg_regs, mgr, region_id, i);
-        }
-    }
+    nvme_release_alloc(bd->nvme_cnfg_regs, mgr, region_id, dev_id);
     mutex_unlock(&mgr->lock);
 
     dbg_info("cleared allocations for region %d, dev_id=%u\n", region_id, dev_id);
@@ -1432,8 +1471,8 @@ long vfpga_nvme_is_registered(struct vfpga_dev *device, struct nvme_init_ioctl *
     nvme_canon_bdf(req->bdf, sizeof(req->bdf));
 
     mutex_lock(&mgr->lock);
-    ds = nvme_find_device(mgr, req->bdf, req->nsid);
-    alloc = ds ? &mgr->region_allocs[region_id][ds->dev_id] : NULL;
+    ds = nvme_find_device(mgr, req->bdf);
+    alloc = (ds && ds->nsid == req->nsid) ? &mgr->region_allocs[region_id][ds->dev_id] : NULL;
     if (alloc && alloc->active) {
         req->result           = 0;
         req->dev_id           = ds->dev_id;

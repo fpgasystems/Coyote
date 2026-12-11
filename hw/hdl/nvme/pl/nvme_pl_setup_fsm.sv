@@ -27,7 +27,7 @@
 `timescale 1ns/1ps
 
 // -----------------------------------------------------------------------------
-// nvme_setup_fsm
+// nvme_pl_setup_fsm
 // -----------------------------------------------------------------------------
 // Processor-free NVMe controller/queue initialization sequencer.
 //
@@ -50,7 +50,8 @@
 //
 // Non-destructive discovery is mandatory.  Identify Controller, Active
 // Namespace List, and Identify Namespace reuse one DMA page.  The first
-// active NSID is the namespace used.
+// active NSID is the namespace used.  It must fit NVME_NSID_BITS and its LBA size
+// NVME_LBAF_BITS (log2), as nvme_top stores them (512 B to 32 KiB LBAs).
 // -----------------------------------------------------------------------------
 module nvme_pl_setup_fsm #(
     // Values and their meaning: nvme_pl_top_wrapper.v
@@ -187,6 +188,7 @@ module nvme_pl_setup_fsm #(
     localparam logic [7:0] ERR_DISC_NSID_MISSING = 8'h51;
     localparam logic [7:0] ERR_DISC_NS_INVALID   = 8'h52;
     localparam logic [7:0] ERR_DISC_LBA_INVALID  = 8'h53;
+    localparam logic [7:0] ERR_DISC_NSID_RANGE   = 8'h54;
 
     typedef enum logic [3:0] {
         CMD_NONE             = 4'h0,
@@ -299,7 +301,7 @@ module nvme_pl_setup_fsm #(
         ({2'd0, discovered_lba_format_index} <= discovered_nlbaf);
     wire selected_lbads_valid =
         (selected_lba_format[23:16] >= 8'd9) &&
-        (selected_lba_format[23:16] < 8'd32);
+        (selected_lba_format[23:16] < 8'(1 << lynxTypes::NVME_LBAF_BITS));
     wire [31:0] selected_lba_bytes_value = selected_lbads_valid ?
         (32'd1 << selected_lba_format[23:16]) : 32'd0;
     wire namespace_capacity_valid =
@@ -665,10 +667,7 @@ module nvme_pl_setup_fsm #(
                     end
 
                     ST_RDY0_CHECK: begin
-                        if (mmio_read32_data[1]) begin
-                            error_code <= ERR_CSTS_CFS;
-                            state      <= ST_ERROR;
-                        end else if (!mmio_read32_data[0]) begin
+                        if (!mmio_read32_data[0]) begin
                             ready_poll_count <= 32'd0;
                             clear_word_index <= '0;
                             state <= ST_CLEAR_RAM;
@@ -776,6 +775,10 @@ module nvme_pl_setup_fsm #(
                                     discovery_done <= 1'b1;
                                     error_code <= ERR_DISC_NSID_MISSING;
                                     state <= ST_ERROR;
+                                end else if (ram_rdata[31:0] >= (32'd1 << lynxTypes::NVME_NSID_BITS)) begin
+                                    discovery_done <= 1'b1;
+                                    error_code <= ERR_DISC_NSID_RANGE;
+                                    state <= ST_ERROR;
                                 end else begin
                                     namespace_list_valid <= 1'b1;
                                     state <= ST_PREP_IDENTIFY_NS;
@@ -829,8 +832,10 @@ module nvme_pl_setup_fsm #(
                         if (!namespace_capacity_valid) begin
                             error_code <= ERR_DISC_NS_INVALID;
                             state <= ST_ERROR;
+                        // Namespaces with metadata are not supported (no MPTR, LBAs are not extended)
                         end else if (!selected_lba_format_index_valid ||
-                                     !selected_lbads_valid) begin
+                                     !selected_lbads_valid ||
+                                     (selected_lba_format[15:0] != 16'd0)) begin
                             error_code <= ERR_DISC_LBA_INVALID;
                             state <= ST_ERROR;
                         end else begin
@@ -1034,6 +1039,6 @@ module nvme_pl_setup_fsm #(
          ((KNOWN_CAP[15:0] + 1) < IO_QUEUE_DEPTH) ||
          (KNOWN_CAP[35:32] != 4'd0) ||
          (KNOWN_CAP[51:48] != 4'd0) || !KNOWN_CAP[37]))
-        $error("nvme_pl_setup_fsm: KNOWN_CAP does not meet the CAP assumptions");
+        $error("nvme_pl_setup_fsm: NVME_PL_KNOWN_CAP shows an unsupported SSD. The setup assumes queues of at least NVME_QUEUE_DEPTH and 64 entries, a 4-byte doorbell stride, 4-KiB memory pages and the NVM command set.");
 
 endmodule

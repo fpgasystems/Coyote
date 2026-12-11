@@ -38,7 +38,7 @@ import lynxTypes::*;
  */
 module nvme_prp_ctrl #(
     parameter integer NVME_QUEUE_BITS  = lynxTypes::NVME_QUEUE_BITS,
-    parameter integer PRP_ADDR_BITS    = lynxTypes::PRP_ADDR_BITS,
+    parameter integer NVME_PRP_ADDR_BITS    = lynxTypes::NVME_PRP_ADDR_BITS,
     parameter integer N_NVME_BITS      = lynxTypes::N_NVME_BITS,
     parameter integer NVME_NUM_DEVICES = lynxTypes::NVME_NUM_DEVICES
 )(
@@ -52,9 +52,9 @@ module nvme_prp_ctrl #(
 
     // Derived Parameters
     // Internal BRAM address: {dev_id, queue_idx, prp_entry}
-    localparam integer unsigned ADDR_BITS = N_NVME_BITS + NVME_QUEUE_BITS + PRP_ADDR_BITS;
+    localparam integer unsigned ADDR_BITS = N_NVME_BITS + NVME_QUEUE_BITS + NVME_PRP_ADDR_BITS;
     // RAM depth
-    localparam integer unsigned RAM_BITS  = NVME_QUEUE_BITS + PRP_ADDR_BITS + ((NVME_NUM_DEVICES > 1) ? $clog2(NVME_NUM_DEVICES) : 0);
+    localparam integer unsigned RAM_BITS  = NVME_QUEUE_BITS + NVME_PRP_ADDR_BITS + ((NVME_NUM_DEVICES > 1) ? $clog2(NVME_NUM_DEVICES) : 0);
 
     // AXI BRAM Controller (DATA_WIDTH=64) outputs byte addresses
     // Each AXI word = 8 bytes → byte offset bits = log2(8) = 3
@@ -62,7 +62,7 @@ module nvme_prp_ctrl #(
     localparam integer unsigned BRAM_BYTE_BITS  = $clog2(PRP_DATA_BYTES);         // = 3
 
     // External: NVMe spec requires PRP list to be 4KB page-aligned
-    // Each CID owns one 4KB page in BAR space, but only PRP_ADDR_BITS entries are stored.
+    // Each CID owns one 4KB page in BAR space, but only NVME_PRP_ADDR_BITS entries are stored.
     // Each device owns a fixed 1MB stride (256 pages) whatever the configured depth.
     localparam integer unsigned EXT_PAGE_BITS   = 12;                             // 4KB page
     localparam integer unsigned EXT_DEV_STRIDE_BITS = 8 + EXT_PAGE_BITS;          // 1MB per device
@@ -142,7 +142,7 @@ module nvme_prp_ctrl #(
         clean = addr[EXT_ADDR_WIDTH-1:0];
         return {clean[EXT_DEV_STRIDE_BITS +: N_NVME_BITS],
                 clean[EXT_PAGE_BITS +: NVME_QUEUE_BITS],
-                clean[PRP_ADDR_BITS+BRAM_BYTE_BITS-1:0]};
+                clean[NVME_PRP_ADDR_BITS+BRAM_BYTE_BITS-1:0]};
     endfunction
 
 `ifndef SYNTHESIS

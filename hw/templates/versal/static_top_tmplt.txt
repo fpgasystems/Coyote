@@ -80,11 +80,6 @@ module static_top (
     AXI4 axi_main_int ();
     logic [AXI_ADDR_BITS-1:0] lsb_araddr;
     logic [AXI_ADDR_BITS-1:0] lsb_awaddr;
-{% if cnfg.nvme_card_window and cnfg.pcie_gen == 5 %}
-    // BAR4 from the CPM PL AXI master
-    AXI4 #(.AXI4_ID_BITS(16)) axi_main_cpm ();
-    AXI4 axi_main_noc ();
-{% endif %}
 
     // AXI data streams
     AXI4S axis_dyn_out_int [N_HCHAN] ();
@@ -245,83 +240,6 @@ module static_top (
         .axi_cnfg_wstrb(axi_cnfg.wstrb),
         .axi_cnfg_wvalid(axi_cnfg.wvalid),
 
-{% if cnfg.nvme_card_window and cnfg.pcie_gen == 5 %}
-        // Shell configuration & control (unused)
-        .axi_main_araddr(axi_main_noc.araddr),
-        .axi_main_arburst(axi_main_noc.arburst),
-        .axi_main_arcache(axi_main_noc.arcache),
-        .axi_main_arlen(axi_main_noc.arlen),
-        .axi_main_arlock(axi_main_noc.arlock),
-        .axi_main_arprot(axi_main_noc.arprot),
-        .axi_main_arready(axi_main_noc.arready),
-        .axi_main_arsize(axi_main_noc.arsize),
-        .axi_main_arvalid(axi_main_noc.arvalid),
-        .axi_main_awaddr(axi_main_noc.awaddr),
-        .axi_main_awburst(axi_main_noc.awburst),
-        .axi_main_awcache(axi_main_noc.awcache),
-        .axi_main_awlen(axi_main_noc.awlen),
-        .axi_main_awlock(axi_main_noc.awlock),
-        .axi_main_awprot(axi_main_noc.awprot),
-        .axi_main_awready(axi_main_noc.awready),
-        .axi_main_awsize(axi_main_noc.awsize),
-        .axi_main_awvalid(axi_main_noc.awvalid),
-        .axi_main_bready(axi_main_noc.bready),
-        .axi_main_bresp(axi_main_noc.bresp),
-        .axi_main_bvalid(axi_main_noc.bvalid),
-        .axi_main_rdata(axi_main_noc.rdata),
-        .axi_main_rlast(axi_main_noc.rlast),
-        .axi_main_rready(axi_main_noc.rready),
-        .axi_main_rresp(axi_main_noc.rresp),
-        .axi_main_rvalid(axi_main_noc.rvalid),
-        .axi_main_wdata(axi_main_noc.wdata),
-        .axi_main_wlast(axi_main_noc.wlast),
-        .axi_main_wready(axi_main_noc.wready),
-        .axi_main_wstrb(axi_main_noc.wstrb),
-        .axi_main_wvalid(axi_main_noc.wvalid),
-
-        // Shell configuration & control (CPM PL AXI)
-        .axi_main_cpm_araddr(lsb_araddr),
-        .axi_main_cpm_arburst(axi_main_cpm.arburst),
-        .axi_main_cpm_arcache(axi_main_cpm.arcache),
-        .axi_main_cpm_arid(axi_main_cpm.arid),
-        .axi_main_cpm_arlen(axi_main_cpm.arlen),
-        .axi_main_cpm_arlock(axi_main_cpm.arlock),
-        .axi_main_cpm_arprot(axi_main_cpm.arprot),
-        .axi_main_cpm_arqos(axi_main_cpm.arqos),
-        .axi_main_cpm_arready(axi_main_cpm.arready),
-        .axi_main_cpm_arregion(axi_main_cpm.arregion),
-        .axi_main_cpm_arsize(axi_main_cpm.arsize),
-        .axi_main_cpm_arvalid(axi_main_cpm.arvalid),
-        .axi_main_cpm_awaddr(lsb_awaddr),
-        .axi_main_cpm_awburst(axi_main_cpm.awburst),
-        .axi_main_cpm_awcache(axi_main_cpm.awcache),
-        .axi_main_cpm_awid(axi_main_cpm.awid),
-        .axi_main_cpm_awlen(axi_main_cpm.awlen),
-        .axi_main_cpm_awlock(axi_main_cpm.awlock),
-        .axi_main_cpm_awprot(axi_main_cpm.awprot),
-        .axi_main_cpm_awqos(axi_main_cpm.awqos),
-        .axi_main_cpm_awready(axi_main_cpm.awready),
-        .axi_main_cpm_awregion(axi_main_cpm.awregion),
-        .axi_main_cpm_awsize(axi_main_cpm.awsize),
-        .axi_main_cpm_awvalid(axi_main_cpm.awvalid),
-        .axi_main_cpm_bid(axi_main_cpm.bid),
-        .axi_main_cpm_bready(axi_main_cpm.bready),
-        .axi_main_cpm_bresp(axi_main_cpm.bresp),
-        .axi_main_cpm_bvalid(axi_main_cpm.bvalid),
-        .axi_main_cpm_rdata(axi_main_cpm.rdata),
-        .axi_main_cpm_rid(axi_main_cpm.rid),
-        .axi_main_cpm_rlast(axi_main_cpm.rlast),
-        .axi_main_cpm_rready(axi_main_cpm.rready),
-        .axi_main_cpm_rresp(axi_main_cpm.rresp),
-        .axi_main_cpm_rvalid(axi_main_cpm.rvalid),
-        .axi_main_cpm_wdata(axi_main_cpm.wdata),
-        .axi_main_cpm_wlast(axi_main_cpm.wlast),
-        .axi_main_cpm_wready(axi_main_cpm.wready),
-        .axi_main_cpm_wstrb(axi_main_cpm.wstrb),
-        .axi_main_cpm_wvalid(axi_main_cpm.wvalid),
-        .axi_main_cpm_buser(1'b0),
-        .axi_main_cpm_ruser('0),
-{% else %}
         // Shell configuration & control
         .axi_main_araddr(lsb_araddr), 
         .axi_main_arburst(axi_main_int.arburst),
@@ -358,7 +276,6 @@ module static_top (
         .axi_main_wready(axi_main_int.wready),
         .axi_main_wstrb(axi_main_int.wstrb),
         .axi_main_wvalid(axi_main_int.wvalid),
-{% endif %}
 
         // AXI Debug Hub config
         .axi_debug_hub_araddr(m_axi_debug_hub.araddr), 
@@ -504,28 +421,10 @@ module static_top (
 
     // The NoC addresses are 64-bit long and start 0x201_0000_0000
     // Therefore, we keep the lower 28 bits and ignore the upper bits, as they are used for NoC routing
-{% if cnfg.nvme_card_window and cnfg.pcie_gen == 5 %}
-    // BAR4 from the CPM PL AXI master: the BAR offset is in the lower AXI_BPSS_BAR_BITS bits
-    assign axi_main_cpm.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0];
-    assign axi_main_cpm.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
-    assign axi_main_cpm.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0];
-    assign axi_main_cpm.awaddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
-
-    always_comb axi_main_noc.tie_off_s();
-
-    // Single ID
-    nvme_cpm_axi_order inst_axi_main_cpm_order (
-        .aclk(xclk),
-        .aresetn(sresetn),
-        .s_axi(axi_main_cpm),
-        .m_axi(axi_main_int)
-    );
-{% else %}
     assign axi_main_int.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_int.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
     assign axi_main_int.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_int.awaddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
-{% endif %}
 
     // ================-----------------------------------------------------------------
     // STATIC CONFIG 

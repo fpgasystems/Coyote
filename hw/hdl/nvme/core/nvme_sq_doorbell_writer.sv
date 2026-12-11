@@ -41,7 +41,7 @@ module nvme_sq_doorbell_writer #(
     input  logic        aresetn,
 
     // Input: Doorbell request from nvme_sqe_builder
-    metaIntf.s          s_sq_db_req,    // sq_db_req_t
+    metaIntf.s          s_sq_db_req,    // nvme_sq_db_req_t
 
     // Config: per-device SQ doorbell addresses
     input  logic [63:0] sq_db_addr_tbl [NVME_NUM_DEVICES],
@@ -61,7 +61,7 @@ module nvme_sq_doorbell_writer #(
     } state_t;
 
     state_t        state_C, state_N;
-    sq_db_req_t    db_req_C, db_req_N;
+    nvme_sq_db_req_t    db_req_C, db_req_N;
 
     // Combinational logic
     always_comb begin
@@ -112,7 +112,7 @@ module nvme_sq_doorbell_writer #(
             ST_SEND_DATA: begin
                 m_dma_wr_data.tvalid = 1'b1;
                 // doorbell value is 32-bit, placed in lower bits
-                m_dma_wr_data.tdata  = {'0, db_req_C.sq_tail};
+                m_dma_wr_data.tdata  = AXI_DATA_BITS'(db_req_C.sq_tail);
                 // Only first 4 bytes valid (32-bit)
                 m_dma_wr_data.tkeep  = {{(AXI_DATA_BITS/8 - 4){1'b0}}, 4'hF};
                 m_dma_wr_data.tlast  = 1'b1;

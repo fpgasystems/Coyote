@@ -72,7 +72,6 @@ module mmu_top #(
     // Bypass
 	metaIntf.s 						    s_bpss_rd_sq [N_REGIONS],
 	metaIntf.s						    s_bpss_wr_sq [N_REGIONS],
-
 `ifdef EN_NVME
     // NVMe translations
     metaIntf.s                          s_nvme_rd_sq,
@@ -178,6 +177,7 @@ end
 
 assign s_nvme_rd_sq.ready = nvme_sq_ready[s_nvme_rd_sq.data.vfid];
 
+// The PRP builder keeps one request outstanding, so at most one region responds
 always_comb begin
     m_nvme_rd_rsp.valid = |nvme_rsp_valid;
     m_nvme_rd_rsp.data  = nvme_rsp_data[0];
@@ -193,7 +193,6 @@ assign m_nvme_rd_rsp.data       = nvme_rd_rsp_arr[0].data;
 assign nvme_rd_rsp_arr[0].ready = m_nvme_rd_rsp.ready;
 `endif
 `endif
-
 metaIntf #(.STYPE(irq_pft_t)) rd_pfault_irq [N_REGIONS] (.*);
 logic [N_REGIONS-1:0][LEN_BITS-1:0] rd_pfault_rng;
 metaIntf #(.STYPE(irq_pft_t)) wr_pfault_irq [N_REGIONS] (.*);

@@ -74,6 +74,8 @@ create_hw()                           # gen_scripts() + gen_targets()
 
 Exactly one of `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` must be 1 (`NN != 1` -> fatal "Choose one build flow").
 
+**V80, for now:** `validation_checks_hw()` switches a V80 shell-flow build to the static flow, because the shipped V80 checkpoints lack the PL NVMe pins of `cyt_top`. `EN_PR=1` is then fatal on the V80. The switch sets `SCLK_F` to 333, the static clock of the shell flow, and prints a warning; a build configured with `BUILD_STATIC=1` keeps its `SCLK_F`.
+
 | Flow | Flags | What is synthesized | Static layer | Result |
 |---|---|---|---|---|
 | **Shell flow** (default) | `BUILD_SHELL=1` | shell (dynamic layer + services) + every user app (`N_CONFIG x N_REGIONS`) | linked from `STATIC_PATH` (`static_routed_locked_<dev>.dcp`, or `..._v80_gen<PCIE_GEN>.dcp`) | full image `cyt_top.*`, partial shell `shell_top.*`, (PR) vFPGA partials |

@@ -183,7 +183,10 @@ logic [AXI_ID_BITS-1:0]     wr_ctrl_id;
 logic [PTR_BITS:0]          wr_ctrl_cnt;
 logic                       aw_ctrl_ok;
 
-assign aw_ctrl_ok = (wr_ctrl_cnt == 0) || (wr_ctrl_id == s_axi.awid);
+// Ctrl writes wait for the card writes before them, so a completion entry never overtakes its data
+logic [PTR_BITS:0]          wr_card_cnt;
+
+assign aw_ctrl_ok = ((wr_ctrl_cnt == 0) || (wr_ctrl_id == s_axi.awid)) && (wr_card_cnt == 0);
 
 assign aw_full     = (w_cnt == N_OUTSTANDING) || (b_cnt == N_OUTSTANDING);
 assign w_empty     = (w_cnt == 0);
@@ -268,11 +271,13 @@ end
 always_ff @(posedge aclk) begin
     if (!aresetn) begin
         wr_ctrl_cnt <= '0;
+        wr_card_cnt <= '0;
     end
     else begin
         if (aw_fire && !aw_card)
             wr_ctrl_id <= s_axi.awid;
         wr_ctrl_cnt <= wr_ctrl_cnt + (aw_fire && !aw_card) - (m_axi_ctrl.bvalid && m_axi_ctrl.bready);
+        wr_card_cnt <= wr_card_cnt + (aw_fire && aw_card) - (m_axi_card.bvalid && m_axi_card.bready);
     end
 end
 

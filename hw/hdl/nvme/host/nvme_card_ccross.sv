@@ -46,7 +46,6 @@ module nvme_card_ccross (
 axi_clock_converter_nvme_card inst_ccross (
     .s_axi_aclk(xclk),
     .s_axi_aresetn(xresetn),
-    .s_axi_awid(s_axi.awid),
     .s_axi_awaddr(s_axi.awaddr),
     .s_axi_awlen(s_axi.awlen),
     .s_axi_awsize(s_axi.awsize),
@@ -54,7 +53,6 @@ axi_clock_converter_nvme_card inst_ccross (
     .s_axi_awlock(s_axi.awlock),
     .s_axi_awcache(s_axi.awcache),
     .s_axi_awprot(s_axi.awprot),
-    .s_axi_awregion(s_axi.awregion),
     .s_axi_awqos(s_axi.awqos),
     .s_axi_awvalid(s_axi.awvalid),
     .s_axi_awready(s_axi.awready),
@@ -63,11 +61,9 @@ axi_clock_converter_nvme_card inst_ccross (
     .s_axi_wlast(s_axi.wlast),
     .s_axi_wvalid(s_axi.wvalid),
     .s_axi_wready(s_axi.wready),
-    .s_axi_bid(s_axi.bid),
     .s_axi_bresp(s_axi.bresp),
     .s_axi_bvalid(s_axi.bvalid),
     .s_axi_bready(s_axi.bready),
-    .s_axi_arid(s_axi.arid),
     .s_axi_araddr(s_axi.araddr),
     .s_axi_arlen(s_axi.arlen),
     .s_axi_arsize(s_axi.arsize),
@@ -75,11 +71,9 @@ axi_clock_converter_nvme_card inst_ccross (
     .s_axi_arlock(s_axi.arlock),
     .s_axi_arcache(s_axi.arcache),
     .s_axi_arprot(s_axi.arprot),
-    .s_axi_arregion(s_axi.arregion),
     .s_axi_arqos(s_axi.arqos),
     .s_axi_arvalid(s_axi.arvalid),
     .s_axi_arready(s_axi.arready),
-    .s_axi_rid(s_axi.rid),
     .s_axi_rdata(s_axi.rdata),
     .s_axi_rresp(s_axi.rresp),
     .s_axi_rlast(s_axi.rlast),
@@ -87,7 +81,6 @@ axi_clock_converter_nvme_card inst_ccross (
     .s_axi_rready(s_axi.rready),
     .m_axi_aclk(aclk),
     .m_axi_aresetn(aresetn),
-    .m_axi_awid(m_axi.awid),
     .m_axi_awaddr(m_axi.awaddr),
     .m_axi_awlen(m_axi.awlen),
     .m_axi_awsize(m_axi.awsize),
@@ -95,7 +88,6 @@ axi_clock_converter_nvme_card inst_ccross (
     .m_axi_awlock(m_axi.awlock),
     .m_axi_awcache(m_axi.awcache),
     .m_axi_awprot(m_axi.awprot),
-    .m_axi_awregion(m_axi.awregion),
     .m_axi_awqos(m_axi.awqos),
     .m_axi_awvalid(m_axi.awvalid),
     .m_axi_awready(m_axi.awready),
@@ -104,11 +96,9 @@ axi_clock_converter_nvme_card inst_ccross (
     .m_axi_wlast(m_axi.wlast),
     .m_axi_wvalid(m_axi.wvalid),
     .m_axi_wready(m_axi.wready),
-    .m_axi_bid(m_axi.bid),
     .m_axi_bresp(m_axi.bresp),
     .m_axi_bvalid(m_axi.bvalid),
     .m_axi_bready(m_axi.bready),
-    .m_axi_arid(m_axi.arid),
     .m_axi_araddr(m_axi.araddr),
     .m_axi_arlen(m_axi.arlen),
     .m_axi_arsize(m_axi.arsize),
@@ -116,16 +106,22 @@ axi_clock_converter_nvme_card inst_ccross (
     .m_axi_arlock(m_axi.arlock),
     .m_axi_arcache(m_axi.arcache),
     .m_axi_arprot(m_axi.arprot),
-    .m_axi_arregion(m_axi.arregion),
     .m_axi_arqos(m_axi.arqos),
     .m_axi_arvalid(m_axi.arvalid),
     .m_axi_arready(m_axi.arready),
-    .m_axi_rid(m_axi.rid),
     .m_axi_rdata(m_axi.rdata),
     .m_axi_rresp(m_axi.rresp),
     .m_axi_rlast(m_axi.rlast),
     .m_axi_rvalid(m_axi.rvalid),
     .m_axi_rready(m_axi.rready)
 );
+
+// The card side has one ID and no region (nvme_card_split)
+assign m_axi.awid     = '0;
+assign m_axi.awregion = '0;
+assign m_axi.arid     = '0;
+assign m_axi.arregion = '0;
+assign s_axi.bid      = '0;
+assign s_axi.rid      = '0;
 
 endmodule

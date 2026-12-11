@@ -334,7 +334,7 @@ struct nvmeInitIoctl {
     uint64_t nsze;                          /**< Total namespace size, in LBAs */
     uint64_t lba_offset;
     uint64_t lba_count;
-    uint64_t sq_doorbell_addr;
+    uint64_t sq_doorbell_addr;              /**< SSD doorbells as the FPGA writes them; 0 for PL */
     uint64_t cq_doorbell_addr;
     uint32_t mdts;                          /**< Maximum data transfer size, bytes */
     uint32_t queue_depth;                   /**< I/O queue entries (NVME_QUEUE_DEPTH) */

@@ -154,20 +154,12 @@ proc cr_bd_design_ctrl { parentCell } {
 
   # NVMe ports
   if {$cnfg(nvme_attach_host) eq 1} {
-    set axi_nvme_prp [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_prp]
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {64} CONFIG.PROTOCOL {AXI4} \
-      CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
-      CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] $axi_nvme_prp
-
-    set axi_nvme_sq [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_sq]
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.PROTOCOL {AXI4} \
-      CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
-      CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] $axi_nvme_sq
-
-    set axi_nvme_cq [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_cq]
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {128} CONFIG.PROTOCOL {AXI4} \
-      CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
-      CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] $axi_nvme_cq
+    foreach {nvme_port nvme_width} {axi_nvme_prp 64 axi_nvme_sq 512 axi_nvme_cq 128} {
+      set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH $nvme_width CONFIG.PROTOCOL {AXI4} \
+        CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
+        CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] \
+        [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 $nvme_port]
+    }
   }
 
 ########################################################################################################

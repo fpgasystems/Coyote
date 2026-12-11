@@ -194,8 +194,8 @@ module nvme_cq_ctrl #(
         .b_en(1'b1), .b_addr(b_addr[CQ_RAM_BITS-1:0]), .b_data_out(b_data_out)
     );
 
-    // Preserve the historical last-CQE AXI debug readback layout. Full CID
-    // and SQHD are available in the expanded ILA probes below.
+    // Last-CQE debug read-back over AXI. The ILA probes below carry the full
+    // CID and SQHD.
     logic [63:0] last_cqe_data_r;
     logic [31:0] last_cqe_word;
     always_ff @(posedge aclk) begin

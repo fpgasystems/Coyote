@@ -507,7 +507,7 @@ enum coyote_nvme_attach {
 // Streaming flags, analogous to the definition in the software; HOST = 1, CARD = 0
 #define CARD_ACCESS 0
 #define HOST_ACCESS 1
-// NVMe PRP page faults (STRM_NVME_PF)
+// NVMe PRP page faults (STRM_NVME_PF, which has the code of STRM_RDMA in lynx_pkg)
 #define NVME_ACCESS 2
 
 //////////////////////////////////////////////
@@ -666,7 +666,8 @@ struct vfpga_cnfg_regs {
 /**
  * @brief NVMe FPGA config registers; see nvme_cnfg_slave.sv for more details and register layout
  * Mapped at SHELL BAR + FPGA_NVME_CNFG_OFFS (0x4000), single instance shared by all regions
- * Used to push per-device info (LBA format, doorbell address, etc) and per-region LBA permissions to the FPGA
+ * Used to push per-device info (LBA format, doorbell address, etc) and per-region LBA permissions to the FPGA;
+ * with PL-attached NVMe the FPGA writes the device info itself, and the driver writes only permissions
  */
 struct nvme_fpga_cnfg_regs {
     uint64_t fpga_bar_base;         // 0x00
@@ -1238,100 +1239,13 @@ struct reconfig_dev {
 };
 
 /**
- * @brief Per-NVMe-SSD context; abstracts a single NVMe device claimed by the Coyote driver
- *
- * The driver takes over an NVMe device not bound to any driver, sets up an admin queue
- * via DMA-coherent buffers, enables the controller, identifies the namespace and creates an
- * I/O queue whose SQ/CQ memory lives in FPGA BRAM (so the SSD DMAs SQEs and CQEs to/from FPGA).
- * One nvme_dev_ctx exists per active NVMe device (up to MAX_NVME_DEVICES).
- */
-struct nvme_dev_ctx {
-    /// Underlying PCI device claimed by the driver
-    struct pci_dev *pdev;
-
-    /// Max_Read_Request_Size before open, restored on close
-    int             readrq;
-
-    /// BAR0 (controller registers) ioremap; bar0_phys and bar0_size are kept for cleanup
-    void __iomem   *bar0;
-    uint64_t        bar0_phys;
-    size_t          bar0_size;
-
-    /// FPGA shell BAR IOVA (host DMA domain); used in PRP entries. No-op without IOMMU.
-    dma_addr_t      iova_base;
-    size_t          iova_size;
-
-    /// SSD BAR0 IOVA (FPGA DMA domain) for the outbound P2P doorbell write. No-op without IOMMU.
-    dma_addr_t      db_iova;
-    size_t          db_iova_size;
-
-    /// Admin Submission/Completion Queues (host-allocated, DMA-coherent)
-    dma_addr_t      asq_dma;
-    dma_addr_t      acq_dma;
-    void           *asq_virt;
-    void           *acq_virt;
-    uint16_t        asq_tail;
-    uint16_t        acq_head;
-    uint8_t         acq_phase;
-    uint16_t        admin_cid;
-
-    /// Doorbell stride in bytes (from NVMe CAP register)
-    uint32_t        db_stride;
-
-    /// CC.EN to CSTS.RDY timeout in ms (from CAP.TO)
-    uint32_t        cap_timeout_ms;
-
-    /// Active namespace identified during init
-    uint32_t        nsid;
-    uint32_t        lba_size;
-    uint64_t        nsze;
-    uint32_t        mdts;
-
-    bool            initialized;
-    struct mutex    lock;
-};
-
-/**
- * @brief Per-device state tracked by the NVMe manager (global, shared across regions)
- */
-struct nvme_device_state {
-    struct nvme_dev_ctx ctx;
-    uint32_t dev_id;
-    char     bdf[16];
-    uint32_t nsid;
-    uint16_t io_qid;                    /// NVMe I/O queue ID
-    uint64_t io_sq_phys;
-    uint64_t io_cq_phys;
-    bool     active;
-};
-
-/**
- * @brief Per-(region, device) LBA allocation; tracks the byte range mapped from each NVMe device into each vFPGA region
- */
-struct nvme_region_alloc {
-    uint32_t dev_id;
-    uint64_t lba_offset;
-    uint64_t lba_count;
-    bool     active;
-};
-
-/**
- * @brief Global NVMe device manager; allocated once per bus_driver_data when EN_NVME is set
- */
-struct nvme_manager {
-    struct nvme_device_state devices[MAX_NVME_DEVICES];
-    int num_devices;
-    struct nvme_region_alloc region_allocs[MAX_N_REGIONS][MAX_NVME_DEVICES];
-    struct mutex lock;
-};
-
-/**
  * @brief NVMe initialization IOCTL request/response; passed to IOCTL_NVME_INIT
  *
  * Input fields: bdf, nsid, size (requested byte range in the namespace).
  * PL-connected NVMe supports one SSD: bdf is ignored and nsid 0 selects the
  * namespace the FPGA set up (first active); the driver returns it in nsid.
- * Output fields: result, dev_id, lba_size, nsze, lba_offset, lba_count, doorbell addresses, mdts, queue_depth
+ * Output fields: result, dev_id, lba_size, nsze, lba_offset, lba_count, doorbell addresses (0 for PL),
+ * mdts, queue_depth
  * IOCTL_NVME_IS_REGISTERED: result = -ENOENT if not registered
  */
 struct nvme_init_ioctl {

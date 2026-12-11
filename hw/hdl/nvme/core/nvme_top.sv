@@ -83,13 +83,13 @@ module nvme_top (
 );
 
     // Constants
-    // Fixed 16-MiB PRP-list window (1 MiB per device) for every queue depth.
+    // Fixed 16-MiB PRP-list window (1 MiB per device) for every queue depth;
+    // the same offset as the PRP address segment in hw/bd/<arch>/cr_ctrl.tcl.
     localparam logic [63:0] PRP_OFFSET = 64'h0500_0000;
 `ifdef NVME_ATTACH_PL
-    // design_plnvme creates I/O queue 1 and currently assumes CAP.DSTRD=0, hence
-    // four-byte doorbell spacing: SQ1=BAR+0x1008 and CQ1=BAR+0x100c (the CQ
-    // head tracker adds four). Another queue ID or DSTRD needs these configurable.
-    localparam logic [63:0] PL_NVME_SQ_DB_ADDR = 64'h0000_0000_8000_1008;
+    // SQ 1 tail doorbell at SSD BAR0 + 0x1008; the CQ head tracker adds four for
+    // CQ 1. nvme_pl_setup_fsm creates this queue pair and assumes CAP.DSTRD = 0.
+    localparam logic [63:0] PL_NVME_SQ_DB_ADDR = NVME_PL_SSD_BAR_BASE + 64'h1008;
 `endif
 
     // Config signals
@@ -106,6 +106,8 @@ module nvme_top (
 `ifdef MULT_REGIONS
     // Per-(region,device) NVMe outstanding credits (multi-region)
     logic [$clog2(NVME_N_OUTSTANDING+1)-1:0] credit_cnt [N_REGIONS][NVME_NUM_DEVICES];
+    // Commands at the SSD; a queue reset drops them and returns their credits
+    logic [$clog2(NVME_N_OUTSTANDING+1)-1:0] live_cnt [N_REGIONS][NVME_NUM_DEVICES];
     // Response credit
     logic [$clog2(NVME_N_OUTSTANDING*NVME_NUM_DEVICES+1)-1:0] rsp_cnt [N_REGIONS];
 `endif
@@ -125,9 +127,9 @@ module nvme_top (
     logic [NVME_QUEUE_BITS-1:0]            cqe_cid;
     assign cqe_cid = cqe_strm.data.cid[NVME_QUEUE_BITS-1:0];
 
-    metaIntf #(.STYPE(sq_db_req_t))        sq_db_strm    ();
-    metaIntf #(.STYPE(update_tbl_t))       update_tbl    ();
-    metaIntf #(.STYPE(update_tbl_t))       update_tbl_int();
+    metaIntf #(.STYPE(nvme_sq_db_req_t))        sq_db_strm    ();
+    metaIntf #(.STYPE(nvme_update_tbl_t))       update_tbl    ();
+    metaIntf #(.STYPE(nvme_update_tbl_t))       update_tbl_int();
     metaIntf #(.STYPE(nvme_perm_update_t)) perm_update   ();
     metaIntf #(.STYPE(nvme_mmu_req_t))     mmu_req_int   ();
 
@@ -143,8 +145,8 @@ module nvme_top (
     logic cqe_owned, cqe_fire, cqe_release, cqe_cid_in_range;
     logic [15:0] cqe_sq_head;
 
-    // Queue recreation must be quiescent. Wait for command ownership and the
-    // current CQ doorbell transaction before resetting per-device ring state.
+    // A queue reset waits for the current CQ doorbell transaction before the
+    // per-device ring state is reset.
     assign update_tbl_int.valid = update_tbl.valid &&
         (!update_tbl.data.reset_queue || (cq_reset_ready && db_reset_ready));
     assign update_tbl_int.data = update_tbl.data;
@@ -163,8 +165,7 @@ module nvme_top (
     dmaIntf pl_db_dma_req ();
     AXI4S   pl_db_dma_data (.aclk(aclk));
 
-    // The PL setup engine creates one SSD and queue pair only. It replaces the
-    // host-driver-supplied address for device zero; other devices stay zero.
+    // One SSD, device 0
     always_comb begin
         for (int d = 0; d < NVME_NUM_DEVICES; d++)
             pl_sq_db_addr_tbl[d] = (d == 0) ? PL_NVME_SQ_DB_ADDR : 64'd0;
@@ -252,8 +253,8 @@ module nvme_top (
     logic [N_NVME_BITS-1:0] rsp_dev [N_REGIONS];
 
     // CID owns the region independently of the SQ slot. Mark it completable
-    // only once its SQE is stored. Once routed into a region FIFO, the packet
-    // no longer depends on the CID map, so that CID/PRP slot can be reused.
+    // only once its SQE is stored. A completion in a region FIFO does not need
+    // the CID map, so its CID/PRP slot can be reused.
     for (genvar d = 0; d < NVME_NUM_DEVICES; d++) begin : gen_cid_device
         wire store_region = cmd_dispatched.valid && cmd_dispatched.ready && cmd_error == 0 &&
                             cmd_dispatched.data.dev_id == N_NVME_BITS'(d);
@@ -329,18 +330,27 @@ module nvme_top (
 `ifdef MULT_REGIONS
     // Per-(region,device) credit: ++ on grant, -- on completion or local error
     wire grant_fire = user_req_arb.valid && user_req_arb.ready;
-    always_ff @(posedge aclk) begin
-        if (!aresetn) begin
-            for (int r = 0; r < N_REGIONS; r++)
-                for (int d = 0; d < NVME_NUM_DEVICES; d++) credit_cnt[r][d] <= '0;
-        end
-        else begin
-            for (int r = 0; r < N_REGIONS; r++)
-                for (int d = 0; d < NVME_NUM_DEVICES; d++)
+    wire sqe_fire = sqe_strm.valid && sqe_strm.ready;
+    for (genvar r = 0; r < N_REGIONS; r++) begin : gen_credit_region
+        for (genvar d = 0; d < NVME_NUM_DEVICES; d++) begin : gen_credit
+            wire retire = cqe_release && (cpl_region == r) && (cqe_strm.data.dev_id == d);
+            wire drop = queue_reset && (update_tbl.data.dev_id == d);
+            always_ff @(posedge aclk) begin
+                if (!aresetn) begin
+                    credit_cnt[r][d] <= '0;
+                    live_cnt[r][d] <= '0;
+                end
+                else begin
+                    live_cnt[r][d] <= drop ? '0 : live_cnt[r][d]
+                        + ((sqe_fire && (rsp_region == r) && (sqe_strm.data.dev_id == d)) ? 1'b1 : 1'b0)
+                        - (retire ? 1'b1 : 1'b0);
                     credit_cnt[r][d] <= credit_cnt[r][d]
                         + ((grant_fire && (arb_id == r) && (user_req_arb.data.dev_id == d)) ? 1'b1 : 1'b0)
                         - ((cpl_pop[r] && (cpl_dev[r] == d)) ? 1'b1 : 1'b0)
-                        - ((rsp_pop[r] && (rsp_dev[r] == d)) ? 1'b1 : 1'b0);
+                        - ((rsp_pop[r] && (rsp_dev[r] == d)) ? 1'b1 : 1'b0)
+                        - (drop ? live_cnt[r][d] - (retire ? 1'b1 : 1'b0) : '0);
+                end
+            end
         end
     end
 

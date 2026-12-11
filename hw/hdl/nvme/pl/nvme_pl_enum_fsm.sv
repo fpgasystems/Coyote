@@ -255,7 +255,7 @@ module nvme_pl_enum_fsm #(
         ST_ERROR                   = 8'hFF
     } state_t;
 
-    // Error encodings retained from the first version where possible.
+    // Error codes
     localparam logic [7:0] ERR_NONE              = 8'h00;
     localparam logic [7:0] ERR_LINK_LOST         = 8'h01;
     localparam logic [7:0] ERR_CFG_TIMEOUT       = 8'h02;
@@ -1295,10 +1295,14 @@ module nvme_pl_enum_fsm #(
 
                     ST_NVME_CAP_RD_RSP:
                         if (mmio_rsp_valid) begin
+                            // DSTRD = 0, MPSMIN = 0 (4 KiB pages) and the NVM command set are required
                             if (
                                 (mmio_rsp_rdata == 64'd0) ||
                                 (mmio_rsp_rdata ==
-                                 64'hFFFF_FFFF_FFFF_FFFF)
+                                 64'hFFFF_FFFF_FFFF_FFFF) ||
+                                (mmio_rsp_rdata[35:32] != 4'd0) ||
+                                (mmio_rsp_rdata[51:48] != 4'd0) ||
+                                !mmio_rsp_rdata[37]
                             ) begin
                                 error_code <= ERR_CAP_INVALID;
                                 state <= ST_ERROR;

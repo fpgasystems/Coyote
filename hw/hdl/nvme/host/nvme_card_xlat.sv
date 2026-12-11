@@ -33,6 +33,8 @@ import lynxTypes::*;
  *
  * Window offsets to card memory addresses, one table entry per 4 KB page.
  * AXI bursts do not cross 4 KB, so each AR and AW needs one lookup.
+ * Entries have no valid bit and keep their last page: isolation relies on
+ * the SSD using only the PRP entries of its commands.
  */
 module nvme_card_xlat (
     input  logic                            aclk,

@@ -767,12 +767,14 @@ proc cr_bd_design_plnvme { parentCell } {
      catch {common::send_msg_id "BD_TCL-2096" "ERROR" "Unable to add referenced block <$block_name>. Please add the files for ${block_name}'s definition into the project."}
      return 1
    }
-  # CMake settings; the other values are wrapper defaults, and the fixed address
-  # map is in lynx_pkg (NVME_PL_*)
+  # CMake settings and the 100 ms PCIe asks for between link-up and the first
+  # configuration access; the other values are wrapper defaults, and the fixed
+  # address map is in lynx_pkg (NVME_PL_*)
   set_property -dict [list \
     CONFIG.PCIE_TARGET_MPS $cnfg(nvme_pl_pcie_target_mps) \
     CONFIG.IO_QUEUE_DEPTH  $cnfg(nvme_queue_depth) \
     CONFIG.KNOWN_CAP       [plnvme_hex64 $cnfg(nvme_pl_known_cap)] \
+    CONFIG.LINK_SETTLE_CYCLES [expr {$aclk_freq_hz / 10}] \
   ] $nvme_pl_top_0
 
   # Create instance: qdma_0, and set properties. pf0_bar0 is the root-port BAR0

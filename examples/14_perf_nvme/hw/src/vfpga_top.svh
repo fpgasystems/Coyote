@@ -99,7 +99,7 @@ logic [31:0]                latch_n_reps;
 logic [31:0]                latch_max_outstanding;
 logic                       latch_wr;
 logic [BENCH_MAX_DEVS-1:0]  latch_dev_mask;
-logic [NSID_BITS-1:0]       latch_nsid;
+logic [NVME_NSID_BITS-1:0]       latch_nsid;
 logic [PID_BITS-1:0]        latch_pid;
 logic [31:0]                latch_buf_chunks;
 logic [31:0]                latch_rand_span;
@@ -126,7 +126,7 @@ always_ff @(posedge aclk) begin
         latch_max_outstanding <= bench_max_outstanding;
         latch_wr              <= bench_ctrl[1];
         latch_dev_mask        <= bench_dev_mask[BENCH_MAX_DEVS-1:0];
-        latch_nsid            <= bench_nsid[NSID_BITS-1:0];
+        latch_nsid            <= bench_nsid[NVME_NSID_BITS-1:0];
         latch_pid             <= bench_pid;
         latch_buf_chunks      <= bench_buf_chunks;
         latch_rand_span       <= bench_rand_span;

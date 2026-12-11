@@ -54,7 +54,6 @@ module mmu_region_top #(
 	metaIntf.s                          s_nvme_rd_sq,
 	metaIntf.m                          m_nvme_rd_rsp,
 `endif
-
 `ifdef EN_STRM
 	// Stream DMAs
     dmaIntf.m                           m_rd_HDMA,
@@ -293,7 +292,6 @@ tlb_fsm #(
 	.unlock(rd_unlock),
 	.mutex(mutex)
 );
-
 `ifdef EN_NVME
 // NVMe: read FSM only
 metaIntf #(.STYPE(nvme_mmu_req_t)) wr_nvme_req ();

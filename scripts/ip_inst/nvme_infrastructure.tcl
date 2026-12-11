@@ -53,22 +53,47 @@ create_ip -name axi_bram_ctrl -vendor xilinx.com -library ip -version 4.1 -modul
 set_property -dict [list CONFIG.DATA_WIDTH {128} CONFIG.SINGLE_PORT_BRAM {1} CONFIG.PROTOCOL {AXI4} CONFIG.MEM_DEPTH {4096} ] [get_ips nvme_cq_axi_bram_ctrl]
 
 # ============================================================================
-# Card window clock crossing (xclk to aclk, UltraScale+)
+# Card window clock crossing (xclk to aclk)
 # ============================================================================
 
 if {$cfg(nvme_card_window) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
     create_ip -name axi_clock_converter -vendor xilinx.com -library ip -version 2.1 -module_name axi_clock_converter_nvme_card
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.ID_WIDTH {6}] [get_ips axi_clock_converter_nvme_card]
+    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.ID_WIDTH {0}] [get_ips axi_clock_converter_nvme_card]
+} elseif {$cfg(nvme_card_window) eq 1} {
+    # Versal has no AXI clock converter IP: a SmartConnect in a BD with the IP's port names
+    create_bd_design axi_clock_converter_nvme_card
+    foreach {p mode} {s_axi Slave m_axi Master} {
+        set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.NUM_READ_OUTSTANDING {32} CONFIG.NUM_WRITE_OUTSTANDING {32}] \
+            [create_bd_intf_port -mode $mode -vlnv xilinx.com:interface:aximm_rtl:1.0 $p]
+    }
+    create_bd_port -dir I -type rst s_axi_aresetn
+    create_bd_port -dir I -type rst m_axi_aresetn
+    set_property -dict [list CONFIG.ASSOCIATED_BUSIF {s_axi} CONFIG.ASSOCIATED_RESET {s_axi_aresetn} CONFIG.FREQ_HZ $cfg(sclk_f)000000] \
+        [create_bd_port -dir I -type clk s_axi_aclk]
+    set_property -dict [list CONFIG.ASSOCIATED_BUSIF {m_axi} CONFIG.ASSOCIATED_RESET {m_axi_aresetn} CONFIG.FREQ_HZ $cfg(aclk_f)000000] \
+        [create_bd_port -dir I -type clk m_axi_aclk]
+    set sc [create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_0]
+    set_property -dict [list CONFIG.NUM_SI {1} CONFIG.NUM_MI {1} CONFIG.NUM_CLKS {2}] $sc
+    connect_bd_intf_net [get_bd_intf_ports s_axi] [get_bd_intf_pins $sc/S00_AXI]
+    connect_bd_intf_net [get_bd_intf_pins $sc/M00_AXI] [get_bd_intf_ports m_axi]
+    connect_bd_net [get_bd_ports s_axi_aclk] [get_bd_pins $sc/aclk]
+    connect_bd_net [get_bd_ports m_axi_aclk] [get_bd_pins $sc/aclk1]
+    connect_bd_net [get_bd_ports s_axi_aresetn] [get_bd_pins $sc/aresetn]
+    assign_bd_address -offset 0x0 -range 16E -target_address_space [get_bd_addr_spaces s_axi] [get_bd_addr_segs m_axi/Reg]
+    validate_bd_design
+    save_bd_design
+    close_bd_design axi_clock_converter_nvme_card
 }
 
 # ============================================================================
-# ILA Debug Cores (instantiated only when EN_ILA_NVME_* defines are active)
+# ILA Debug Cores
 # ============================================================================
 
-# These legacy ILA 6.2 definitions are not available for the V80 part. Their
-# corresponding RTL instantiations are all disabled by default, so omit the IP
-# definitions on the V80.
-if {$cfg(nvme_attach_host) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
+# Set to 1 to create the ILA IPs for the EN_ILA_NVME_* defines in the RTL:
+# ILA 6.2 on UltraScale+ (HOST), AXIS ILA on the V80 (PL).
+set nvme_ila 0
+
+if {$nvme_ila && $cfg(nvme_attach_host) eq 1 && $cfg(fpga_arch) eq "ultrascale_plus"} {
 
 create_ip -name ila -vendor xilinx.com -library ip -version 6.2 -module_name ila_nvme_req_parser
 set_property -dict [list \
@@ -214,11 +239,9 @@ set_property -dict [list \
     CONFIG.C_PROBE24_WIDTH {1} \
 ] [get_ips ila_nvme_stripe]
 
-} elseif {$cfg(nvme_attach_pl) eq 1} {
+} elseif {$nvme_ila && $cfg(nvme_attach_pl) eq 1} {
 
-# Reuse the existing RTL ILA probe layouts with the Versal-compatible AXIS ILA
-# implementation. Only the runtime datapath monitors enabled in RTL are needed
-# for the PL-connected debug build.
+# The RTL probe layouts of the data path monitors, with the AXIS ILA
 create_ip -name axis_ila -vendor xilinx.com -library ip -module_name ila_nvme_prp_builder
 set_property -dict [list \
     CONFIG.C_NUM_OF_PROBES {16} CONFIG.C_EN_STRG_QUAL {1} CONFIG.C_INPUT_PIPE_STAGES {1} \

@@ -147,9 +147,8 @@ module nvme_prp_dispatch (
                 prp_req.vaddr     = cmd_C.vaddr;
                 prp_req.len       = cmd_C.len;
                 prp_req.dev_id    = cmd_C.dev_id;
-                // Historical field name: PRP storage now belongs to CID,
-                // independently of the command's physical SQ slot below.
-                prp_req.sq_tail   = cid_C;
+                // PRP storage belongs to the CID, not to the command's SQ slot below
+                prp_req.cid       = cid_C;
                 prp_req.vfid      = cmd_C.vfid[N_REGIONS_BITS-1:0];
                 prp_req.pid       = cmd_C.pid;
                 prp_req.writeRead = cmd_C.writeRead;

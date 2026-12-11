@@ -36,7 +36,7 @@ import lynxTypes::*;
  * writes, handling 4 KB, 8 KB, and multi-page transfers.
  */
 module nvme_prp_builder #(
-    parameter integer PRP_ADDR_BITS = lynxTypes::PRP_ADDR_BITS
+    parameter integer NVME_PRP_ADDR_BITS = lynxTypes::NVME_PRP_ADDR_BITS
 )(
     input  logic        aclk,
     input  logic        aresetn,
@@ -108,9 +108,12 @@ module nvme_prp_builder #(
 `endif
 `endif
 
-    // SSD-reachable page: host memory, or card memory when enabled (on HOST through the card window)
+    // SSD-reachable page: host memory (PL: only with the host stream, which
+    // carries the SSD's host traffic), or card memory when enabled (on HOST
+    // through the card window)
     logic mmu_rsp_reachable;
-    assign mmu_rsp_reachable = s_nvme_mmu_rsp.data.is_host || (NVME_EN_CARD_MEM != 0);
+    assign mmu_rsp_reachable = s_nvme_mmu_rsp.data.is_host ? (NVME_ATTACH_PL == 0 || STRM_FLOW != 0)
+                                                           : (NVME_EN_CARD_MEM != 0);
 
 `ifndef NVME_ATTACH_PL
     // Card window base
@@ -125,7 +128,7 @@ module nvme_prp_builder #(
     logic [5:0]                                     pg_C, pg_N;
     logic [NVME_CARD_DEV_BITS+NVME_QUEUE_BITS-1:0]  card_slot;
 
-    assign card_slot = {prp_req_C.dev_id[NVME_CARD_DEV_BITS-1:0], prp_req_C.sq_tail};
+    assign card_slot = (NVME_CARD_DEV_BITS+NVME_QUEUE_BITS)'({prp_req_C.dev_id, prp_req_C.cid});
 
     // Page table write
     logic                           tbl_valid_C, tbl_valid_N;
@@ -357,18 +360,18 @@ module nvme_prp_builder #(
                                             prp_req_C.dev_id}
                                           << PRP_DEV_STRIDE_BITS)
                                        | ({{(64-NVME_QUEUE_BITS){1'b0}},
-                                            prp_req_C.sq_tail} << 12);
+                                            prp_req_C.cid} << 12);
 `else
                         prp_rsp_N.prp2 = FPGA_PRP_BAR_BASE
                                        + ({{(64-N_NVME_BITS){1'b0}},
                                             prp_req_C.dev_id}
                                           << PRP_DEV_STRIDE_BITS)
                                        + ({{(64-NVME_QUEUE_BITS){1'b0}},
-                                            prp_req_C.sq_tail} << 12);
+                                            prp_req_C.cid} << 12);
 `endif
 
                         // Prepare first write entry
-                        prp_write_N.addr = {prp_req_C.dev_id, prp_req_C.sq_tail, {PRP_ADDR_BITS{1'b0}}};
+                        prp_write_N.addr = {prp_req_C.dev_id, prp_req_C.cid, {NVME_PRP_ADDR_BITS{1'b0}}};
 `ifdef NVME_ATTACH_PL
                         prp_write_N.data = pl_encode_paddr(
                             s_nvme_mmu_rsp.data.paddr,
@@ -381,7 +384,6 @@ module nvme_prp_builder #(
 `endif
 
                         // Do not expose PRP2 until its entire list is stored.
-                        // prp_req_C.sq_tail carries the allocated CID/PRP slot.
                         state_N = ST_SEND_WRITE_MULT;
                     end
                 end
@@ -469,7 +471,7 @@ module nvme_prp_builder #(
                         // Last entry written
                         state_N = ST_SEND_PRP_MULT;
                     end
-                    else if (&prp_write_C.addr[PRP_ADDR_BITS-1:0]) begin
+                    else if (&prp_write_C.addr[NVME_PRP_ADDR_BITS-1:0]) begin
                         // A list must never wrap into another CID's storage.
                         // Drain remaining translations and fail unpublished.
                         state_N = ST_FAULT;

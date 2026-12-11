@@ -30,9 +30,9 @@
 ### This script can be executed from any node and it will program the specified alveo-u55c node(s)
 ### NOTE: This script must be executed from the Coyote/util directory
 
-#  Arguments: bistream path, driver path and device ID (optional)
+#  Arguments: bistream path, driver path, device ID (optional) and comma-separated BDFs of the NVMe SSDs the driver may claim (optional)
 if [ "$1" == "-h" ]; then
-  echo "Usage: $0 <bitstream_path_within_base> <driver_path_within_base> <device>" >&2
+  echo "Usage: $0 <bitstream_path_within_base> <driver_path_within_base> <device> <nvme_bdf_list>" >&2
   exit 0
 fi
 
@@ -43,6 +43,7 @@ if [ -z "$3" ]; then
 else
   DEVICE=$3
 fi
+NVME_LIST=$4
 
 # Ask user for the FPGAs to be programmed
 echo "*** Enter space-separated U55C server IDs:"
@@ -56,4 +57,4 @@ done
 
 echo "** Checking nodes..."
 parallel-ssh -H "$hostlist" "echo ** Login success!"
-parallel-ssh -t 0 -P -v -H "$hostlist" -x '-tt' "source /tools/Xilinx/Vivado/2024.2/settings64.sh && cd $BASE_PATH && source program_hacc_local.sh $BITSTREAM_PATH $DRIVER_PATH $DEVICE"
+parallel-ssh -t 0 -P -v -H "$hostlist" -x '-tt' "source /tools/Xilinx/Vivado/2024.2/settings64.sh && cd $BASE_PATH && source program_hacc_local.sh $BITSTREAM_PATH $DRIVER_PATH $DEVICE $NVME_LIST"

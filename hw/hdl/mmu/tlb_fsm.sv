@@ -67,7 +67,6 @@ module tlb_fsm #(
 	metaIntf.s 							s_nvme_req,
 	metaIntf.m 							m_nvme_rsp,
 `endif
-
     // IRQ page fault
     metaIntf.m  						m_pfault,
     output logic [LEN_BITS-1:0]         m_pfault_rng,
@@ -129,11 +128,10 @@ typedef enum logic[4:0] {ST_IDLE, ST_LOCKED,
 `endif
                          ST_INVLDT_EVAL,  
                          ST_MISS_CACHE, ST_MISS_LUP_CACHE_CALC, ST_MISS_LUP_CACHE_ASSIGN,
-                         ST_MISS_SEND, ST_MISS_IDLE, ST_MISS_LUP_IDLE_CALC, ST_MISS_LUP_IDLE_ASSIGN
 `ifdef EN_NVME
-                         , ST_NVME_RSP, ST_NVME_FAIL
+                         ST_NVME_RSP, ST_NVME_FAIL,
 `endif
-                         } state_t;
+                         ST_MISS_SEND, ST_MISS_IDLE, ST_MISS_LUP_IDLE_CALC, ST_MISS_LUP_IDLE_ASSIGN} state_t;
 logic [4:0] state_C, state_N;
 
 // -- Internal registers ------------------------------------------------------------------------------------
@@ -667,7 +665,6 @@ always_comb begin: NSL
 
         ST_MISS_LUP_IDLE_ASSIGN:
             state_N = ST_MISS_IDLE;
-
 `ifdef EN_NVME
         ST_NVME_RSP:
             if (m_nvme_rsp.ready)
@@ -757,7 +754,6 @@ always_comb begin: DP
     m_nvme_rsp.valid = 1'b0;
     m_nvme_rsp.data  = '0;
 `endif
-
     m_invldt.valid = 1'b0;
     m_invldt.data = invldt_C.hpid;
 
@@ -1269,7 +1265,6 @@ always_comb begin: DP
             m_nvme_rsp.data.last    = 1'b1;
         end
 `endif
-
         default: ;
 
 	endcase // state_C

@@ -619,16 +619,16 @@ void cThread::closeConnTcp(uint16_t) {
     ASSERT("Networking not implemented in simulation target!")
 }
 
-nvmeInitIoctl cThread::initNVMe(const std::string& bdf, uint32_t nsid, uint64_t size) {
+nvmeInitIoctl cThread::initNVMe(const std::string&, uint32_t, uint64_t) {
     ASSERT("NVMe not implemented in simulation target")
     return nvmeInitIoctl{};
 }
 
-void cThread::closeNVMe(uint32_t dev_id) {
+void cThread::closeNVMe(uint32_t) {
     ASSERT("NVMe not implemented in simulation target")
 }
 
-nvmeInitIoctl cThread::isNVMeRegistered(const std::string& bdf, uint32_t nsid) {
+nvmeInitIoctl cThread::isNVMeRegistered(const std::string&, uint32_t) {
     ASSERT("NVMe not implemented in simulation target")
     return nvmeInitIoctl{};
 }

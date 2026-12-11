@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -26,6 +26,8 @@
 
 // Includes
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -72,20 +74,20 @@ enum class BenchmarkOperation : uint8_t {
 
 // Parse a size string like "64M", "128K" or "1G"
 static uint64_t parseSize(const std::string& s) {
-    if (s.empty()) {
-        throw std::runtime_error("empty size string");
-    }
     char* end = nullptr;
-    uint64_t val = std::strtoull(s.c_str(), &end, 0);
-    switch (end ? *end : '\0') {
-        case 'K': case 'k': val *= 1024ULL; break;
-        case 'M': case 'm': val *= 1024ULL * 1024; break;
-        case 'G': case 'g': val *= 1024ULL * 1024 * 1024; break;
-        case '\0':                                       break;
-        default:
-            throw std::runtime_error("unknown size suffix in '" + s + "'");
+    errno = 0;
+    const uint64_t val = std::strtoull(s.c_str(), &end, 0);
+    unsigned shift = 0;
+    switch (*end) {
+        case 'K': case 'k': shift = 10; end++; break;
+        case 'M': case 'm': shift = 20; end++; break;
+        case 'G': case 'g': shift = 30; end++; break;
     }
-    return val;
+    // Digits and an optional suffix only: no sign, no trailing text, no overflow
+    if (!std::isdigit((unsigned char) s[0]) || *end != '\0' || errno == ERANGE || (val << shift) >> shift != val) {
+        throw std::runtime_error("invalid size '" + s + "'");
+    }
+    return val << shift;
 }
 
 static std::string formatSize(uint64_t bytes) {
@@ -98,11 +100,11 @@ static std::string formatSize(uint64_t bytes) {
 static std::string formatBW(double bytes_per_sec) {
     char buf[32];
     if (bytes_per_sec >= 1024.0 * 1024.0 * 1024.0)
-        snprintf(buf, sizeof(buf), "%.2f GB/s", bytes_per_sec / (1024.0 * 1024.0 * 1024.0));
+        snprintf(buf, sizeof(buf), "%.2f GiB/s", bytes_per_sec / (1024.0 * 1024.0 * 1024.0));
     else if (bytes_per_sec >= 1024.0 * 1024.0)
-        snprintf(buf, sizeof(buf), "%.2f MB/s", bytes_per_sec / (1024.0 * 1024.0));
+        snprintf(buf, sizeof(buf), "%.2f MiB/s", bytes_per_sec / (1024.0 * 1024.0));
     else if (bytes_per_sec >= 1024.0)
-        snprintf(buf, sizeof(buf), "%.2f KB/s", bytes_per_sec / 1024.0);
+        snprintf(buf, sizeof(buf), "%.2f KiB/s", bytes_per_sec / 1024.0);
     else
         snprintf(buf, sizeof(buf), "%.2f B/s",  bytes_per_sec);
     return std::string(buf);
@@ -312,6 +314,16 @@ int main(int argc, char* argv[]) {
             " must be multiples of the chunk size " + std::to_string(actual_chunk)
         );
     }
+    // Sequential LBAs start at the allocation's first LBA, so the transfer must fit the allocation
+    for (const auto& dev : devs) {
+        if (!random_lbas && total_size > dev.lba_count * dev.lba_size) {
+            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
+            throw std::runtime_error(
+                "total size " + formatSize(total_size) + " exceeds the allocation of dev " +
+                std::to_string(dev.dev_id) + "; increase --alloc or use --random"
+            );
+        }
+    }
     // SENT_REG and DONE_REG count all devices in 32 bits
     if (total_size / actual_chunk * n_active_devs > UINT32_MAX) {
         for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
@@ -355,19 +367,24 @@ int main(int argc, char* argv[]) {
     coyote_thread.setCSR(buf_size / actual_chunk, static_cast<uint32_t>(BenchmarkRegisters::BUF_CHUNKS_REG));
     coyote_thread.setCSR(rand_span,               static_cast<uint32_t>(BenchmarkRegisters::RAND_SPAN_REG));
 
-    // Per-device sweep
-    HEADER("PER-DEVICE BENCHMARK");
-    for (const auto& dev : devs) {
-        const uint16_t single_mask = (uint16_t)(1u << dev.dev_id);
-        std::cout << "--- dev_id=" << dev.dev_id << " ---" << std::endl;
-        if (do_write) run_bench(coyote_thread, buf, actual_chunk, n_reps, single_mask, 1, max_outstanding, BenchmarkOperation::START_WR, "WRITE");
-        if (do_read)  run_bench(coyote_thread, buf, actual_chunk, n_reps, single_mask, 1, max_outstanding, BenchmarkOperation::START_RD, "READ");
+    // Set by a failed run or a verify mismatch; gives the exit status
+    bool failed = false;
+
+    // Per-device sweep; with one device the aggregate sweep is the same run
+    if (devs.size() > 1) {
+        HEADER("PER-DEVICE BENCHMARK");
+        for (const auto& dev : devs) {
+            const uint16_t single_mask = (uint16_t)(1u << dev.dev_id);
+            std::cout << "--- dev_id=" << dev.dev_id << " ---" << std::endl;
+            if (do_write) failed |= run_bench(coyote_thread, buf, actual_chunk, n_reps, single_mask, 1, max_outstanding, BenchmarkOperation::START_WR, "WRITE");
+            if (do_read)  failed |= run_bench(coyote_thread, buf, actual_chunk, n_reps, single_mask, 1, max_outstanding, BenchmarkOperation::START_RD, "READ");
+        }
     }
 
     // Aggregate sweep
     HEADER("ALL DEVICES TOGETHER");
-    if (do_write) run_bench(coyote_thread, buf, actual_chunk, n_reps, dev_mask, n_active_devs, max_outstanding, BenchmarkOperation::START_WR, "WRITE");
-    if (do_read)  run_bench(coyote_thread, buf, actual_chunk, n_reps, dev_mask, n_active_devs, max_outstanding, BenchmarkOperation::START_RD, "READ");
+    if (do_write) failed |= run_bench(coyote_thread, buf, actual_chunk, n_reps, dev_mask, n_active_devs, max_outstanding, BenchmarkOperation::START_WR, "WRITE");
+    if (do_read)  failed |= run_bench(coyote_thread, buf, actual_chunk, n_reps, dev_mask, n_active_devs, max_outstanding, BenchmarkOperation::START_RD, "READ");
 
     // Data Integrity Verification (--verify): write pattern -> clear -> read -> memcmp, per device.
     if (do_verify) {
@@ -427,6 +444,7 @@ int main(int argc, char* argv[]) {
                     errors++;
                 }
             }
+            failed |= wr_err || rd_err || errors;
             if (wr_err || rd_err) {
                 std::cout << "   FAIL - commands failed (write err=0x" << std::hex << wr_err
                           << ", read err=0x" << rd_err << std::dec << ")" << std::endl;
@@ -444,5 +462,5 @@ int main(int argc, char* argv[]) {
     for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
 
     std::cout << std::endl << "Done." << std::endl;
-    return EXIT_SUCCESS;
+    return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

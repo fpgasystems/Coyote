@@ -45,7 +45,7 @@ module cyt_top (
     (* io_buffer_type = "none" *) output  wire[3:0]           gt0_txn_out,
     (* io_buffer_type = "none" *) input  wire                 gt0_refclk_p,
     (* io_buffer_type = "none" *) input  wire                 gt0_refclk_n,
-{% if cnfg.nvme_attach_pl %}
+{% if cnfg.fdev == 'v80' %}
     // V80 MCIO1-A PCIe link for the PL-root-complex NVMe device.
     (* io_buffer_type = "none" *) input  wire[3:0]            pl_nvme_rxp_in,
     (* io_buffer_type = "none" *) input  wire[3:0]            pl_nvme_rxn_in,
@@ -520,7 +520,7 @@ module cyt_top (
         .gt0_txn_out(gt0_txn_out),
         .gt0_refclk_p(gt0_refclk_p),
         .gt0_refclk_n(gt0_refclk_n),
-    {% if cnfg.nvme_attach_pl %}
+    {% if cnfg.fdev == 'v80' %}
         .pl_nvme_rxp_in(pl_nvme_rxp_in),
         .pl_nvme_rxn_in(pl_nvme_rxn_in),
         .pl_nvme_txp_out(pl_nvme_txp_out),

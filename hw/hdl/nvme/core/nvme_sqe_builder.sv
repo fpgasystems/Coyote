@@ -50,7 +50,7 @@ module nvme_sqe_builder (
     metaIntf.m          m_nvme_user_rsp, // packed assignment/error in the existing 16-bit field
 
     metaIntf.m          m_nvme_cmd_sqe,   // nvme_sqe_t
-    metaIntf.m          m_sq_db_req      // sq_db_req_t
+    metaIntf.m          m_sq_db_req      // nvme_sq_db_req_t
 );
 
     typedef enum logic [2:0] {
@@ -85,9 +85,9 @@ module nvme_sqe_builder (
     assign m_nvme_user_rsp.valid = (state_C == ST_SEND_RSP);
     assign m_nvme_user_rsp.data.vfid = cmd_C.vfid;
     assign m_nvme_user_rsp.data.dev_id = cmd_C.dev_id;
-    // Preserve shared types/ports: the historical error field carries
-    // {device[15:12], CID[11:4], error[3:0]} at every queue depth. The CID is
-    // zero-extended to 8 bits and valid only on success.
+    // The 16-bit response carries {device[15:12], CID[11:4], error[3:0]} at
+    // every queue depth. The CID is zero-extended to 8 bits and valid only on
+    // success.
     assign m_nvme_user_rsp.data.error =
         {cmd_C.dev_id,
          ((error_C == 0) ? NVME_RSP_CID_BITS'(cid_C) : {NVME_RSP_CID_BITS{1'b0}}),
@@ -155,22 +155,23 @@ module nvme_sqe_builder (
                 m_nvme_cmd_sqe.data  = cmd_sqe;
 
                 if (m_nvme_cmd_sqe.ready) begin
+                    state_N = ST_SEND_DB;
+                end
+            end
+
+            // ST_SEND_DB: Send doorbell request. A stored command is doorbelled
+            // before its response, so a user holding back responses cannot
+            // stall it; its completion can then arrive before the response.
+            ST_SEND_DB: begin
+                if (m_sq_db_req.ready) begin
                     state_N = ST_SEND_RSP;
                 end
             end
 
-            // Publish the assignment to the existing response FIFO before
-            // doorbelling the SQE. User response/completion drains are independent.
+            // ST_SEND_RSP: Send assignment or error response
             ST_SEND_RSP: begin
                 if (m_nvme_user_rsp.ready)
-                    state_N = (error_C == 0) ? ST_SEND_DB : ST_IDLE;
-            end
-
-            // ST_SEND_DB: Send doorbell request
-            ST_SEND_DB: begin
-                if (m_sq_db_req.ready) begin
                     state_N = ST_IDLE;
-                end
             end
 
             default: begin

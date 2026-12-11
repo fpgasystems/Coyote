@@ -234,7 +234,6 @@ proc cr_bd_design_static { parentCell } {
           CPM_PCIE1_PF0_BAR2_QDMA_AXCACHE {0} \
           CPM_PCIE1_PF0_BAR2_QDMA_64BIT {1} \
           CPM_PCIE1_PF0_BAR2_QDMA_ENABLED {1} \
-          CPM_PCIE1_PF0_BAR2_QDMA_PREFETCHABLE {1} \
           CPM_PCIE1_PF0_BAR2_QDMA_TYPE {DMA} \
           CPM_PCIE1_PF0_BAR3_QDMA_AXCACHE {0} \
           CPM_PCIE1_PF0_BAR4_QDMA_64BIT {1} \
@@ -314,7 +313,6 @@ proc cr_bd_design_static { parentCell } {
           CPM_PCIE0_PF0_BAR2_QDMA_AXCACHE {0} \
           CPM_PCIE0_PF0_BAR2_QDMA_64BIT {1} \
           CPM_PCIE0_PF0_BAR2_QDMA_ENABLED {1} \
-          CPM_PCIE0_PF0_BAR2_QDMA_PREFETCHABLE {1} \
           CPM_PCIE0_PF0_BAR2_QDMA_TYPE {DMA} \
           CPM_PCIE0_PF0_BAR3_QDMA_AXCACHE {0} \
           CPM_PCIE0_PF0_BAR4_QDMA_64BIT {1} \
@@ -378,17 +376,10 @@ proc cr_bd_design_static { parentCell } {
     exit 1
   }
 
-  # BAR4 with NVMe card memory (256 MB: card memory is reached through the card window)
-  set nvme_cpm_axi [expr {$cnfg(nvme_card_window) eq 1 && $cnfg(pcie_gen) eq 5}]
-  if {$cnfg(nvme_card_window) eq 1} {
-    set cpm_pcie [expr {$cnfg(pcie_gen) eq 5 ? "CPM_PCIE1" : "CPM_PCIE0"}]
-    set_property CONFIG.CPM_CONFIG [dict merge [get_property CONFIG.CPM_CONFIG $versal_cips_0] \
-      [list ${cpm_pcie}_PF0_BAR4_QDMA_AXCACHE 1]] $versal_cips_0
-    if {$nvme_cpm_axi} {
-      set_property CONFIG.CPM_CONFIG [dict merge [get_property CONFIG.CPM_CONFIG $versal_cips_0] \
-        [list CPM_PCIE1_PF0_BAR4_QDMA_STEERING CPM_PL_AXI0 CPM_PL_AXI0_EN 1]] $versal_cips_0
-    }
-  }
+  # BAR4 (shell BAR): AxCACHE[1] for the NVMe card window in its upper half
+  set cpm_pcie [expr {$cnfg(pcie_gen) eq 5 ? "CPM_PCIE1" : "CPM_PCIE0"}]
+  set_property CONFIG.CPM_CONFIG [dict merge [get_property CONFIG.CPM_CONFIG $versal_cips_0] \
+    [list ${cpm_pcie}_PF0_BAR4_QDMA_AXCACHE 1]] $versal_cips_0
 
   # AXI NoC
   # The NoC is used to route AXI-MM interfaces from the QDMA to the shell
@@ -436,10 +427,8 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.CATEGORY {ps_pcie} \
   ] [get_bd_intf_pins /axi_noc_0/S00_AXI]
 
-  # NVMe card memory through the NoC
-  if {$cnfg(nvme_card_window) eq 1 && !$nvme_cpm_axi} {
-    set_property CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}} [get_bd_intf_pins /axi_noc_0/S00_AXI]
-  }
+  # Shell BAR bandwidth for the NVMe card window
+  set_property CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}} [get_bd_intf_pins /axi_noc_0/S00_AXI]
 
   # CPM_PCIE_NOC_1 is used for QDMA MM data transfers
   set_property -dict [ list \
@@ -570,21 +559,6 @@ proc cr_bd_design_static { parentCell } {
   connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_1/M_AXI] [get_bd_intf_pins smartconnect_1/S00_AXI]
   connect_bd_intf_net [get_bd_intf_ports axi_main] [get_bd_intf_pins smartconnect_1/M00_AXI]
 
-  # BAR4 from the CPM PL AXI master --- axi_main_cpm
-  if {$nvme_cpm_axi} {
-    set axi_main_cpm [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_main_cpm ]
-    set_property -dict [ list \
-      CONFIG.ADDR_WIDTH {64} \
-      CONFIG.DATA_WIDTH {512} \
-      CONFIG.PROTOCOL {AXI4} \
-      CONFIG.NUM_READ_OUTSTANDING {32} \
-      CONFIG.NUM_WRITE_OUTSTANDING {32} \
-    ] $axi_main_cpm
-    connect_bd_intf_net [get_bd_intf_pins versal_cips_0/CPM_PL_AXI0] $axi_main_cpm
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins versal_cips_0/cpm_pl_axi0_clk]
-    set_property CONFIG.ASSOCIATED_BUSIF {m_axis_h2c:s_axis_c2h:axi_cnfg:axi_main:axi_debug_hub:axi_main_cpm} $xclk
-  }
-
   # Static config --- axi_cnfg (register slice -> smartconnect for protocol conversion)
   connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M00_AXI] [get_bd_intf_pins axi_reg_slice_0/S_AXI]
   connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_0/M_AXI] [get_bd_intf_pins smartconnect_0/S00_AXI]
@@ -698,9 +672,6 @@ proc cr_bd_design_static { parentCell } {
   # Shell & static config
   assign_bd_address -offset 0x020100000000 -range 1M -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_0] [get_bd_addr_segs axi_cnfg/Reg] -force
   assign_bd_address -offset 0x020800000000 -range 256M -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_0] [get_bd_addr_segs axi_main/Reg] -force
-  if {$nvme_cpm_axi} {
-    assign_bd_address -offset 0x020800000000 -range 256M -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PL_AXI0] [get_bd_addr_segs axi_main_cpm/Reg] -force
-  }
   
   # PR control (SBI CSR) --- currently unused
   # assign_bd_address -offset 0x000101220000 -range 64K -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_1] [get_bd_addr_segs versal_cips_0/NOC_PMC_AXI_0/pspmc_0_psv_pmc_slave_boot] -force

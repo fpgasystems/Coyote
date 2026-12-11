@@ -49,7 +49,7 @@ module nvme_sq_ctrl #(
     metaIntf.s          s_sqe,       // nvme_sqe_t
     input logic [NVME_QUEUE_BITS-1:0] s_cid, // independent of SQ slot
 
-    // AXI access to observe/debug SQE contents (512-bit view)
+    // The SSD fetches its commands here (one 512-bit entry per beat)
     AXI4.s              s_axi_nvme_sq
 );
 

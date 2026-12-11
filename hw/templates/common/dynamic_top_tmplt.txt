@@ -1310,8 +1310,20 @@ module design_dynamic_top #(
     metaIntf #(.STYPE(nvme_cqe_t))   nvme_cpl_user_ul [N_REGIONS] ();
 
     meta_decoupler (.decouple(decouple_uclk), .s_meta(nvme_req_user_ul), .m_meta(nvme_req_user_s1));
+{% if cnfg.en_pr %}
+    // A decoupled region drops its responses and completions, so the next application does not receive them
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+        assign nvme_rsp_user_ul[i].valid = nvme_rsp_user_s1[i].valid && !decouple_uclk[i];
+        assign nvme_rsp_user_ul[i].data  = nvme_rsp_user_s1[i].data;
+        assign nvme_rsp_user_s1[i].ready = nvme_rsp_user_ul[i].ready || decouple_uclk[i];
+        assign nvme_cpl_user_ul[i].valid = nvme_cpl_user_s1[i].valid && !decouple_uclk[i];
+        assign nvme_cpl_user_ul[i].data  = nvme_cpl_user_s1[i].data;
+        assign nvme_cpl_user_s1[i].ready = nvme_cpl_user_ul[i].ready || decouple_uclk[i];
+    end
+{% else %}
     meta_decoupler (.decouple(decouple_uclk), .s_meta(nvme_rsp_user_s1), .m_meta(nvme_rsp_user_ul));
     meta_decoupler (.decouple(decouple_uclk), .s_meta(nvme_cpl_user_s1), .m_meta(nvme_cpl_user_ul));
+{% endif %}
 
     // NVMe translations
     metaIntf #(.STYPE(nvme_mmu_req_t))   nvme_mmu_req ();
@@ -1371,13 +1383,9 @@ module design_dynamic_top #(
         .m_dma_req(wr_HDMA_merged),
         .m_axis(axis_host_out_merged)
     );
-{% elif cnfg.nvme_attach_pl %}
-    // nvme_top waits for the qualified PL-ready status, then writes SQ/CQ doorbells through
-    // m_axi_nvme_mmio into design_plnvme's NVMe-endpoint BAR window. The fixed
-    // queue/stride limitation is documented alongside the PL doorbell writer.
-{% endif %}
 {% endif %}
 
+{% endif %}
     // Dynamic management
 	mmu_top #(
         .ID_DYN(ID_DYN)

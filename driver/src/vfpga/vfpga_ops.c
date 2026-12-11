@@ -60,6 +60,11 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
     mutex_lock(&device->pid_lock);
     if(--device->ref_cnt == 0) {
         struct hlist_node *tmp_h_next;
+
+        // Revoke the NVMe LBA ranges of this vFPGA before unpinning its pages;
+        // commands already submitted are not waited for (known_issues.md, NVME-01)
+        vfpga_nvme_release_region(device);
+
         mutex_lock(&device->mmu_lock);
         hash_for_each_safe(hpid_ctid_map[device->bd_data->dev_id][device->id], bkt, tmp_h_next, tmp_h_entry, entry) {
             list_for_each_safe(l_p, l_n, &tmp_h_entry->ctid_list) {
@@ -97,9 +102,6 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
             kfree(tmp_h_entry);
         }
         mutex_unlock(&device->mmu_lock);
-
-        // Release the NVMe LBA ranges of this vFPGA
-        vfpga_nvme_release_region(device);
     }
     mutex_unlock(&device->pid_lock);
     
@@ -706,7 +708,6 @@ long vfpga_dev_ioctl_impl(struct vfpga_dev *device, unsigned int command, unsign
         case IOCTL_NVME_INIT: {
             struct nvme_init_ioctl nvme_req;
             if (!device->bd_data->en_nvme) {
-                pr_warn("NVMe support is not enabled in the loaded bitstream\n");
                 ret_val = -EOPNOTSUPP;
                 break;
             }

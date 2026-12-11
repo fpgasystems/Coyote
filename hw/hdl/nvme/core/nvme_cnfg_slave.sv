@@ -33,6 +33,8 @@ import lynxTypes::*;
  * @brief   NVMe config slave
  *
  * AXI-Lite register bank: device/queue setup, permissions, and the FPGA BAR base.
+ * With PL-attached NVMe, the device 0 entry comes from the PL setup results
+ * once setup is ready, and the device info registers are unused.
  */
 module nvme_cnfg_slave (
     input  logic                    aclk,
@@ -80,7 +82,7 @@ module nvme_cnfg_slave (
     //   0x20  LBAF
     //   0x28  NSZE
     //   0x30  DOORBELL_BASE
-    //   0x38  VALID_NVME_INFO   (W1S trigger: bit0=valid, bit1=reset_queue)
+    //   0x38  VALID_NVME_INFO   (W1S trigger: bit0=valid, bit1=reset_queue; HOST only)
     //   --- Permission registers ---
     //   0x40  PERM_REGION_ID
     //   0x48  PERM_DEV_ID
@@ -132,6 +134,22 @@ module nvme_cnfg_slave (
 
     logic [N_REGS-1:0][AXIL_DATA_BITS-1:0] ctrl_reg;
     logic ctrl_reg_wren, ctrl_reg_rden;
+    // A write waits while a table update is pending, so it cannot replace it
+    logic wr_ok;
+    assign wr_ok = s_nvme_cnfg.awvalid && s_nvme_cnfg.wvalid && aw_en &&
+                   !m_update_tbl.valid && !m_perm_update.valid;
+
+`ifdef NVME_ATTACH_PL
+    // log2 of the LBA size; nvme_pl_setup_fsm limits it and the NSID to NVME_LBAF_BITS and NVME_NSID_BITS
+    logic [NVME_LBAF_BITS-1:0] pl_lbaf;
+    logic                 pl_info_sent;
+
+    always_comb begin
+        pl_lbaf = '0;
+        for (int i = 0; i < (1 << NVME_LBAF_BITS); i++)
+            if (pl_lba_bytes[i]) pl_lbaf = NVME_LBAF_BITS'(i);
+    end
+`endif
 
     // Write process
     assign ctrl_reg_wren = axi_wready && s_nvme_cnfg.wvalid && axi_awready && s_nvme_cnfg.awvalid;
@@ -143,6 +161,9 @@ module nvme_cnfg_slave (
             m_update_tbl.data  <= '0;
             m_perm_update.valid <= 1'b0;
             m_perm_update.data  <= '0;
+`ifdef NVME_ATTACH_PL
+            pl_info_sent        <= 1'b0;
+`endif
         end
         else begin
             // Clear valid when handshake completes
@@ -179,16 +200,18 @@ module nvme_cnfg_slave (
                             end
                         end
 
+`ifndef NVME_ATTACH_PL
                         // Trigger device info update
                         if (s_nvme_cnfg.wstrb[0] && s_nvme_cnfg.wdata[0]) begin
                             m_update_tbl.data.dev_id      <= ctrl_reg[DEV_ID][N_NVME_BITS-1:0];
-                            m_update_tbl.data.nsid        <= ctrl_reg[NSID][NSID_BITS-1:0];
-                            m_update_tbl.data.lbaf        <= ctrl_reg[LBAF][LBAF_BITS-1:0];
+                            m_update_tbl.data.nsid        <= ctrl_reg[NSID][NVME_NSID_BITS-1:0];
+                            m_update_tbl.data.lbaf        <= ctrl_reg[LBAF][NVME_LBAF_BITS-1:0];
                             m_update_tbl.data.sq_db_addr  <= ctrl_reg[DOORBELL_BASE][63:0];
                             m_update_tbl.data.valid       <= 1'b1;
                             m_update_tbl.data.reset_queue <= s_nvme_cnfg.wdata[1];
                             m_update_tbl.valid            <= 1'b1;
                         end
+`endif
                     end
 
                     PERM_VALID: begin
@@ -214,6 +237,20 @@ module nvme_cnfg_slave (
                     end
                 endcase
             end
+
+`ifdef NVME_ATTACH_PL
+            // Device 0 entry from the setup results; the queues are fresh after setup
+            if (pl_ready && !pl_info_sent) begin
+                m_update_tbl.data.dev_id      <= '0;
+                m_update_tbl.data.nsid        <= pl_nsid[NVME_NSID_BITS-1:0];
+                m_update_tbl.data.lbaf        <= pl_lbaf;
+                m_update_tbl.data.sq_db_addr  <= '0;
+                m_update_tbl.data.valid       <= 1'b1;
+                m_update_tbl.data.reset_queue <= 1'b0;
+                m_update_tbl.valid            <= 1'b1;
+                pl_info_sent                  <= 1'b1;
+            end
+`endif
         end
     end
 
@@ -282,7 +319,7 @@ module nvme_cnfg_slave (
             aw_en       <= 1'b1;
         end
         else begin
-            if (~axi_awready && s_nvme_cnfg.awvalid && s_nvme_cnfg.wvalid && aw_en) begin
+            if (~axi_awready && wr_ok) begin
                 axi_awready <= 1'b1;
                 aw_en       <= 1'b0;
                 axi_awaddr  <= s_nvme_cnfg.awaddr[AXI_ADDR_BITS-1:0];
@@ -302,7 +339,7 @@ module nvme_cnfg_slave (
             axi_wready <= 1'b0;
         end
         else begin
-            if (~axi_wready && s_nvme_cnfg.awvalid && s_nvme_cnfg.wvalid && aw_en)
+            if (~axi_wready && wr_ok)
                 axi_wready <= 1'b1;
             else
                 axi_wready <= 1'b0;

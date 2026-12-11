@@ -109,7 +109,7 @@ if {$cfg(en_net) eq 1} {
 if {$cfg(en_nvme) eq 1} {
     add_files "$hw_dir/hdl/nvme/core"
     add_files "$hw_dir/hdl/nvme/common"
-    source "$scripts_dir/ip_inst/nvme_infrastructure.tcl"
+    source "$scripts_dir/ip_inst/nvme_infrastructure.tcl" -notrace
 }
 if {$cfg(nvme_en_card_mem) eq 1} {
     add_files "$hw_dir/hdl/nvme/stripe"

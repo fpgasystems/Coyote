@@ -30,30 +30,15 @@
 // PCIe link and the SSD's BAR; after enum_done, setup creates the NVMe queues.
 // Both use one MMIO master; the setup RAM serves the SSD's DMA.
 module nvme_pl_top_wrapper #(
-    // Port widths, fixed by the QDMA interfaces in cr_plpcie_nvme.tcl
-    parameter CFG_ADDR_WIDTH = 32,
-    parameter MMIO_ADDR_WIDTH = 64,
-    parameter MMIO_ID_WIDTH = 1,
-    parameter DMA_ADDR_WIDTH = 64,
-    parameter DMA_ID_WIDTH = 4,
-
-    // CMake settings NVME_PL_PCIE_TARGET_MPS, NVME_QUEUE_DEPTH and
-    // NVME_PL_KNOWN_CAP, set by cr_plpcie_nvme.tcl (placeholder defaults)
+    // Set by cr_plpcie_nvme.tcl (placeholder defaults): the CMake settings
+    // NVME_PL_PCIE_TARGET_MPS, NVME_QUEUE_DEPTH and NVME_PL_KNOWN_CAP, and the
+    // clock cycles between link-up and the first configuration access
     parameter PCIE_TARGET_MPS = 0,
     parameter IO_QUEUE_DEPTH = 0,
     parameter [63:0] KNOWN_CAP = 64'h0,
-
-    // Local values. The address map is in lynx_pkg (NVME_PL_*).
-    // Admin queue depth, a power of two in [2,64] (one 4-KiB SQ page)
-    parameter QUEUE_DEPTH = 64,
-    // Setup RAM: one 4-KiB page each for Identify data (reused), admin SQ and
-    // admin CQ, at 4-KiB aligned offsets
-    parameter DISCOVERY_RAM_OFFSET = 32'h0000_0000,
-    parameter ADMIN_SQ_RAM_OFFSET  = 32'h0000_2000,
-    parameter ADMIN_CQ_RAM_OFFSET  = 32'h0000_3000,
+    parameter LINK_SETTLE_CYCLES = 1024,
     // Timeouts in clock cycles (at least 2); the controller-ready and admin CQ
     // waits in polls
-    parameter LINK_SETTLE_CYCLES = 1024,
     parameter TIMEOUT_CYCLES = 1000000,
     parameter TIMEOUT_POLLS = 1000000
 ) (
@@ -93,14 +78,14 @@ module nvme_pl_top_wrapper #(
     output wire [2:0]                     rp_mps_configured,
     output wire [2:0]                     ep_mps_configured,
     output wire                           mps_programmed,
-    output wire [CFG_ADDR_WIDTH-1:0]      last_cfg_addr,
+    output wire [31:0]                    last_cfg_addr,
     output wire [31:0]                    last_csr_addr,
     output wire [31:0]                    last_csr_write_data,
-    output wire [MMIO_ADDR_WIDTH-1:0]     last_mmio_addr,
+    output wire [63:0]                    last_mmio_addr,
     output wire [63:0]                    last_read_data,
 
     // ECAM -> QDMA S_AXI_LITE
-    output wire [CFG_ADDR_WIDTH-1:0]      m_axil_ecam_awaddr,
+    output wire [31:0]                    m_axil_ecam_awaddr,
     output wire [2:0]                     m_axil_ecam_awprot,
     output wire [12:0]                    m_axil_ecam_awuser,
     output wire                           m_axil_ecam_awvalid,
@@ -112,7 +97,7 @@ module nvme_pl_top_wrapper #(
     input  wire [1:0]                     m_axil_ecam_bresp,
     input  wire                           m_axil_ecam_bvalid,
     output wire                           m_axil_ecam_bready,
-    output wire [CFG_ADDR_WIDTH-1:0]      m_axil_ecam_araddr,
+    output wire [31:0]                    m_axil_ecam_araddr,
     output wire [2:0]                     m_axil_ecam_arprot,
     output wire [12:0]                    m_axil_ecam_aruser,
     output wire                           m_axil_ecam_arvalid,
@@ -144,8 +129,8 @@ module nvme_pl_top_wrapper #(
     output wire                           m_axil_csr_rready,
 
     // SSD registers -> QDMA S_AXI_BRIDGE
-    output wire [MMIO_ID_WIDTH-1:0]       m_axi_mmio_awid,
-    output wire [MMIO_ADDR_WIDTH-1:0]     m_axi_mmio_awaddr,
+    output wire [0:0]                     m_axi_mmio_awid,
+    output wire [63:0]                    m_axi_mmio_awaddr,
     output wire [7:0]                     m_axi_mmio_awlen,
     output wire [2:0]                     m_axi_mmio_awsize,
     output wire [1:0]                     m_axi_mmio_awburst,
@@ -161,12 +146,12 @@ module nvme_pl_top_wrapper #(
     output wire                           m_axi_mmio_wlast,
     output wire                           m_axi_mmio_wvalid,
     input  wire                           m_axi_mmio_wready,
-    input  wire [MMIO_ID_WIDTH-1:0]       m_axi_mmio_bid,
+    input  wire [0:0]                     m_axi_mmio_bid,
     input  wire [1:0]                     m_axi_mmio_bresp,
     input  wire                           m_axi_mmio_bvalid,
     output wire                           m_axi_mmio_bready,
-    output wire [MMIO_ID_WIDTH-1:0]       m_axi_mmio_arid,
-    output wire [MMIO_ADDR_WIDTH-1:0]     m_axi_mmio_araddr,
+    output wire [0:0]                     m_axi_mmio_arid,
+    output wire [63:0]                    m_axi_mmio_araddr,
     output wire [7:0]                     m_axi_mmio_arlen,
     output wire [2:0]                     m_axi_mmio_arsize,
     output wire [1:0]                     m_axi_mmio_arburst,
@@ -177,7 +162,7 @@ module nvme_pl_top_wrapper #(
     output wire [3:0]                     m_axi_mmio_arregion,
     output wire                           m_axi_mmio_arvalid,
     input  wire                           m_axi_mmio_arready,
-    input  wire [MMIO_ID_WIDTH-1:0]       m_axi_mmio_rid,
+    input  wire [0:0]                     m_axi_mmio_rid,
     input  wire [63:0]                    m_axi_mmio_rdata,
     input  wire [1:0]                     m_axi_mmio_rresp,
     input  wire                           m_axi_mmio_rlast,
@@ -216,13 +201,13 @@ module nvme_pl_top_wrapper #(
 
     output wire [7:0]                     setup_error_code,
     output wire [3:0]                     dma_bridge_state,
-    output wire [DMA_ADDR_WIDTH-1:0]      dma_last_axi_addr,
+    output wire [63:0]                    dma_last_axi_addr,
     output wire [1:0]                     dma_last_axi_resp,
     output wire                           dma_protocol_error,
 
     // SSD DMA into the setup RAM <- QDMA M_AXI_BRIDGE
-    input  wire [DMA_ID_WIDTH-1:0]        s_axi_dma_awid,
-    input  wire [DMA_ADDR_WIDTH-1:0]      s_axi_dma_awaddr,
+    input  wire [3:0]                     s_axi_dma_awid,
+    input  wire [63:0]                    s_axi_dma_awaddr,
     input  wire [7:0]                     s_axi_dma_awlen,
     input  wire [2:0]                     s_axi_dma_awsize,
     input  wire [1:0]                     s_axi_dma_awburst,
@@ -238,12 +223,12 @@ module nvme_pl_top_wrapper #(
     input  wire                           s_axi_dma_wlast,
     input  wire                           s_axi_dma_wvalid,
     output wire                           s_axi_dma_wready,
-    output wire [DMA_ID_WIDTH-1:0]        s_axi_dma_bid,
+    output wire [3:0]                     s_axi_dma_bid,
     output wire [1:0]                     s_axi_dma_bresp,
     output wire                           s_axi_dma_bvalid,
     input  wire                           s_axi_dma_bready,
-    input  wire [DMA_ID_WIDTH-1:0]        s_axi_dma_arid,
-    input  wire [DMA_ADDR_WIDTH-1:0]      s_axi_dma_araddr,
+    input  wire [3:0]                     s_axi_dma_arid,
+    input  wire [63:0]                    s_axi_dma_araddr,
     input  wire [7:0]                     s_axi_dma_arlen,
     input  wire [2:0]                     s_axi_dma_arsize,
     input  wire [1:0]                     s_axi_dma_arburst,
@@ -254,7 +239,7 @@ module nvme_pl_top_wrapper #(
     input  wire [3:0]                     s_axi_dma_arregion,
     input  wire                           s_axi_dma_arvalid,
     output wire                           s_axi_dma_arready,
-    output wire [DMA_ID_WIDTH-1:0]        s_axi_dma_rid,
+    output wire [3:0]                     s_axi_dma_rid,
     output wire [63:0]                    s_axi_dma_rdata,
     output wire [1:0]                     s_axi_dma_rresp,
     output wire                           s_axi_dma_rlast,
@@ -262,6 +247,20 @@ module nvme_pl_top_wrapper #(
     input  wire                           s_axi_dma_rready
 );
 
+    // Port widths, fixed by the QDMA interfaces in cr_plpcie_nvme.tcl
+    localparam CFG_ADDR_WIDTH = 32;
+    localparam MMIO_ADDR_WIDTH = 64;
+    localparam MMIO_ID_WIDTH = 1;
+    localparam DMA_ADDR_WIDTH = 64;
+    localparam DMA_ID_WIDTH = 4;
+    // The address map is in lynx_pkg (NVME_PL_*).
+    // Admin queue depth, a power of two in [2,64] (one 4-KiB SQ page)
+    localparam QUEUE_DEPTH = 64;
+    // Setup RAM: one 4-KiB page each for Identify data (reused), admin SQ and
+    // admin CQ, at 4-KiB aligned offsets
+    localparam DISCOVERY_RAM_OFFSET = 32'h0000_0000;
+    localparam ADMIN_SQ_RAM_OFFSET  = 32'h0000_2000;
+    localparam ADMIN_CQ_RAM_OFFSET  = 32'h0000_3000;
     // Setup RAM words: the 16-KiB window NVME_PL_RAM_SIZE (lynx_pkg) / 8 bytes
     localparam RAM_ADDR_WIDTH = 11;
 
@@ -303,6 +302,13 @@ module nvme_pl_top_wrapper #(
     wire [7:0]                 ram_a_we, ram_b_we;
     wire [RAM_ADDR_WIDTH-1:0]  ram_a_addr, ram_b_addr;
     wire [63:0]                ram_a_wdata, ram_a_rdata, ram_b_wdata, ram_b_rdata;
+
+    // setup_error and setup_error_code also report enumeration errors, as
+    // codes 0x80 + the nvme_pl_enum_fsm code
+    wire                       fsm_setup_error;
+    wire [7:0]                 fsm_setup_error_code;
+    assign setup_error      = enum_error || fsm_setup_error;
+    assign setup_error_code = enum_error ? {1'b1, enum_error_code[6:0]} : fsm_setup_error_code;
 
     nvme_pl_enum_fsm #(
         .CFG_ADDR_WIDTH(CFG_ADDR_WIDTH),
@@ -568,7 +574,7 @@ module nvme_pl_top_wrapper #(
         .setup_busy(setup_busy),
         .queues_ready(queues_ready),
         .setup_done(setup_done),
-        .setup_error(setup_error),
+        .setup_error(fsm_setup_error),
         .discovery_done(discovery_done),
         .discovery_valid(discovery_valid),
         .controller_info_valid(controller_info_valid),
@@ -592,7 +598,7 @@ module nvme_pl_top_wrapper #(
         .discovered_lbads(discovered_lbads),
         .discovered_metadata_bytes(discovered_metadata_bytes),
         .discovered_lba_bytes(discovered_lba_bytes),
-        .error_code(setup_error_code)
+        .error_code(fsm_setup_error_code)
     );
 
     nvme_pl_axi4_ram_slave #(

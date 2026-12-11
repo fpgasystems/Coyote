@@ -109,20 +109,12 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   if {$cnfg(nvme_attach_host) eq 1} {
-    set axi_nvme_prp [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_prp]
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {64} CONFIG.PROTOCOL {AXI4} \
-      CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
-      CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] $axi_nvme_prp
-
-    set axi_nvme_sq [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_sq]
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {512} CONFIG.PROTOCOL {AXI4} \
-      CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
-      CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] $axi_nvme_sq
-
-    set axi_nvme_cq [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_nvme_cq]
-    set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH {128} CONFIG.PROTOCOL {AXI4} \
-      CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
-      CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] $axi_nvme_cq
+    foreach {nvme_port nvme_width} {axi_nvme_prp 64 axi_nvme_sq 512 axi_nvme_cq 128} {
+      set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH $nvme_width CONFIG.PROTOCOL {AXI4} \
+        CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
+        CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] \
+        [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 $nvme_port]
+    }
   }
 
 
@@ -196,15 +188,15 @@ set_property CONFIG.POLARITY ACTIVE_HIGH [get_bd_ports sys_reset]
 ########################################################################################################
   
      # Create instance: axi_interconnect_0, and set properties
-  if {$cnfg(nvme_attach_host) eq 1} {
-    set nvme_mi 3
-  } else {
-    set nvme_mi 0
-  }
   if {$cnfg(en_avx) eq 1} {
-    set ic0_mi [expr {2*$cnfg(n_reg) + 1 + $nvme_mi}]
+    set ic0_mi [expr {2*$cnfg(n_reg) + 1}]
   } else {
-    set ic0_mi [expr {$cnfg(n_reg) + 1 + $nvme_mi}]
+    set ic0_mi [expr {$cnfg(n_reg) + 1}]
+  }
+  # Host-connected NVMe: three more masters (PRP, SQ, CQ) after the per-region ones
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set nvme_mi_base $ic0_mi
+    incr ic0_mi 3
   }
 
   set cmd "set axi_interconnect_0 \[ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 axi_interconnect_0 ]
@@ -278,13 +270,8 @@ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
     }
   }
 
-  # Host-connected NVMe BAR master interfaces (PRP, SQ, CQ); appended after the per-region axi_ctrl masters.
+  # Host-connected NVMe BAR master interfaces (PRP, SQ, CQ)
   if {$cnfg(nvme_attach_host) eq 1} {
-    if {$cnfg(en_avx) eq 1} {
-      set nvme_mi_base [expr {2*$cnfg(n_reg) + 1}]
-    } else {
-      set nvme_mi_base [expr {$cnfg(n_reg) + 1}]
-    }
     set nvme_master_list [list 0 axi_nvme_prp 1 axi_nvme_sq 2 axi_nvme_cq]
     foreach {nvme_off nvme_port} $nvme_master_list {
       set j [expr {$nvme_mi_base + $nvme_off}]
@@ -328,7 +315,7 @@ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
     }
   }
   if {$cnfg(nvme_attach_host) eq 1} {
-    for {set i $nvme_mi_base} {$i < $nvme_mi_base + $nvme_mi} {incr i} {
+    for {set i $nvme_mi_base} {$i < $ic0_mi} {incr i} {
       append cmd_clk [format " \[get_bd_pins axi_interconnect_0/M%02d_ACLK]" $i]
       append cmd_rst [format " \[get_bd_pins axi_interconnect_0/M%02d_ARESETN]" $i]
     }
