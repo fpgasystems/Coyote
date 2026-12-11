@@ -308,12 +308,12 @@ rdma_mux_retrans inst_mux_retrans (
 
     .m_req_ddr_rd(rdma_mem_rd_cmd),
     .m_req_ddr_wr(rdma_mem_wr_cmd),
+    .s_ddr_wr_sts(s_rdma_mem_wr_sts),
     .s_axis_ddr(axis_rdma_rd_retrans),
     .m_axis_ddr(axis_rdma_wr_retrans)
 );
 
 assign s_rdma_mem_rd_sts.ready = 1'b1;
-assign s_rdma_mem_wr_sts.ready = 1'b1;
 
 assign m_rdma_wr_req.valid = rdma_wr_req.valid;
 assign m_rdma_wr_req.data = rdma_wr_req.data;

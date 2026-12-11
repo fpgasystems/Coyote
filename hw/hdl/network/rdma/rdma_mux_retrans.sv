@@ -45,6 +45,7 @@ module rdma_mux_retrans (
 
     metaIntf.m              m_req_ddr_rd, // Outgoing read commands to the roce_stack
     metaIntf.m              m_req_ddr_wr, // Outgoing write commands to the roce_stack
+    metaIntf.s              s_ddr_wr_sts, // Incoming write status (one per completed write command)
     AXI4S.s                 s_axis_ddr, // Incoming data (mem_rd) from the roce_stack 
     AXI4S.m                 m_axis_ddr // Outgoing data (mem_wr) to the roce_stack 
 
@@ -68,6 +69,10 @@ logic actv_snk;
 logic actv_next;
 logic rd_snk;
 logic rd_next;
+
+// Write commands that the memory has not completed yet
+logic [15:0] wr_pending;
+logic wr_idle;
 
 // Signals to connect to the queues that lead to the control signals toward the top-level module 
 metaIntf #(.STYPE(req_t)) req_user (.*);
@@ -115,12 +120,13 @@ always_comb begin
     end
     else begin
         // Retrans - no active signal set in the s_req_net port, indicates a required retransmission
-        seq_snk_valid = seq_snk_ready & req_ddr_rd.ready & s_req_net.valid;
+        // The slot is only read once all earlier payloads have been written to the memory
+        seq_snk_valid = seq_snk_ready & req_ddr_rd.ready & s_req_net.valid & wr_idle;
         req_user.valid = 1'b0;
         req_ddr_rd.valid = seq_snk_valid;
         req_ddr_wr.valid = 1'b0;
 
-        s_req_net.ready = seq_snk_ready & req_ddr_rd.ready;
+        s_req_net.ready = seq_snk_ready & req_ddr_rd.ready & wr_idle;
     end
 end
 
@@ -128,6 +134,18 @@ end
 logic [63:0] slot_addr;
 assign slot_addr = (64'd1 << RDMA_MEM_SHIFT) |
                    ({s_req_net.data.vfid, s_req_net.data.pid, s_req_net.data.offs[RDMA_OST_BITS-1:0]} << $clog2(PMTU_RDMA));
+
+assign s_ddr_wr_sts.ready = 1'b1;
+assign wr_idle = (wr_pending == 0);
+
+always_ff @(posedge aclk) begin
+    if(aresetn == 1'b0) begin
+        wr_pending <= 0;
+    end
+    else begin
+        wr_pending <= wr_pending + (req_ddr_wr.valid & req_ddr_wr.ready) - s_ddr_wr_sts.valid;
+    end
+end
 
 // Construct the required control-signals towards the top-level-module from the s_req_net-port that is fed by the HLS-stack
 always_comb begin
