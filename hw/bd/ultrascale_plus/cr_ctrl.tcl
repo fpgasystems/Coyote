@@ -67,6 +67,11 @@ proc cr_bd_design_ctrl { parentCell } {
     CONFIG.NUM_WRITE_THREADS {2} \
   ] $axi_main
 
+  # NVMe P2P bursts
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set_property -dict [list CONFIG.MAX_BURST_LENGTH {64} CONFIG.NUM_WRITE_OUTSTANDING {16} CONFIG.NUM_READ_OUTSTANDING {16}] $axi_main
+  }
+
   # Dynamic control
   for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {    
     set cmd "set axi_ctrl_$i \[ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ctrl_$i ]
@@ -103,6 +108,15 @@ proc cr_bd_design_ctrl { parentCell } {
     }
   }
 
+  if {$cnfg(nvme_attach_host) eq 1} {
+    foreach {nvme_port nvme_width} {axi_nvme_prp 64 axi_nvme_sq 512 axi_nvme_cq 128} {
+      set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH $nvme_width CONFIG.PROTOCOL {AXI4} \
+        CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
+        CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] \
+        [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 $nvme_port]
+    }
+  }
+
 
 ########################################################################################################
 # Create ports
@@ -133,6 +147,9 @@ proc cr_bd_design_ctrl { parentCell } {
                 for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {
                     append cmd ":axim_ctrl_$i"
                 }
+            }
+            if {$cnfg(nvme_attach_host) eq 1} {
+                append cmd ":axi_nvme_prp:axi_nvme_sq:axi_nvme_cq"
             }
             append cmd "} \
               CONFIG.ASSOCIATED_RESET {aresetn} \
@@ -175,6 +192,11 @@ set_property CONFIG.POLARITY ACTIVE_HIGH [get_bd_ports sys_reset]
     set ic0_mi [expr {2*$cnfg(n_reg) + 1}]
   } else {
     set ic0_mi [expr {$cnfg(n_reg) + 1}]
+  }
+  # Host-connected NVMe: three more masters (PRP, SQ, CQ) after the per-region ones
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set nvme_mi_base $ic0_mi
+    incr ic0_mi 3
   }
 
   set cmd "set axi_interconnect_0 \[ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 axi_interconnect_0 ]
@@ -248,6 +270,16 @@ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
     }
   }
 
+  # Host-connected NVMe BAR master interfaces (PRP, SQ, CQ)
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set nvme_master_list [list 0 axi_nvme_prp 1 axi_nvme_sq 2 axi_nvme_cq]
+    foreach {nvme_off nvme_port} $nvme_master_list {
+      set j [expr {$nvme_mi_base + $nvme_off}]
+      set cmd [format "connect_bd_intf_net -intf_net axi_interconnect_0_M%02d_AXI \[get_bd_intf_pins axi_interconnect_0/M%02d_AXI] \[get_bd_intf_ports %s]" $j $j $nvme_port]
+      eval $cmd
+    }
+  }
+
 ########################################################################################################
 # Create port connections
 ########################################################################################################
@@ -282,6 +314,12 @@ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
       append cmd_rst [format " \[get_bd_pins axi_interconnect_0/M%02d_ARESETN]" $i]
     }
   }
+  if {$cnfg(nvme_attach_host) eq 1} {
+    for {set i $nvme_mi_base} {$i < $ic0_mi} {incr i} {
+      append cmd_clk [format " \[get_bd_pins axi_interconnect_0/M%02d_ACLK]" $i]
+      append cmd_rst [format " \[get_bd_pins axi_interconnect_0/M%02d_ARESETN]" $i]
+    }
+  }
 
   eval $cmd_clk
   eval $cmd_rst
@@ -306,6 +344,14 @@ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
       set cmd [format "create_bd_addr_seg -range 0x00040000 -offset 0x000%02x0000 \[get_bd_addr_spaces /axi_main] \[get_bd_addr_segs axi_ctrl_$i/Reg] SEG_axi_ctrl_$i\_Reg" [expr {0x10 + $i *4}]]
       eval $cmd
     }
+  }
+
+  # Host-connected NVMe BAR address segments (must match driver-side AXI BRAM controller MEM_DEPTHs).
+  if {$cnfg(nvme_attach_host) eq 1} {
+    # Fixed for every queue depth (sized for 256 entries): SQ 16 KiB, CQ 4 KiB, PRP 1 MiB per device.
+    create_bd_addr_seg -range 0x00040000 -offset 0x04040000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_sq/Reg]   SEG_axi_nvme_sq_Reg
+    create_bd_addr_seg -range 0x00010000 -offset 0x04020000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_cq/Reg]   SEG_axi_nvme_cq_Reg
+    create_bd_addr_seg -range 0x01000000 -offset 0x05000000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_prp/Reg]  SEG_axi_nvme_prp_Reg
   }
 
   save_bd_design

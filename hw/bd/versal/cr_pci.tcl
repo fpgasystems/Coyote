@@ -376,6 +376,11 @@ proc cr_bd_design_static { parentCell } {
     exit 1
   }
 
+  # BAR4 (shell BAR): AxCACHE[1] for the NVMe card window in its upper half
+  set cpm_pcie [expr {$cnfg(pcie_gen) eq 5 ? "CPM_PCIE1" : "CPM_PCIE0"}]
+  set_property CONFIG.CPM_CONFIG [dict merge [get_property CONFIG.CPM_CONFIG $versal_cips_0] \
+    [list ${cpm_pcie}_PF0_BAR4_QDMA_AXCACHE 1]] $versal_cips_0
+
   # AXI NoC
   # The NoC is used to route AXI-MM interfaces from the QDMA to the shell
   # Additionally, it will perform clock-domain crossing, reducing the frequency from 1000 MHz to shell frequency
@@ -421,6 +426,9 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.NOC_PARAMS {} \
     CONFIG.CATEGORY {ps_pcie} \
   ] [get_bd_intf_pins /axi_noc_0/S00_AXI]
+
+  # Shell BAR bandwidth for the NVMe card window
+  set_property CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}} [get_bd_intf_pins /axi_noc_0/S00_AXI]
 
   # CPM_PCIE_NOC_1 is used for QDMA MM data transfers
   set_property -dict [ list \

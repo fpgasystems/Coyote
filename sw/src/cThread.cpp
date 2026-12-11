@@ -24,6 +24,9 @@
  * SOFTWARE.
  */
 
+#include <cerrno>
+#include <cstring>
+
 #include <coyote/cThread.hpp>
 
 #include <boost/date_time/posix_time/posix_time_types.hpp>
@@ -1750,6 +1753,57 @@ void cThread::closeConnTcp(uint16_t session_id) {
     auto guard = lockMgmt();
     closeTcpSession(session_id);
     tcp_sessions.erase(session_id);
+}
+
+nvmeInitIoctl cThread::initNVMe(const std::string& bdf, uint32_t nsid, uint64_t size) {
+    DBG3("cThread: Called initNVMe(bdf=" << bdf << ", nsid=" << nsid << ", size=" << size << ")");
+
+    if (!fcnfg.en_nvme)
+        throw std::runtime_error("ERROR: cThread::initNVMe() called but shell not synthesised with NVMe support");
+
+    nvmeInitIoctl req {};
+    std::strncpy(req.bdf, bdf.c_str(), sizeof(req.bdf) - 1);
+    req.nsid = nsid;
+    req.size = size;
+
+    if (ioctl(fd, IOCTL_NVME_INIT, &req)) {
+        throw std::runtime_error(
+            "ERROR: IOCTL_NVME_INIT failed for bdf=" + bdf + " nsid=" + std::to_string(nsid) +
+            ": " + std::strerror(errno)
+        );
+    }
+
+    DBG2("cThread: NVMe device claimed (dev_id=" << req.dev_id
+         << ", lba_offset=" << req.lba_offset << ", lba_count=" << req.lba_count << ")");
+    return req;
+}
+
+void cThread::closeNVMe(uint32_t dev_id) {
+    DBG3("cThread: Called closeNVMe(dev_id=" << dev_id << ")");
+
+    if (!fcnfg.en_nvme)
+        throw std::runtime_error("ERROR: cThread::closeNVMe() called but shell not synthesised with NVMe support");
+
+    uint64_t arg = dev_id;
+    if (ioctl(fd, IOCTL_NVME_CLOSE, &arg)) {
+        throw std::runtime_error("ERROR: IOCTL_NVME_CLOSE failed for dev_id=" + std::to_string(dev_id) + ": " + std::strerror(errno));
+    }
+}
+
+nvmeInitIoctl cThread::isNVMeRegistered(const std::string& bdf, uint32_t nsid) {
+    DBG3("cThread: Called isNVMeRegistered(bdf=" << bdf << ", nsid=" << nsid << ")");
+
+    if (!fcnfg.en_nvme)
+        throw std::runtime_error("ERROR: cThread::isNVMeRegistered() called but shell not synthesised with NVMe support");
+
+    nvmeInitIoctl req {};
+    std::strncpy(req.bdf, bdf.c_str(), sizeof(req.bdf) - 1);
+    req.nsid = nsid;
+
+    if (ioctl(fd, IOCTL_NVME_IS_REGISTERED, &req)) {
+        throw std::runtime_error("ERROR: IOCTL_NVME_IS_REGISTERED failed: " + std::string(std::strerror(errno)));
+    }
+    return req;
 }
 
 void cThread::lock() {

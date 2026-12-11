@@ -137,6 +137,16 @@ module shell_top (
     (* io_buffer_type = "none" *) output  logic[3:0]                        gt0_txn_out,
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_p,
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_n,
+    {% if cnfg.fdev == 'v80' %}
+
+    // V80 MCIO PCIe x4 link used by the PL NVMe root complex.
+    (* io_buffer_type = "none" *) input  logic[3:0]                         pl_nvme_rxp_in,
+    (* io_buffer_type = "none" *) input  logic[3:0]                         pl_nvme_rxn_in,
+    (* io_buffer_type = "none" *) output logic[3:0]                         pl_nvme_txp_out,
+    (* io_buffer_type = "none" *) output logic[3:0]                         pl_nvme_txn_out,
+    (* io_buffer_type = "none" *) input  logic                              pl_nvme_refclk_p,
+    (* io_buffer_type = "none" *) input  logic                              pl_nvme_refclk_n,
+    {% endif %}
     
     {% if (cnfg.fdev != 'u50d') and (cnfg.fdev != 'v80') %}  
     // GT 1     
@@ -420,11 +430,107 @@ module shell_top (
     AXI4L axi_ctrl [N_REGIONS] ();
     AXI4 #(.AXI4_DATA_BITS(AVX_DATA_BITS)) axim_ctrl [N_REGIONS] ();
     
+{% if cnfg.en_nvme %}
+    // axi_cnfg demuxed: low 16KB → shell_slave, high 16KB → nvme_cnfg_slave
+    AXI4L axi_cnfg_shell ();
+    AXI4L axi_nvme_cnfg ();
+    {% if cnfg.nvme_attach_pl %}
+    // Match the split AXI widths exported by design_plnvme exactly.
+    AXI4 #(.AXI4_DATA_BITS(64))  axi_nvme_prp ();
+    AXI4 #(.AXI4_DATA_BITS(512)) axi_nvme_sq ();
+    AXI4 #(.AXI4_DATA_BITS(128)) axi_nvme_cq ();
+    {% else %}
+    AXI4 axi_nvme_prp ();
+    AXI4 axi_nvme_sq ();
+    AXI4 axi_nvme_cq ();
+    {% endif %}
+    {% if cnfg.nvme_en_card_mem or cnfg.nvme_attach_pl %}
+    {% if cnfg.nvme_en_card_mem %}
+    // NVMe card-memory traffic uses the last NVME_CARD_MEM_CHAN memory channels.
+    {% else %}
+    // Placeholder for design_plnvme's disabled card-memory DMA master.
+    {% endif %}
+    AXI4 axi_nvme_card_mem ();
+    {% endif %}
+    {% if cnfg.nvme_attach_pl %}
+    // nvme_top doorbell MMIO master -> design_plnvme axi_nvme_mmio.
+    AXI4 axi_nvme_mmio ();
+    // design_plnvme host-memory master. It is connected only when the host
+    // streaming destination is enabled.
+    AXI4 axi_nvme_host ();
+    {% if cnfg.en_strm %}
+    localparam integer N_PL_HOST_CLIENTS = 2;
+    AXI4S axis_pl_host_rd [N_PL_HOST_CLIENTS] ();
+    AXI4S axis_pl_host_wr [N_PL_HOST_CLIENTS] ();
+    dmaIntf dma_pl_host_rd [N_PL_HOST_CLIENTS] ();
+    dmaIntf dma_pl_host_wr [N_PL_HOST_CLIENTS] ();
+    {% endif %}
+    logic nvme_pl_ready;
+    logic nvme_setup_done;
+    logic nvme_setup_error;
+    logic [7:0] nvme_setup_error_code;
+    logic nvme_namespace_info_valid;
+    logic nvme_target_nsid_found;
+    logic [31:0] nvme_discovered_nsid;
+    logic [63:0] nvme_discovered_nsze;
+    logic [31:0] nvme_discovered_lba_bytes;
+    logic [7:0] nvme_discovered_mdts;
+    logic [3:0] nvme_mpsmin;
+    {% endif %}
+
+{% endif %}
     {% if cnfg.fpga_arch == 'versal' and not cnfg.en_pr %}
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) s_axi_debug_hub ();
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
 
+{% if cnfg.nvme_card_window %}
+    // NVMe card window split (axi_main is on xclk)
+    AXI4 s_axi_main_r ();
+    AXI4 axi_main_ctrl ();
+    AXI4 axi_nvme_card_win ();
+    AXI4 axi_nvme_card_x ();
+    logic                           nvme_card_tbl_valid;
+    logic [NVME_CARD_TBL_BITS-1:0]  nvme_card_tbl_idx;
+    logic [NVME_CARD_PAGE_BITS-1:0] nvme_card_tbl_page;
+
+    axi_reg_array #(.N_STAGES(1)) inst_main_reg (
+        .aclk(xclk),
+        .aresetn(xresetn),
+        .s_axi(s_axi_main),
+        .m_axi(s_axi_main_r)
+    );
+
+    nvme_card_split inst_nvme_card_split (
+        .aclk(xclk),
+        .aresetn(xresetn),
+        .s_axi(s_axi_main_r),
+        .m_axi_ctrl(axi_main_ctrl),
+        .m_axi_card(axi_nvme_card_x)
+    );
+
+    // Card window to aclk
+    nvme_card_ccross inst_nvme_card_ccross (
+        .xclk(xclk),
+        .xresetn(xresetn),
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(axi_nvme_card_x),
+        .m_axi(axi_nvme_card_win)
+    );
+
+    // Card window to card memory
+    nvme_card_xlat inst_nvme_card_xlat (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .tbl_valid(nvme_card_tbl_valid),
+        .tbl_idx(nvme_card_tbl_idx),
+        .tbl_page(nvme_card_tbl_page),
+        .s_axi(axi_nvme_card_win),
+        .m_axi(axi_nvme_card_mem)
+    );
+
+{% endif %}
     shell_ctrl_cc inst_shell_ctrl_cc (
         .xclk(xclk),
         .xresetn(xresetn),
@@ -441,18 +547,102 @@ module shell_top (
         .axi_debug_hub(s_axi_debug_hub),
         {% endif %}
 
+{% if cnfg.nvme_card_window %}
+        .axi_main(axi_main_ctrl),
+{% else %}
         .axi_main(s_axi_main),
+{% endif %}
         .axi_cnfg(axi_cnfg),
         .axi_ctrl(axi_ctrl),
+{% if cnfg.nvme_attach_host %}
+        .axi_nvme_prp(axi_nvme_prp),
+        .axi_nvme_sq(axi_nvme_sq),
+        .axi_nvme_cq(axi_nvme_cq),
+{% endif %}
         .axim_ctrl(axim_ctrl) 
     );
 
+{% if cnfg.nvme_attach_pl %}
+    nvme_pl_design inst_nvme_pl_design (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .pcie_refclk_p(pl_nvme_refclk_p),
+        .pcie_refclk_n(pl_nvme_refclk_n),
+        .pcie_rxp(pl_nvme_rxp_in),
+        .pcie_rxn(pl_nvme_rxn_in),
+        .pcie_txp(pl_nvme_txp_out),
+        .pcie_txn(pl_nvme_txn_out),
+        .s_axi_mmio(axi_nvme_mmio),
+        .m_axi_prp(axi_nvme_prp),
+        .m_axi_sq(axi_nvme_sq),
+        .m_axi_cq(axi_nvme_cq),
+        .m_axi_card(axi_nvme_card_mem),
+        .m_axi_host(axi_nvme_host),
+        .nvme_pl_ready(nvme_pl_ready),
+        .nvme_setup_done(nvme_setup_done),
+        .nvme_setup_error(nvme_setup_error),
+        .nvme_setup_error_code(nvme_setup_error_code),
+        .nvme_namespace_info_valid(nvme_namespace_info_valid),
+        .nvme_target_nsid_found(nvme_target_nsid_found),
+        .nvme_discovered_nsid(nvme_discovered_nsid),
+        .nvme_discovered_nsze(nvme_discovered_nsze),
+        .nvme_discovered_lba_bytes(nvme_discovered_lba_bytes),
+        .nvme_discovered_mdts(nvme_discovered_mdts),
+        .nvme_mpsmin(nvme_mpsmin)
+    );
+
+{% if cnfg.en_strm %}
+    // Convert the BD-local [0, 8 TiB) host window (identity) into ordinary Coyote
+    // host DMA requests. Client 0 is the existing vFPGA path; client 1 is NVMe.
+    nvme_pl_dma_bridge inst_nvme_pl_dma_bridge (
+        .aclk                 (aclk),
+        .aresetn              (aresetn),
+        .enable               (nvme_pl_ready),
+        .s_axi                (axi_nvme_host),
+        .m_host_dma_rd_req    (dma_pl_host_rd[1]),
+        .m_host_dma_wr_req    (dma_pl_host_wr[1]),
+        .s_axis_host_rd       (axis_pl_host_rd[1]),
+        .m_axis_host_wr       (axis_pl_host_wr[1])
+    );
+{% else %}
+    // Host streaming is disabled, so PL-NVMe host-memory transactions have no
+    // Coyote destination. Keep the optional BD master disconnected.
+    always_comb axi_nvme_host.tie_off_s();
+{% endif %}
+
+{% if not cnfg.nvme_en_card_mem %}
+    // Card-memory DMA is unavailable when EN_MEM=0, as in the HOST-NVMe flow.
+    // Keep the BD port present but disconnected until card memory is enabled.
+    always_comb axi_nvme_card_mem.tie_off_s();
+{% endif %}
+{% endif %}
+{% if cnfg.en_nvme %}
+
+    // Demux the 32KB shell config window: low 16KB → shell_slave, high 16KB → nvme_cnfg_slave
+    nvme_cnfg_axil_split #(
+        .SPLIT_BIT(14)
+    ) inst_nvme_cnfg_demux (
+        .aclk    (aclk),
+        .aresetn (aresetn),
+        .s_axi   (axi_cnfg),
+        .m_axi_0 (axi_cnfg_shell),
+        .m_axi_1 (axi_nvme_cnfg)
+    );
+
+    axil_reg_array inst_axi_cnfg_reg_slice(
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(axi_cnfg_shell),
+        .m_axi(axi_cnfg_r)
+    );
+{% else %}
     axil_reg_array inst_axi_cnfg_reg_slice(
         .aclk(aclk),
         .aresetn(aresetn),
         .s_axi(axi_cnfg),
         .m_axi(axi_cnfg_r)
     );
+{% endif %}
 
 {% if cnfg.fdev == 'u55c' %}
     OBUF #(
@@ -553,6 +743,14 @@ module shell_top (
 {% if cnfg.en_wb %}
     metaIntf #(.STYPE(wback_t)) wback ();
 {% endif %}
+{% if cnfg.en_wb and cnfg.en_nvme %}
+    // One more register stage on the writeback to the static layer (timing)
+    metaIntf #(.STYPE(wback_t)) m_wback_int ();
+    meta_reg #(.DATA_BITS($bits(wback_t))) inst_shell2static_wback_slice (
+        .aclk(xclk), .aresetn(xresetn),
+        .s_meta(m_wback_int), .m_meta(m_wback)
+    );
+{% endif %}
 
     shell_data_cc #(
         .N_STAGES_0(N_REG_SHELL_S0),
@@ -569,7 +767,10 @@ module shell_top (
         .m_dma_rd_req(m_dma_rd_req),
         .s_dma_wr_req(dma_wr_req_int),
         .m_dma_wr_req(m_dma_wr_req),
-{% if cnfg.en_wb %}
+{% if cnfg.en_wb and cnfg.en_nvme %}
+        .s_wback(wback),
+        .m_wback(m_wback_int),
+{% elif cnfg.en_wb %}
         .s_wback(wback),
         .m_wback(m_wback),
 {% endif %}
@@ -620,6 +821,25 @@ module shell_top (
     {% endfor %}
 {% endif %}
 
+{% if cnfg.nvme_attach_pl and cnfg.en_strm %}
+    // Share the existing shell host channel without changing the static QDMA
+    // interface or the existing shell_split_data infrastructure.
+    nvme_pl_dma_mux #(
+        .N_CLIENTS(N_PL_HOST_CLIENTS)
+    ) inst_pl_nvme_host_mux (
+        .aclk            (aclk),
+        .aresetn         (aresetn),
+        .s_client_rd_req (dma_pl_host_rd),
+        .m_shared_rd_req (dma_rd_req[{{ cnfg.strm_chan }}]),
+        .s_shared_rd_data(axis_dyn_in[{{ cnfg.strm_chan }}]),
+        .m_client_rd_data(axis_pl_host_rd),
+        .s_client_wr_req (dma_pl_host_wr),
+        .m_shared_wr_req (dma_wr_req[{{ cnfg.strm_chan }}]),
+        .s_client_wr_data(axis_pl_host_wr),
+        .m_shared_wr_data(axis_dyn_out[{{ cnfg.strm_chan }}])
+    );
+
+{% endif %}
 {% if cnfg.fpga_arch == 'ultrascale_plus' %}
     // ================-----------------------------------------------------------------
     // DEBUG BRIDGE
@@ -904,6 +1124,27 @@ module shell_top (
     // ================-----------------------------------------------------------------
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
+{% if cnfg.nvme_en_card_mem %}
+
+    // NVMe card memory channels
+    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_CARD_MEM_CHAN] ();
+
+    nvme_stripe #(
+{% if cnfg.nvme_card_mem_chan > 1 %}
+        .N_STAGES(N_REG_DYN_CARD_S0),
+{% endif %}
+        .N_CHAN(NVME_CARD_MEM_CHAN)
+    ) inst_strp_nvme_card (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(axi_nvme_card_mem),
+        .m_axi(axi_nvme_mem)
+    );
+
+{% for i in range(0, cnfg.nvme_card_mem_chan) %}
+    `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_CARD_MEM_CHAN+{{ i }}])
+{% endfor %}
+{% endif %}
 	
 {% if cnfg.en_tcp and cnfg.en_rdma %}
     axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_tcp),  .m_axi(axi_mem[0]));
@@ -1511,10 +1752,17 @@ module shell_top (
         .m_axi_ddr(axi_mem[{{ cnfg.n_net_chan }}+:{{ (1+cnfg.n_reg*cnfg.n_card_axi) }}]),
 {% endif %}
 {% if cnfg.en_strm %}
+{% if cnfg.nvme_attach_pl %}
+        .m_host_dma_rd_req(dma_pl_host_rd[0]),
+        .m_host_dma_wr_req(dma_pl_host_wr[0]),
+        .s_axis_host(axis_pl_host_rd[0]),
+        .m_axis_host(axis_pl_host_wr[0]),
+{% else %}
         .m_host_dma_rd_req(dma_rd_req[{{ cnfg.strm_chan }}]),
         .m_host_dma_wr_req(dma_wr_req[{{ cnfg.strm_chan }}]),
         .s_axis_host(axis_dyn_in[{{ cnfg.strm_chan }}]),
         .m_axis_host(axis_dyn_out[{{ cnfg.strm_chan }}]),
+{% endif %}
 {% endif %}
 {% if cnfg.en_mem %}
         .m_card_dma_rd_req(dma_rd_req[{{ cnfg.card_chan }}]),
@@ -1550,6 +1798,31 @@ module shell_top (
         .m_tcp_rx_credit(tcp_rx_credit),
         .s_axis_tcp(axis_tcp_rx),
         .m_axis_tcp(axis_tcp_tx),
+{% endif %}
+{% if cnfg.en_nvme %}
+        .s_axi_nvme_cnfg(axi_nvme_cnfg),
+        .s_axi_nvme_prp(axi_nvme_prp),
+        .s_axi_nvme_sq(axi_nvme_sq),
+        .s_axi_nvme_cq(axi_nvme_cq),
+{% endif %}
+{% if cnfg.nvme_card_window %}
+        .m_nvme_card_tbl_valid(nvme_card_tbl_valid),
+        .m_nvme_card_tbl_idx(nvme_card_tbl_idx),
+        .m_nvme_card_tbl_page(nvme_card_tbl_page),
+{% endif %}
+{% if cnfg.nvme_attach_pl %}
+        .m_axi_nvme_mmio(axi_nvme_mmio),
+        .nvme_pl_ready(nvme_pl_ready),
+        .nvme_setup_done(nvme_setup_done),
+        .nvme_setup_error(nvme_setup_error),
+        .nvme_setup_error_code(nvme_setup_error_code),
+        .nvme_namespace_info_valid(nvme_namespace_info_valid),
+        .nvme_target_nsid_found(nvme_target_nsid_found),
+        .nvme_discovered_nsid(nvme_discovered_nsid),
+        .nvme_discovered_nsze(nvme_discovered_nsze),
+        .nvme_discovered_lba_bytes(nvme_discovered_lba_bytes),
+        .nvme_discovered_mdts(nvme_discovered_mdts),
+        .nvme_mpsmin(nvme_mpsmin),
 {% endif %}
 {% if cnfg.en_host_networking %}
         .m_axis_host_tx(axis_host_tx), 

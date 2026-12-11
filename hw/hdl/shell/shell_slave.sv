@@ -123,6 +123,10 @@ localparam integer TCP_CNFG_REG           = 8;
 // 9, 10 (W1S|W1C|R) : Datapath control set/clear
 localparam integer CTRL_DP_REG_SET        = 9;
 localparam integer CTRL_DP_REG_CLR        = 10;
+`ifdef EN_NVME
+// 11 (RO) : NVMe config
+localparam integer NVME_CNFG_REG          = 11;
+`endif
 // NETWORK 
 // 32 (RW) : IP address
 localparam integer NET_IPADDR_REG         = 32;
@@ -290,6 +294,18 @@ always_ff @(posedge aclk) begin
           axi_rdata[0] <= TCP_FLOW;
           axi_rdata[1] <= QSFP;
         end
+`ifdef EN_NVME
+        NVME_CNFG_REG: begin // NVMe config
+          axi_rdata[0] <= NVME_FLOW;
+          // Attachment (0 HOST, 1 PL) and card window, meaningful only when NVMe is enabled (bit 0).
+          axi_rdata[1] <= NVME_ATTACH_PL;
+          axi_rdata[2] <= NVME_CARD_WINDOW;
+          // Advertise the actual I/O depth to the matching driver.
+          axi_rdata[16:8] <= 9'(NVME_QUEUE_DEPTH);
+          // Advertise the actual number of instantiated device slots.
+          axi_rdata[24:20] <= 5'(NVME_NUM_DEVICES);
+        end
+`endif
 
 `ifdef EN_RDMA
         RDMA_OFFS_REG: // Offset

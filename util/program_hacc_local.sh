@@ -35,9 +35,9 @@
  	exit 1
 fi
 
-#  Arguments: bistream path, driver path and device ID (optional)
+#  Arguments: bistream path, driver path, device ID (optional) and comma-separated BDFs of the NVMe SSDs the driver may claim (optional)
 if [ "$1" == "-h" ]; then
-  echo "Usage: $0 <bitstream_path_within_base> <driver_path_within_base> <device>" >&2
+  echo "Usage: $0 <bitstream_path_within_base> <driver_path_within_base> <device> <nvme_bdf_list>" >&2
   exit 0
 fi
 
@@ -48,6 +48,7 @@ if [ -z "$3" ]; then
 else
   DEVICE=$3
 fi
+NVME_LIST=$4
 
 # Environment set-up --- get IP and MAC address of the FPGA; convert to hex
 CLI_PATH=/opt/hdev/cli
@@ -79,7 +80,13 @@ fi
 echo "** Inserting the driver from $DRIVER_PATH"
 echo "** FPGA IP_ADDRESS: $IP_HEX"
 echo "** FPGA MAC_ADDRESS: $MAC_HEX"
-echo "y" | $CLI_PATH/hdev program driver -i $DRIVER_PATH -p ip_addr=$IP_HEX,mac_addr=$MAC_HEX
+DRIVER_PARAMS="ip_addr=$IP_HEX,mac_addr=$MAC_HEX"
+if [ -n "$NVME_LIST" ]; then
+  # hdev turns commas into spaces, so the NVMe list goes to the driver with '+'
+  echo "** NVMe SSDs: $NVME_LIST"
+  DRIVER_PARAMS="$DRIVER_PARAMS,nvme_allow=${NVME_LIST//,/+}"
+fi
+echo "y" | $CLI_PATH/hdev program driver -i $DRIVER_PATH -p $DRIVER_PARAMS
 if [ $? -ne 0 ]; then
   echo "Error: Failed to insert Coyote driver."
   exit 1

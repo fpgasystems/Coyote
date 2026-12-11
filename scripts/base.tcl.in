@@ -98,6 +98,17 @@ set cfg(en_avx)                 ${EN_AVX}
 set cfg(en_wb)                  ${EN_WB}
 set cfg(en_rdma)                ${EN_RDMA}
 set cfg(en_tcp)                 ${EN_TCP} 
+set cfg(en_nvme)                ${EN_NVME}
+set cfg(nvme_queue_depth)       ${NVME_QUEUE_DEPTH}
+set cfg(nvme_num_devices)       ${NVME_NUM_DEVICES}
+set cfg(nvme_card_mem_chan)     ${NVME_CARD_MEM_CHAN}
+set cfg(nvme_attach_host)       ${NVME_ATTACH_HOST}
+set cfg(nvme_attach_pl)         ${NVME_ATTACH_PL}
+set cfg(nvme_en_card_mem)       ${NVME_EN_CARD_MEM}
+set cfg(nvme_card_window)       ${NVME_CARD_WINDOW}
+set cfg(nvme_pl_pcie_blk_locn)  ${NVME_PL_PCIE_BLK_LOCN}
+set cfg(nvme_pl_pcie_target_mps) ${NVME_PL_PCIE_TARGET_MPS}
+set cfg(nvme_pl_known_cap)      ${NVME_PL_KNOWN_CAP}
 set cfg(en_host_networking)     ${EN_HOST_NETWORKING}
 set cfg(en_sniffer)             ${EN_SNIFFER}
 set cfg(sniffer_vfpga_id)       ${SNIFFER_VFPGA_ID}

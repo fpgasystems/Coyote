@@ -536,6 +536,52 @@ protected:
 	void closeConnTcp(uint16_t session_id);
 
 	/**
+	 * @brief Claim an NVMe SSD for this vFPGA and reserve a per-region byte range from it
+	 *
+	 * On success, the driver claims the NVMe controller, identifies the namespace,
+	 * sets up an I/O queue whose SQ/CQ memory lives in FPGA BRAM and writes the device
+	 * info + LBA permission entry to the FPGA NVMe config registers. The reserved byte
+	 * range is then accessible from this cThread's region via NVMe SQEs issued by the
+	 * vFPGA user logic. For PL-connected NVMe the FPGA sets up the SSD, and the driver
+	 * writes only the permission.
+	 *
+	 * One range per device and region. HOST-connected NVMe claims only SSDs listed in the
+	 * driver's nvme_allow parameter, and an SSD stays claimed until the driver is removed.
+	 *
+	 * @param bdf  PCI BDF string for HOST-connected NVMe; ignored for PL-connected NVMe
+	 * @param nsid Namespace identifier; PL-connected NVMe (one SSD) also accepts 0 for the
+	 *             namespace the FPGA discovered, returned in nsid
+	 * @param size Requested allocation size in bytes; 0 reserves the whole namespace
+	 * @return Populated nvmeInitIoctl with dev_id, lba_size, lba_offset, lba_count, doorbell addresses and mdts
+	 * @throws std::runtime_error if the shell has no NVMe support or the kernel ioctl fails
+	 */
+	nvmeInitIoctl initNVMe(const std::string& bdf, uint32_t nsid, uint64_t size);
+
+	/**
+	 * @brief Release the LBA range previously claimed by initNVMe for this region
+	 *
+	 * Revokes the region's permission for the device. Allocations belong to the vFPGA,
+	 * so any cThread of the vFPGA may release them.
+	 *
+	 * @param dev_id FPGA dev_id returned by initNVMe
+	 * @throws std::runtime_error if the shell has no NVMe support or dev_id is out of range;
+	 *         a dev_id without an allocation is not an error
+	 */
+	void closeNVMe(uint32_t dev_id);
+
+	/**
+	 * @brief Test whether an NVMe device matching (bdf, nsid) is already registered to this region
+	 *
+	 * Populates the output fields of the returned nvmeInitIoctl when result == 0.
+	 *
+	 * @param bdf  PCI BDF string of the NVMe device; ignored for PL-connected NVMe
+	 * @param nsid Namespace identifier (PL: 0 matches the discovered namespace)
+	 * @return Populated nvmeInitIoctl with result == 0 when registered, result == -ENOENT otherwise
+	 * @throws std::runtime_error if the shell has no NVMe support or the kernel ioctl fails
+	 */
+	nvmeInitIoctl isNVMeRegistered(const std::string& bdf, uint32_t nsid);
+
+	/**
 	 * @brief Locks the vFPGA for exclusive access by this cThread
 	 *
 	 * Locking ensures no other operation (even from other processes) is performed on the vFPGA concurrently.

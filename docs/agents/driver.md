@@ -38,7 +38,7 @@ sudo insmod build/coyote_driver.ko ip_addr=<hex>[,<hex>...] mac_addr=<hex>[,<hex
 - Flags: `-std=gnu11 -Wno-declaration-after-statement`, include dirs `include/{,reconfig,vfpga,platform}`. `HMM_KERNEL` is **not** set by the Makefile (see [HMM](#hmm-mmu-notifiers-and-dmabuf)).
 - Kernel version gates (all in-code `LINUX_VERSION_CODE`): `class_create` signature (6.5), `devnode` const (6.0), `pin_user_pages_remote` variants (5.4/5.9/6.5), `eventfd_signal` (6.8), `MODULE_IMPORT_NS("DMA_BUF")` quoting (6.13), dmabuf ioctls only >= 6.2 (otherwise `-1`), `dma_buf_attach_ops.invalidate_mappings` instead of `move_notify` (>= 7.1, [vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c), `gpu_importer_ops`).
 
-Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), all perm `0000`: not exported under `/sys/module/coyote_driver/parameters/`, only settable at `insmod`):
+Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), perm `0000`: not exported under `/sys/module/coyote_driver/parameters/`, only settable at `insmod`; except `nvme_allow`):
 
 | Param | Type / default | Use |
 |---|---|---|
@@ -46,6 +46,7 @@ Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), all perm
 | `mac_addr` | charp array, `{"000A35029DE5"}` | hex MAC per device, same rules -> `shell_cnfg->net_mac` |
 | `eost` | long `1000000` | end-of-startup cycles written to `stat_cnfg->reconfig_eost` if `en_pr` (needed on U55C: no bitstream-done detect) |
 | `en_hmm` | bool `false` | only meaningful with `-DHMM_KERNEL=1` (legacy); DRV-10 |
+| `nvme_allow` | string, empty ([coyote_nvme.c](../../driver/src/coyote_nvme.c)) | BDFs of the SSDs that HOST-attached NVMe may claim, separated by `,`, `+` or a space (hdev turns commas into spaces); `vfpga_nvme_init` refuses others with `-EPERM`. Perm `0644`: writable at run time under `/sys/module/coyote_driver/parameters/`, with `CAP_SYS_ADMIN` |
 
 Load order: program static bitstream -> PCIe rescan -> `insmod` (shell registers are read at probe). See [examples/README.md](../../examples/README.md).
 

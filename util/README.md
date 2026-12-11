@@ -20,14 +20,15 @@ This script:
 
 ### **Usage**
 ```
-./program_hacc_local.sh <bitstream_path> <driver_path> <device_id>
+./program_hacc_local.sh <bitstream_path> <driver_path> <device_id> <nvme_bdf_list>
 ```
 
-If `<device_id>` is omitted, the default is `1`.
+If `<device_id>` is omitted, the default is `1`. `<nvme_bdf_list>` (optional) lists the NVMe SSDs that the driver may claim for host-attached NVMe (driver parameter `nvme_allow`), as comma-separated BDFs; without it, no SSD can be claimed.
 
 ### **Example**
 ```
 ./program_hacc_local.sh build/top.bit drivers/coyote_driver.ko 1
+./program_hacc_local.sh build/top.bit drivers/coyote_driver.ko 1 0000:85:00.0,0000:86:00.0
 ```
 
 ### **Notes**
@@ -49,8 +50,10 @@ This script:
 
 ### **Usage**
 ```
-./program_hacc_remote.sh <bitstream_path> <driver_path> <device_id>
+./program_hacc_remote.sh <bitstream_path> <driver_path> <device_id> <nvme_bdf_list>
 ```
+
+The arguments are those of `program_hacc_local.sh`.
 
 ### **Example**
 ```

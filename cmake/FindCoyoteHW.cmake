@@ -166,6 +166,26 @@ set(EN_NET_1 0 CACHE STRING "QSFP port 1")
 set(EN_HOST_NETWORKING 0 CACHE STRING "Enable host networking")
 
 ##
+## STORAGE
+##
+# Enable NVMe
+set(EN_NVME 0 CACHE STRING "Enable NVMe storage access")
+set(NVME_ATTACH "HOST" CACHE STRING "NVMe SSD attachment: HOST (host PCIe) or PL (V80 PL PCIe)")
+set_property(CACHE NVME_ATTACH PROPERTY STRINGS HOST PL)
+set(NVME_QUEUE_DEPTH 64 CACHE STRING "NVMe I/O queue entries (64, 128, or 256); admin queues remain 64")
+set_property(CACHE NVME_QUEUE_DEPTH PROPERTY STRINGS 64 128 256)
+set(NVME_NUM_DEVICES 1 CACHE STRING "Number of NVMe device slots instantiated in the shell (HOST: 1..16, PL: 1); device IDs remain 4 bits")
+# NVMe card memory channels (more than one: Versal with HBM_IMPL=unified)
+set(NVME_CARD_MEM_CHAN 1 CACHE STRING "Memory channels of the NVMe card memory path (1, 2, 4 or 8)")
+set_property(CACHE NVME_CARD_MEM_CHAN PROPERTY STRINGS 1 2 4 8)
+# PL-attached NVMe (NVME_ATTACH=PL)
+# X1Y2 uses bank 213 (GTYP_QUAD_X1Y7 in Vivado): lanes 1-4 of the V80 MCIO_2 x8 connector.
+# Block to GT quad: PG343, "GT Quad Locations"; bank to MCIO: DS1013, "Adaptive SoC Bank Allocation".
+set(NVME_PL_PCIE_BLK_LOCN "X1Y2" CACHE STRING "PL PCIe hard block of the root port; fixed, see validation_checks_hw")
+set(NVME_PL_PCIE_TARGET_MPS 2 CACHE STRING "Highest PCIe Max Payload Size to select (0 = 128 B ... 5 = 4096 B), limited at run time by both ends; the root port supports up to 3 (1024 B)")
+set(NVME_PL_KNOWN_CAP "0x1800C0301E023FFF" CACHE STRING "Optional fence: CAP register of the target SSD; elaboration fails if it does not meet the CAP assumptions of nvme_pl_setup_fsm; 0 skips the check")
+
+##
 ## RECONFIGURATION
 ##
 # Enable application (vFPGA) reconfiguration
@@ -327,6 +347,17 @@ endfunction()
 macro(validation_checks_hw)
     if(NOT DEFINED CYT_DIR)
         message(FATAL_ERROR "Coyote directory not set.")
+    endif()
+
+    # The V80 top level has the PL NVMe (MCIO) pins, which the shipped V80 static checkpoints lack.
+    # Until they are regenerated, a V80 shell build runs the static flow at the static clock of the
+    # shell flow, and EN_PR=1, which also needs a checkpoint, is rejected.
+    # TODO: checkpoint generation and bringing back the shell flow.
+    if(FDEV_NAME STREQUAL "v80" AND BUILD_SHELL)
+        message(WARNING "V80: no static checkpoint with the PL NVMe pins yet, switching to the static design flow (BUILD_STATIC=1) with SCLK_F=333, the static clock of the shell flow.")
+        set(BUILD_SHELL 0)
+        set(BUILD_STATIC 1)
+        set(SCLK_F 333)
     endif()
 
     # On UltraScale+ devices, Coyote floorplans the shell and the static layer
@@ -859,6 +890,106 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "PR not enabled in the shell.")
         endif()
 
+    endif()
+
+    # NVMe and the build flows: limitations and TODOs
+    # 1. V80 builds run the static flow until the static checkpoints are regenerated (top of this macro).
+    # 2. NVME_PL_PCIE_BLK_LOCN is fixed: another block needs other pins (v80_shell_plnvme.xdc) and other
+    #    sites in the shell pblock (v80_static_floorplan.xdc), which are files, not build options.
+
+    # NVMe attachment and card memory. Keep the derived flags disabled when NVMe itself is disabled.
+    set(NVME_ATTACH_HOST 0)
+    set(NVME_ATTACH_PL 0)
+    set(NVME_EN_CARD_MEM 0)
+    set(NVME_CARD_WINDOW 0)
+    if(EN_NVME)
+        string(TOUPPER "${NVME_ATTACH}" NVME_ATTACH)
+        if(NOT NVME_QUEUE_DEPTH MATCHES "^(64|128|256)$")
+            message(FATAL_ERROR "NVME_QUEUE_DEPTH must be 64, 128, or 256")
+        endif()
+        if(NOT NVME_NUM_DEVICES MATCHES "^([1-9]|1[0-6])$")
+            message(FATAL_ERROR "NVME_NUM_DEVICES must be an integer from 1 to 16")
+        endif()
+        if(NOT NVME_CARD_MEM_CHAN MATCHES "^(1|2|4|8)$")
+            message(FATAL_ERROR "NVME_CARD_MEM_CHAN must be 1, 2, 4 or 8")
+        endif()
+        # The PRP builder and the card window use 4 KB pages
+        if(NOT TLBS_BITS EQUAL 12)
+            message(FATAL_ERROR "EN_NVME requires TLBS_BITS=12 (4 KB pages).")
+        endif()
+        if(NVME_ATTACH STREQUAL "HOST")
+            if(NOT (FPGA_ARCH STREQUAL "ultrascale_plus" OR FDEV_NAME STREQUAL "v80"))
+                message(FATAL_ERROR "NVME_ATTACH=HOST is supported only on UltraScale+ devices and the V80.")
+            endif()
+            if(NOT EN_STRM)
+                message(FATAL_ERROR "NVME_ATTACH=HOST requires EN_STRM=1: the SSD doorbells are written through the host DMA.")
+            endif()
+            if(EN_MEM)
+                # Card memory through the card window of the shell BAR
+                if(FDEV_NAME STREQUAL "u55c" OR FDEV_NAME STREQUAL "u280" OR
+                   (FDEV_NAME STREQUAL "v80" AND HBM_IMPL STREQUAL "unified"))
+                    set(NVME_EN_CARD_MEM 1)
+                else()
+                    message(WARNING "NVME_ATTACH=HOST on ${FDEV_NAME}: the bypass BAR does not cover card memory (on the V80, HBM_IMPL must be unified), so NVMe transfers must use host memory buffers.")
+                endif()
+            endif()
+            # The V80 control SmartConnect has at most 16 masters (see hw/bd/versal/cr_ctrl.tcl)
+            if(FPGA_ARCH STREQUAL "versal")
+                if(EN_AVX)
+                    MATH(EXPR NVME_CTRL_MI "2 * ${N_REGIONS} + 4")
+                else()
+                    MATH(EXPR NVME_CTRL_MI "${N_REGIONS} + 4")
+                endif()
+                if(NVME_CTRL_MI GREATER 16)
+                    message(FATAL_ERROR "NVME_ATTACH=HOST on the V80 needs ${NVME_CTRL_MI} control interconnect masters, more than 16: use fewer regions or EN_AVX=0.")
+                endif()
+            endif()
+            set(NVME_ATTACH_HOST 1)
+        elseif(NVME_ATTACH STREQUAL "PL")
+            if(NOT NVME_NUM_DEVICES EQUAL 1)
+                message(FATAL_ERROR "NVME_ATTACH=PL currently supports only one NVMe device; set NVME_NUM_DEVICES=1.")
+            endif()
+            if(NOT (FDEV_NAME STREQUAL "v80" AND FPGA_ARCH STREQUAL "versal"))
+                message(FATAL_ERROR "NVME_ATTACH=PL is supported only on the V80 (Versal) platform.")
+            endif()
+            if(EN_SHELL_PBLOCK)
+                message(FATAL_ERROR "NVME_ATTACH=PL requires EN_SHELL_PBLOCK=0: the PL PCIe and GT sites lie outside the shell pblock.")
+            endif()
+            if(NOT NVME_PL_PCIE_BLK_LOCN STREQUAL "X1Y2")
+                message(FATAL_ERROR "NVME_PL_PCIE_BLK_LOCN=${NVME_PL_PCIE_BLK_LOCN} is not supported yet: another PL PCIe block also needs other pin constraints and another shell pblock.")
+            endif()
+            if(NOT NVME_PL_PCIE_TARGET_MPS MATCHES "^[0-5]$")
+                message(FATAL_ERROR "NVME_PL_PCIE_TARGET_MPS must be an integer from 0 to 5")
+            endif()
+            if(NOT NVME_PL_KNOWN_CAP MATCHES "^(0|0x[0-9A-Fa-f]+)$")
+                message(FATAL_ERROR "NVME_PL_KNOWN_CAP must be 0 or a hex value (0x...)")
+            endif()
+            set(NVME_ATTACH_PL 1)
+            if(EN_MEM)
+                set(NVME_EN_CARD_MEM 1)
+            endif()
+        else()
+            message(FATAL_ERROR "Invalid NVME_ATTACH='${NVME_ATTACH}'. Expected HOST or PL.")
+        endif()
+
+        if(NVME_EN_CARD_MEM AND NVME_ATTACH_HOST)
+            # Card window: the SSD reaches card memory through the upper 128 MB of the shell BAR,
+            # with a 256 KB slot per device and CID
+            set(NVME_CARD_WINDOW 1)
+            MATH(EXPR NVME_CARD_SLOTS "${NVME_NUM_DEVICES} * ${NVME_QUEUE_DEPTH}")
+            if(NVME_CARD_SLOTS GREATER 512)
+                message(FATAL_ERROR "NVME_ATTACH=HOST with card memory supports NVME_NUM_DEVICES x NVME_QUEUE_DEPTH up to 512 (128 MB card window).")
+            endif()
+        endif()
+
+        if(NVME_EN_CARD_MEM AND (NVME_CARD_MEM_CHAN GREATER 1) AND NOT (NVME_ATTACH_HOST AND FPGA_ARCH STREQUAL "versal" AND HBM_IMPL STREQUAL "unified"))
+            message(FATAL_ERROR "NVME_CARD_MEM_CHAN > 1 is supported only for NVME_ATTACH=HOST on Versal devices with HBM_IMPL=unified.")
+        endif()
+
+        if(NVME_EN_CARD_MEM AND (BUILD_SHELL OR BUILD_STATIC))
+            # NVMe direct DMA owns the top NVME_CARD_MEM_CHAN HBM channels.
+            MATH(EXPR N_MEM_CHAN "${N_MEM_CHAN} + ${NVME_CARD_MEM_CHAN}")
+        endif()
     endif()
 
 endmacro()
