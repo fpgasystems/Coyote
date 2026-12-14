@@ -750,6 +750,10 @@ macro(validation_checks_hw)
             endif()
         endif()
 
+        if(DEFINED EN_MEM_STRIPE)
+            set(EN_MEM_STRIPE_USER ${EN_MEM_STRIPE})
+        endif()
+
         # On UltraScale+ HBM devices, striping is done through the RAMA IP in the design_hbm BD, so bypass Coyote's striping module
         # On UltraScale+ DDR devices, striping is enabled when more than one DDR channel is enabled
         set(EN_MEM_STRIPE 0)
@@ -760,6 +764,16 @@ macro(validation_checks_hw)
         # To reduce PC collisions, striping is enabled on Versal devices with 'unified' HBM implementation
         if(FPGA_ARCH STREQUAL "versal" AND HBM_IMPL STREQUAL "unified")
             set(EN_MEM_STRIPE 1)
+        endif()
+
+        # A user-given EN_MEM_STRIPE (-D, or set() before validation_checks_hw()) can disable the striping chosen above,
+        # but not enable it elsewhere (e.g. one memory channel or 'block' HBM, where fragments would leave the reachable memory)
+        if(DEFINED EN_MEM_STRIPE_USER)
+            if(NOT EN_MEM_STRIPE_USER MATCHES "^[01]$" OR EN_MEM_STRIPE_USER GREATER EN_MEM_STRIPE)
+                message(FATAL_ERROR "EN_MEM_STRIPE=${EN_MEM_STRIPE_USER} not supported; it can be 0, or 1 where striping is enabled by default (Versal HBM_IMPL=unified, UltraScale+ DDR with more than one channel).")
+            endif()
+            set(EN_MEM_STRIPE ${EN_MEM_STRIPE_USER})
+            unset(EN_MEM_STRIPE_USER)
         endif()
 
         # Compare for mismatch

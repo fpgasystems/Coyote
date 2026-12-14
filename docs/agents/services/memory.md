@@ -91,6 +91,7 @@ All expose the same module name `cdma` and ports (`aclk, aresetn, dmaIntf.s rd_C
   - US+ DDR with `N_DDR_CHAN > 1`  -> 1 (`MC_SIZE=DDR_SIZE=34`, `N_STRIPE_CHAN=N_DDR_CHAN`);
   - US+ HBM -> **0** (striping done by RAMA in the BD, see 5.1);
   - Versal + `HBM_IMPL=unified` -> 1 (`MC_SIZE=30`, `N_STRIPE_CHAN=32`, `MEM_OFFSET=2^38`); Versal + `block` -> 0.
+  - A user-given `EN_MEM_STRIPE=0` disables this choice (e.g. unified HBM without striping); a user `1` is accepted only where the choice is already 1. With `unified` and `EN_MEM_STRIPE=0`, the NoC hints in `cr_hbm.tcl` (`NUM_*_OUTSTANDING`, `avg_burst`) still assume striped traffic (they depend on `hbm_impl` only).
 - `N_STRIPE_CHAN` must be a power of two (`N_STRIPE_CHAN_BITS = clog2s`); 3 DDR channels is rejected by CMake (`DDR_AUTO` sets ddr_2 *and* ddr_3 -> "DDRs have not been configured properly").
 - The network channels also go through `axi_stripe` (shell_top_tmplt.txt).
 
@@ -164,7 +165,7 @@ CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg
 | `PMTU_BYTES` | 4096 | `pmtu` | request size; NoC `avg_burst` |
 | `ACLK_F` | 250 | `aclk_f` | CDMA/stripe/memory-interface clock |
 | *(board-set, not user-overridable)* `HCLK_F`, `HBM_SIZE`, `DDR_SIZE`, `N_DDR_CHAN`, `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | see table 7 | `hclk_f`, `hbm_size`, `ddr_size`, `n_ddr_chan`, `mc_size`, `n_stripe_chan`, `mem_offset` | set in the per-board `if(FDEV_NAME ...)` block |
-| `EN_MEM_STRIPE`, `N_MEM_CHAN`, `N_NET_CHAN`, `CARD_CHAN`, `EN_DCARD`, `EN_HCARD` | derived | | see sections 2/4.2 |
+| `EN_MEM_STRIPE`, `N_MEM_CHAN`, `N_NET_CHAN`, `CARD_CHAN`, `EN_DCARD`, `EN_HCARD` | derived (`EN_MEM_STRIPE` user-overridable) | | see sections 2/4.2 |
 
 Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] MEM_FLOW (EN_MEM)`, `[13:8] N_CARD_AXI`, `[14] BLOCK_MEM_IMPL_EN`.
 

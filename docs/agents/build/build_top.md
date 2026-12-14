@@ -121,6 +121,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
 | `HBM_ADDR_MAP` | `auto` (`unified` → `row_bank_column_bgo`, `block` → `coyote_block`) | `auto` / `coyote_block` (Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG`) / `row_bank_column_bgo` (Vivado's `ROW_BANK_COLUMN_BGO`) | The HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology), for both implementations (`cr_hbm.tcl`); the positions of `SID` and `RA0` set the stride at which small strided accesses start to conflict ([memory.md](../services/memory.md#52-versal-hbm-v80---cr_hbmtcl)) | Versal only; a non-`auto` value elsewhere is fatal |
+| `EN_MEM_STRIPE` | *derived* (§4.2) | unset, or `0`; `1` only where the derived value is already 1 (fatal otherwise) | Coyote striping (`axi_stripe`); a user value overrides the derived one, e.g. `0` for Versal `unified` HBM without striping. Stays in the CMake cache: clear with `-UEN_MEM_STRIPE` | Forcing `1` elsewhere (one memory channel, `block` HBM, US+ HBM) would send fragments outside the reachable memory |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
 | `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
@@ -167,7 +168,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944) |
 | `AV_DDR`/`AV_HBM` | `DDR_DEV`={u200,u250}; `HBM_DEV`={u55c,u280,v80} |
 | `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; DDR device -> `EN_DCARD`, HBM device -> `EN_HCARD` |
-| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal with `HBM_IMPL=unified` |
+| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal with `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
 | `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_STRM + EN_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
 | `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
@@ -182,6 +183,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
+- User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
