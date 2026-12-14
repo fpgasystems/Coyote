@@ -120,6 +120,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
+| `HBM_ADDR_MAP` | `auto` (`unified` → `row_bank_column_bgo`, `block` → `coyote_block`) | `auto` / `coyote_block` (Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG`) / `row_bank_column_bgo` (Vivado's `ROW_BANK_COLUMN_BGO`) | The HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology), for both implementations (`cr_hbm.tcl`); the positions of `SID` and `RA0` set the stride at which small strided accesses start to conflict ([memory.md](../services/memory.md#52-versal-hbm-v80---cr_hbmtcl)) | Versal only; a non-`auto` value elsewhere is fatal |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
 | `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
@@ -180,6 +181,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR`.
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).

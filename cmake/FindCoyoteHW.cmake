@@ -102,6 +102,11 @@ set(HBM_SPLIT 0 CACHE STRING "Concatenate HBM ports to achieve higher throughput
 # See hw/bd/versal/cr_hbm.tcl for more details
 set(HBM_IMPL "unified" CACHE STRING "HBM implementation on Versal devices, available: unified or block")
 
+# Address map of the HBM memory controller on Versal devices (row/bank/SID/column within a pseudo-channel), independent of HBM_IMPL
+# auto: row_bank_column_bgo for 'unified', coyote_block for 'block'; coyote_block is Coyote's user-defined map (1BG-15RA-1SID-2BA-5CA-1BG),
+# row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; both apply to either HBM_IMPL; see hw/bd/versal/cr_hbm.tcl
+set(HBM_ADDR_MAP "auto" CACHE STRING "Versal HBM address map, available: auto, coyote_block or row_bank_column_bgo")
+
 set(DATA_DEST_BITS 4 CACHE STRING "Number of bits used to address the coyote stream index.")
 set(VADDR_BITS 48 CACHE STRING "Bits of a virtual address used e.g. in the MMU.")
 
@@ -239,6 +244,7 @@ set(COMP_CORES 8 CACHE STRING "Number of compilation cores")
 
 # Run implementation with optimization, can help close timing but significantly longer compilation time
 set(BUILD_OPT 0 CACHE STRING "Build optimizations (significantly longer compilation times)")
+
 
 ##
 ## DESIGN CHECKPOINTS
@@ -697,6 +703,13 @@ macro(validation_checks_hw)
         if(FPGA_ARCH STREQUAL "versal" AND HBM_SPLIT EQUAL 1)
             message(WARNING "Versal device selected, HBM splitting not supported yet; building with default HBM interface")
             set(HBM_SPLIT 0)
+        endif()
+
+        if(NOT HBM_ADDR_MAP MATCHES "^(auto|coyote_block|row_bank_column_bgo)$")
+            message(FATAL_ERROR "Unsupported HBM_ADDR_MAP=${HBM_ADDR_MAP}; available: auto, coyote_block, row_bank_column_bgo.")
+        endif()
+        if(NOT HBM_ADDR_MAP STREQUAL "auto" AND NOT FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "HBM_ADDR_MAP only applies to Versal devices.")
         endif()
 
         # Total memory AXI channels

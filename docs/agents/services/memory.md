@@ -19,7 +19,7 @@
 | [hw/templates/common/shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) | Instantiates `design_ddr`/`design_hbm`/`hbm_cc_dwc`, `axi_mem[N_MEM_CHAN]`, network `axi_stripe`s, HBM clocks (`IBUFDS0_inst`, `clk_gen_hbm`)/`hbm_cc_dwc` |
 | [hw/templates/common/dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) | Sync/offload `cdma` + `axi_stripe` (`inst_cdma_sync`, `inst_strp_sync`), per-vFPGA `cdma` + `axi_stripe` (`inst_cdma`, `inst_strp`) |
 | [hw/templates/common/lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `MEM_OFFSET`, `MC_SIZE`, `N_STRIPE_CHAN[_BITS]`, `STRIPE_FRAG_SIZE`, `N_MEM_CHAN`, `N_CARD_AXI`, `BLOCK_MEM_IMPL_EN` |
-| [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Memory options (`EN_MEM`, `N_CARD_AXI`, `DDR_AUTO`, `STRIPE_FRAG_SIZE`, `HBM_SPLIT`, `HBM_IMPL`) and per-board constants; `DDR_DEV`/`HBM_DEV`, `EN_DCARD`/`EN_HCARD`/`EN_CARD`, `EN_MEM_STRIPE` logic |
+| [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Memory options (`EN_MEM`, `N_CARD_AXI`, `DDR_AUTO`, `STRIPE_FRAG_SIZE`, `HBM_SPLIT`, `HBM_IMPL`, `HBM_ADDR_MAP`) and per-board constants; `DDR_DEV`/`HBM_DEV`, `EN_DCARD`/`EN_HCARD`/`EN_CARD`, `EN_MEM_STRIPE` logic |
 | [driver/src/vfpga/vfpga_hw.c](../../../driver/src/vfpga/vfpga_hw.c) | `alloc_card_memory`, `free_card_memory`, `trigger_dma_offload`, `trigger_dma_sync` |
 | [driver/src/vfpga/vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) | `tlb_get_user_pages` (card alloc + `mem_block` -> block), `migrate_to_card/host`, `offload_user_pages`, `sync_user_pages` |
 | [driver/include/coyote_defs.h](../../../driver/include/coyote_defs.h) | `N_MEM_BLOCKS`, `MEM_BLOCK_SIZE`, `MEM_START`, `N_SMALL/LARGE_CHUNKS`, card block fields (`card_lblocks`, `card_sblocks`, `card_huge_offs`, `card_reg_offs`) |
@@ -122,11 +122,12 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
   |---|---|---|
   | NMU connections | each NMU lists 32 `CONNECTIONS` (`HBM{0..15}_PORT0` and `_PORT2`, i.e. one port of each of the 32 PCs), which still gives it the whole 32 GiB ("uniform random") | each NMU reaches exactly 1 port (`HBM%d_PORT%d`, point-to-point), `PHYSICAL_LOC NOC_NMU_HBM2E_X<loc>Y0` |
   | Striping | `EN_MEM_STRIPE=1` (`axi_stripe`, `STRIPE_FRAG_SIZE`) to reduce PC collisions | none |
-  | Address map | `ROW_BANK_COLUMN_BGO` | user-defined `1BG-15RA-1SID-2BA-5CA-1BG` |
+  | Address map (`HBM_ADDR_MAP=auto`) | `ROW_BANK_COLUMN_BGO` | user-defined `1BG-15RA-1SID-2BA-5CA-1BG` |
   | `NUM_*_OUTSTANDING` (`n_outsanding`) | `N_OUTSTANDING * PMTU_BYTES / STRIPE_FRAG_SIZE` | `N_OUTSTANDING` |
   | `avg_burst` | `STRIPE_FRAG_SIZE/256*8` | `PMTU_BYTES*8/256` |
   | Per-NMU BW hint | 250 | 12000 |
   | SW | `mem_block` optional (selects a 512 MB window, then striped) | `mem_block` **required**, and `dest` must equal it, else the transfer stalls |
+- **Address map (`HBM_ADDR_MAP`):** the HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology); `HBM_IMPL` decides which NMUs reach which pseudo-channels (unified: all-to-all, block: one NMU per port). `auto` (default): as in the table; `coyote_block` = Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG` (`BA3,RA14..RA0,SID,BA1,BA0,CA5..CA1,BA2`, `SID` at address bit 13); `row_bank_column_bgo` = Vivado's predefined `ROW_BANK_COLUMN_BGO` (`RA14..RA0,SID,BA1,BA0,BA3,CA5..CA1,BA2`, `SID` at bit 14). Both explicit values apply to `unified` and `block`. Set once before the `unified`/`block` controller blocks in `cr_bd_design_hbm` (`hbm_pre_map`, `hbm_user_map`, `hbm_map`); the two `HBM_CHNL0_CONFIG` blocks use it and are otherwise identical.
 - **NMU placement (block):** vFPGA channels are spread evenly: `gap = 64/(N_vfpga_chan+1)`, `loc = round(i*gap)-1` for `i=1..N_vfpga_chan`; `MC = loc/4`, `port = loc%4` (`hbm_nmu_gap`, `hbm_nmu_loc`). The driver re-derives the same formula to turn a `mem_block` into a physical block (`tlb_get_user_pages` in vfpga_gup.c: `DIV_ROUND_CLOSEST(N_MEM_BLOCKS*(t+1), N_REGIONS*N_CARD_AXI+1) - 1`, `t = vfid*N_CARD_AXI + mem_block`). **Both must stay in sync.**
 - **Clocking:** `hclk` comes from Clocking Wizard `clk_gen_hbm` (memory_infrastructure.tcl; input `aclk`, output `HCLK_F` = **400 MHz** for v80; recommended `HCLK_F = 2*ACLK_F`). Only `hclk` is passed to the NoC (`aclk0`); no `hresetn`, no APB/CATTRIP plumbing in the BD (NoC handles HBM init).
 - **Addresses** start at `0x40_0000_0000` (256 GiB) = `MEM_OFFSET` in HW = `MEM_START` in driver.
@@ -158,6 +159,7 @@ CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg
 | `STRIPE_FRAG_SIZE` | 1024 | `stripe_frag_size` / `STRIPE_FRAG_SIZE` | stripe granularity (not used by RAMA) |
 | `HBM_SPLIT` | 0 | `hbm_split` | US+ HBM only: 2 HBM ports per channel (`hbm_wide`) |
 | `HBM_IMPL` | `unified` | `hbm_impl` / `BLOCK_MEM_IMPL_EN` | Versal only: `unified`/`block` |
+| `HBM_ADDR_MAP` | `auto` | `hbm_addr_map` | Versal only: `auto`/`coyote_block`/`row_bank_column_bgo` (5.2) |
 | `N_OUTSTANDING` | 8 | `n_outs` / `N_OUTSTANDING` | CDMA/stripe queue depths, NoC outstanding |
 | `PMTU_BYTES` | 4096 | `pmtu` | request size; NoC `avg_burst` |
 | `ACLK_F` | 250 | `aclk_f` | CDMA/stripe/memory-interface clock |

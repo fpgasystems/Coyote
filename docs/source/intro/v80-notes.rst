@@ -177,6 +177,8 @@ identfied by the `mem_block` paramter, which can take a value between 0 and N_CA
     // NOTE: In "block" mode, the .dest MUST match the mem_block where the buffer is allocated. If it does not match, the transfer will stall.
     coyote::localSg sg = { .addr = mem, .len = 4096, .stream = coyote::STRM_CARD, .dest = 2 };
 
+Independently of the HBM implementation (which sets how HBM_NMUs connect to the HBM channels through the NoC), `HBM_ADDR_MAP` sets the address map of the HBM memory controller, i.e. how an address within a pseudo-channel is split into row, bank, stack ID (SID) and column. By default (`auto`), "unified" uses Vivado's predefined `ROW_BANK_COLUMN_BGO` map and "block" uses Coyote's user-defined map (`1BG-15RA-1SID-2BA-5CA-1BG`). `-DHBM_ADDR_MAP=row_bank_column_bgo` or `-DHBM_ADDR_MAP=coyote_block` selects one of the two maps for either implementation; this changes the stride at which small strided accesses conflict.
+
 .. tip:: The "unified" implementation matches the `Uniform Random` and the block implementation matches the `Point-to-Point` memory mapping. More details can be found in `AMD docs on NoC tuning. <https://docs.amd.com/r/en-US/pg313-network-on-chip/Routing-Use-Cases-and-HBM-Subsystems>`_
 
 
