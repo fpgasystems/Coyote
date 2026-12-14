@@ -124,8 +124,9 @@ if {$cfg(en_pr) eq 0} {
         close_project
     }
 
-    if {$cfg(build_shell) eq 1} {
-        if {$cfg(fpga_arch) eq "ultrascale_plus"} {
+    # BUILD_STATIC=1 with PR is only allowed without nesting (EN_SHELL_PBLOCK=0, CMake validation)
+    if {$cfg(build_shell) eq 1 || $cfg(build_static) eq 1} {
+        if {$cfg(fpga_arch) eq "ultrascale_plus" && $cfg(en_shell_pblock) eq 1} {
             open_checkpoint "$dcp_dir/shell_recombined.dcp"
 
             # Partial shell bitstream, for shell reconfiguration (without static layer)
@@ -133,6 +134,13 @@ if {$cfg(en_pr) eq 0} {
             write_debug_probes -force -quiet -cell "inst_shell" "$bit_dir/shell_top.ltx"
 
             # For completness sake, Coyote top including shell and static layer (user for initial loading of the bitstream)
+            write_bitstream -force -no_partial_bitfile "$bit_dir/cyt_top.bit"
+            write_debug_probes -no_partial_ltxfile -force "$bit_dir/cyt_top.ltx"
+        } elseif {$cfg(fpga_arch) eq "ultrascale_plus" && $cfg(en_shell_pblock) eq 0} {
+            # Not nested (static builds): no partial shell bitstream; flow_dyn.tcl saves config #0 as shell_routed.dcp
+            open_checkpoint "$dcp_dir/shell_routed.dcp"
+
+            # Coyote top including shell and static layer (used for initial loading of the bitstream)
             write_bitstream -force -no_partial_bitfile "$bit_dir/cyt_top.bit"
             write_debug_probes -no_partial_ltxfile -force "$bit_dir/cyt_top.ltx"
         } elseif {$cfg(fpga_arch) eq "versal"} {

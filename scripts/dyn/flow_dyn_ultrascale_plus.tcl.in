@@ -29,6 +29,9 @@
 # and runs PnR on this design (given the floorplanning constraints). Once complete, the shell 
 # is locked and the same repeated for the other apps (but subsequent PnR will be faster since 
 # the shell will remain routed and locked).
+# With a shell pblock (EN_SHELL_PBLOCK=1), PR is nested: the routed shell is subdivided into the vFPGA
+# partitions and recombined at the end. Without it (static builds only), the synthesised static, shell
+# and vFPGA checkpoints are linked directly, as in flow_dyn_versal.tcl.
 
 if {[catch {
     
@@ -41,23 +44,25 @@ source "${CMAKE_BINARY_DIR}/base.tcl"
 # SUBDIVIDE SHELL
 ########################################################################################################
 
-puts "[color $clr_flow "** Subdividing shell ..."]"
-puts "[color $clr_flow "**"]"
+if {$cfg(en_shell_pblock) eq 1} {
+    puts "[color $clr_flow "** Subdividing shell ..."]"
+    puts "[color $clr_flow "**"]"
 
-open_checkpoint "$dcp_dir/shell_routed.dcp"
+    open_checkpoint "$dcp_dir/shell_routed.dcp"
 
-# Subdivide shell
-set cmd "pr_subdivide -cell inst_shell -subcells { "
-for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
-    append cmd "inst_shell/inst_dynamic/inst_user_wrapper_$j "
+    # Subdivide shell
+    set cmd "pr_subdivide -cell inst_shell -subcells { "
+    for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
+        append cmd "inst_shell/inst_dynamic/inst_user_wrapper_$j "
+    }
+    append cmd " } \"$dcp_dir/shell/shell_synthed.dcp\" "
+    eval $cmd
+    write_checkpoint -force "$dcp_dir/shell_subdivided.dcp"
+
+    puts "[color $clr_flow "** Shell subdivided"]"
+    puts "[color $clr_flow "**"]"
+    close_project
 }
-append cmd " } \"$dcp_dir/shell/shell_synthed.dcp\" "
-eval $cmd
-write_checkpoint -force "$dcp_dir/shell_subdivided.dcp"
-
-puts "[color $clr_flow "** Shell subdivided"]"
-puts "[color $clr_flow "**"]"
-close_project       
 
 ########################################################################################################
 # LINK, PLACE & ROUTE, CONFIG #0
@@ -69,14 +74,29 @@ puts "[color $clr_flow "**"]"
 create_project -in_memory -part $part
 
 # Config 0 - init impl
-add_file "$dcp_dir/shell_subdivided.dcp"
+if {$cfg(en_shell_pblock) eq 1} {
+    add_file "$dcp_dir/shell_subdivided.dcp"
+} else {
+    # EN_SHELL_PBLOCK=0 is only valid with BUILD_STATIC=1 on UltraScale+ (CMake validation); there, synth_static.tcl
+    # writes static_synthed.dcp (top-level, cyt_top) earlier in the same build, as a make dependency of this flow
+    add_files "$dcp_dir/static/static_synthed.dcp"
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/impl"
+    add_files "$dcp_dir/shell/shell_synthed.dcp"
+    set_property SCOPED_TO_CELLS {inst_shell} [get_files "$dcp_dir/shell/shell_synthed.dcp"]
+}
 
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/shell/impl"
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
-add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/fplan"
+if {$cfg(en_shell_pblock) eq 1} {
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/fplan"
+}
 if {$cfg(fplan_path) != "0"} {
     add_files -fileset [get_filesets constrs_1] "$cfg(fplan_path)"
     set_property PROCESSING_ORDER LATE [get_files [file tail $cfg(fplan_path)]]
+} elseif {$cfg(en_shell_pblock) eq 0} {
+    # Without nesting, there is no shell_subdivided.dcp to floorplan by hand (see pnr_shell.tcl)
+    puts "ERROR: No vFPGA floorplan provided. Please provide a floorplan before proceeding with PnR."
+    exit 1
 }
 
 for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
@@ -132,6 +152,10 @@ if {$cfg(build_opt) eq 1} {
 }
 
 write_checkpoint -force "$dcp_dir/config_0/shell_routed_c0.dcp"
+# Without nesting, config 0 is also the full design for cyt_top (bitgen.tcl)
+if {$cfg(en_shell_pblock) eq 0} {
+    write_checkpoint -force "$dcp_dir/shell_routed.dcp"
+}
 
 report_utilization -file "$rprt_dir/config_0/shell_utilization_c0.rpt"
 report_route_status -file "$rprt_dir/config_0/shell_route_status_c0.rpt"
@@ -225,13 +249,15 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
 ########################################################################################################
 # RECOMBINE
 ########################################################################################################
-puts "[color $clr_flow "** Recombining ..."]"
-puts "[color $clr_flow "**"]"
+if {$cfg(en_shell_pblock) eq 1} {
+    puts "[color $clr_flow "** Recombining ..."]"
+    puts "[color $clr_flow "**"]"
 
-open_checkpoint "$dcp_dir/config_0/shell_routed_c0.dcp"
-pr_recombine -cell inst_shell
-write_checkpoint -force "$dcp_dir/shell_recombined.dcp"
-close_project
+    open_checkpoint "$dcp_dir/config_0/shell_routed_c0.dcp"
+    pr_recombine -cell inst_shell
+    write_checkpoint -force "$dcp_dir/shell_recombined.dcp"
+    close_project
+}
 
 ########################################################################################################
 

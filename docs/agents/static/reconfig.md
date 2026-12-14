@@ -43,7 +43,7 @@
 | Other vFPGAs | all offline during PR | unaffected (independent) |
 | Bitstream | `shell_top.bin` (US+) / `shell_top.pdi` (Versal) | `vfpga_c<cfg>_<vfid>.bin` (US+) / `.pdi` (Versal) under `bitstreams/config_<cfg>/` |
 | Static layer | untouched (same routed-locked checkpoint required) | untouched |
-| Both on same build | US+: yes (nested DFX via `pr_subdivide`/`pr_recombine`); Versal: no, CMake `FATAL_ERROR` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `FPGA_ARCH STREQUAL "versal" AND EN_PR AND EN_SHELL_PBLOCK`; see [summary](../coyote_top.md#ultrascale-vs-versal-summary)) |
+| Both on same build | US+: yes (nested DFX via `pr_subdivide`/`pr_recombine`); US+ static flow (`BUILD_STATIC=1`, `EN_PR=1`, `EN_SHELL_PBLOCK=0`): no, app PR only; Versal: no, CMake `FATAL_ERROR` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `FPGA_ARCH STREQUAL "versal" AND EN_PR AND EN_SHELL_PBLOCK`; see [summary](../coyote_top.md#ultrascale-vs-versal-summary)) |
 
 Shell and app reconfiguration use the **same** hardware PR channel and the same host DMA path; only the bitstream content and decoupling differ. Typical times: ~50 ms (shell; the `dmesg` "shell reconfiguration kernel time" spans the whole ioctl body: `shell_pci_remove`, PR, reset, `shell_pci_init`, [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c), `case IOCTL_RECONFIGURE_SHELL`, not just the PR transfer), ~850 ms end-to-end including reading the bitstream and kernel buffer setup (example 5). The `dmesg` "shell/app reconfiguration hardware time" (µs) covers only the PR transfer, from `reconfigure_start` to the EOS IRQ; on US+ it includes the `eos_time` wait (section 2.1).
 
@@ -142,9 +142,9 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 
 **Implementation flows (CMake `BUILD_*`, see [static_top.md](static_top.md#8-routed-locked-checkpoints)):**
 - Shell flow, no app PR (`EN_PR=0`): link synthed shell/user DCPs against the static checkpoint, `link_design -reconfig_partitions {inst_shell}`, P&R, `shell_routed.dcp`; bitgen writes `shell_top.*` and `cyt_top.*` from the same DCP.
-- US+ app PR (`EN_PR=1`): [flow_dyn_ultrascale_plus.tcl.in](../../../scripts/dyn/flow_dyn_ultrascale_plus.tcl.in): `pr_subdivide` the routed shell into vFPGA cells -> link/P&R config 0 with `FPLAN_PATH` floorplan -> lock (`shell_routed_locked.dcp`) -> P&R configs 1..N-1 on the locked shell -> `pr_recombine` (`shell_recombined.dcp`) used for the shell bitstream.
-- Versal app PR: [flow_dyn_versal.tcl.in](../../../scripts/dyn/flow_dyn_versal.tcl.in): no subdivide/recombine; static re-implemented with `static_synthed_<FDEV_NAME>_gen<PCIE_GEN>.dcp`, vFPGAs as reconfig partitions directly, requires `EN_SHELL_PBLOCK=0` and `FPLAN_PATH`.
-- `BUILD_STATIC=1` produces only `cyt_top.*` (no `shell_top.*`, [bitgen.tcl.in](../../../scripts/impl/bitgen.tcl.in), `en_pr eq 0` branch). Versal with `EN_PR=1`: `cyt_top.pdi` comes from `shell_routed.dcp`, the vFPGA PDIs from `config_<i>/shell_routed_c<i>.dcp` (bitgen.tcl.in, `else` branch of `en_pr eq 0`, `versal` case).
+- US+ app PR (`EN_PR=1`): [flow_dyn_ultrascale_plus.tcl.in](../../../scripts/dyn/flow_dyn_ultrascale_plus.tcl.in): `pr_subdivide` the routed shell into vFPGA cells -> link/P&R config 0 with `FPLAN_PATH` floorplan -> lock (`shell_routed_locked.dcp`) -> P&R configs 1..N-1 on the locked shell -> `pr_recombine` (`shell_recombined.dcp`) used for the shell bitstream. With `EN_SHELL_PBLOCK=0` (static flow only) the same script skips subdivide/recombine and links `static_synthed.dcp`, `shell_synthed.dcp` and the user dcps directly, as on Versal; config 0 is also saved as `shell_routed.dcp` for `cyt_top.bit`, and no `shell_top.*` is written.
+- Versal app PR: [flow_dyn_versal.tcl.in](../../../scripts/dyn/flow_dyn_versal.tcl.in): no subdivide/recombine; static re-implemented with `static_synthed_<FDEV_NAME>_gen<PCIE_GEN>.dcp` (static flow: this build's `static_synthed.dcp`), vFPGAs as reconfig partitions directly, requires `EN_SHELL_PBLOCK=0` and `FPLAN_PATH`.
+- `BUILD_STATIC=1` produces only `cyt_top.*` (no `shell_top.*`, [bitgen.tcl.in](../../../scripts/impl/bitgen.tcl.in), `en_pr eq 0` branch), plus the vFPGA partials with `EN_PR=1` (requires `EN_SHELL_PBLOCK=0`, both architectures). Versal with `EN_PR=1`: `cyt_top.pdi` comes from `shell_routed.dcp`, the vFPGA PDIs from `config_<i>/shell_routed_c<i>.dcp` (bitgen.tcl.in, `else` branch of `en_pr eq 0`, `versal` case).
 - `BUILD_APP=1`: link new apps into an existing shell (`SHELL_PATH`/checkpoints/`shell_routed_locked.dcp`), [flow_app.tcl.in](../../../scripts/dyn/flow_app.tcl.in).
 - Invariant: a partial image is only valid for the exact routed-locked static (and, for app PR, shell) checkpoint it was built against (example 5: "same static layer checkpoint").
 - Floorplans: `hw/constraints/<fdev>/fplan` (shell pblock) and the user's `FPLAN_PATH` ([examples/10_app_reconfiguration/hw/floorplans](../../../examples/10_app_reconfiguration/hw/floorplans/)) for vFPGA pblocks; see [../build/constraints.md](../build/constraints.md).
@@ -156,7 +156,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 | `EN_PR` | Build vFPGA reconfigurable partitions; sets `PR_FLOW`/`pr_cnfg` (driver `en_pr`) |
 | `N_CONFIG` | Number of app configurations per vFPGA (`N_REGIONS x N_CONFIG` apps via `load_apps`) |
 | `FPLAN_PATH` | vFPGA floorplan XDC (required for `EN_PR=1`) |
-| `EN_SHELL_PBLOCK` | Floorplan + reconfigurability of shell (`shell_pblock_cnfg`); must be 0 with `EN_PR=1` on Versal; only `0` allowed for `BUILD_STATIC=1` or Versal+PR |
+| `EN_SHELL_PBLOCK` | Floorplan + reconfigurability of shell (`shell_pblock_cnfg`); must be 0 with `EN_PR=1` on Versal and in the static flow; only `0` allowed for `BUILD_STATIC=1` or Versal+PR |
 | `EOS_TIME` / module param `eost` | US+ end-of-startup delay in pclk cycles |
 | `NR_PR` (`N_REG_PR`) | `pr_reg_slice` stages before ICAP (US+) |
 | `NR_SD` / `NR_ST_S0/S1` | Static decouple/slice depth |
