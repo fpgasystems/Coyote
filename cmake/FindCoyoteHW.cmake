@@ -225,6 +225,10 @@ set(SCLK_F 250 CACHE STRING "Static layer clock frequency")
 # Additionally, using PCIe Gen5x8 leaves room for one more QDMA core at Gen5x8, therefore up to 64 Gb/s
 set(PCIE_GEN 4 CACHE STRING "Versal PCIe configuration: Gen4x16 or Gen5x8")
 
+# V80 PCIe bifurcation: two Gen5x8 QDMAs (CPM PCIE1 and PCIE0), each with its own shell and HBM stack
+# The host must bifurcate the slot into x8x8 (BIOS setting)
+set(PCIE_BIFURCATED 0 CACHE STRING "V80 PCIe bifurcation: two Gen5x8 links, two shells")
+
 # Clock uncertainty for HLS synthesis; default 27% since HLS estimates can be different from the actual PnR
 # Therefore, HLS synthesis should always be performed conservatively, with a higher clock uncertainty
 set(HLS_CLOCK_UNCERTAINTY "27" CACHE STRING "HLS synthesis clock uncertainty [%]")
@@ -542,6 +546,12 @@ macro(validation_checks_hw)
                 set(MEM_START ${MEM_OFFSET})
                 set(N_MEM_BLOCKS 64) # 32 PCs x 2 ports
                 set(MEM_BLOCK_BITS 29) # 512 MiB per port
+                # PCIe bifurcation: each shell owns one HBM stack (16 PCs) and stripes over it;
+                # the second shell's stack starts 16 GiB higher (write_hdl.py, cr_hbm.tcl)
+                if(PCIE_BIFURCATED)
+                    set(N_STRIPE_CHAN 16)
+                    set(N_MEM_BLOCKS 32) # 16 PCs x 2 ports
+                endif()
             endif()
 
             if (BUILD_SHELL OR BUILD_APP) 
@@ -707,6 +717,31 @@ macro(validation_checks_hw)
         # TODO (Versal): Add networking
         if (EN_NET AND FPGA_ARCH STREQUAL "versal")
             message(FATAL_ERROR "Networking not supported yet on Versal devices.")
+        endif()
+
+        # PCIe bifurcation: two shells, each behind its own Gen5x8 QDMA
+        if(NOT (PCIE_BIFURCATED EQUAL 0 OR PCIE_BIFURCATED EQUAL 1))
+            message(FATAL_ERROR "PCIE_BIFURCATED must be 0 or 1.")
+        endif()
+        if(PCIE_BIFURCATED)
+            if(NOT FDEV_NAME STREQUAL "v80")
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 is only supported on the V80 (FDEV_NAME=v80).")
+            endif()
+            if(NOT PCIE_GEN EQUAL 5)
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 requires PCIE_GEN=5 (two Gen5x8 links).")
+            endif()
+            if(NOT BUILD_STATIC)
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 requires the static flow (BUILD_STATIC=1, BUILD_SHELL=0); there is no prebuilt static checkpoint.")
+            endif()
+            if(EN_SHELL_PBLOCK)
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support shell reconfiguration; set EN_SHELL_PBLOCK=0.")
+            endif()
+            if(EN_PR)
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support application reconfiguration; set EN_PR=0.")
+            endif()
+            if(EN_DCARD)
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 supports only HBM as card memory.")
+            endif()
         endif()
         
         # Mult user channels
@@ -1097,6 +1132,9 @@ macro(gen_dep_lists)
     # Synthesis
     set(DEP_DCP_LIST_SYNTH_STATIC ${CMAKE_BINARY_DIR}/checkpoints/static/static_synthed.dcp)
     set(DEP_DCP_LIST_SYNTH_SHELL ${CMAKE_BINARY_DIR}/checkpoints/shell/shell_synthed.dcp)
+    if(PCIE_BIFURCATED)
+        set(DEP_DCP_LIST_SYNTH_SHELL_1 ${CMAKE_BINARY_DIR}/checkpoints/shell/shell_1_synthed.dcp)
+    endif()
     set(DEP_DCP_LIST_SYNTH_USER  "")
     foreach(i RANGE ${NN_CONFIG})
         foreach(j RANGE ${NN_REGIONS})
@@ -1206,6 +1244,14 @@ macro(gen_targets)
     set(SYNTH_CMD_SHELL   COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell.tcl -notrace)
     set(SYNTH_CMD_USER    COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_user.tcl -notrace)
 
+    # PCIe bifurcation: each shell has its own project and netlist; the shell scripts take the shell index as argument
+    if(PCIE_BIFURCATED)
+        set(SHELL_PRJCT_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_shell.tcl -notrace -tclargs 0
+                            COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_shell.tcl -notrace -tclargs 1)
+        set(SYNTH_CMD_SHELL   COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell.tcl -notrace -tclargs 0)
+        set(SYNTH_CMD_SHELL_1 COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell.tcl -notrace -tclargs 1)
+    endif()
+
     set(LINK_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/link.tcl -notrace)
 
     set(COMP_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/pnr_shell.tcl -notrace)
@@ -1271,7 +1317,7 @@ macro(gen_targets)
         add_custom_command(
             OUTPUT ${DEP_DCP_LIST_SYNTH_USER}
             ${SYNTH_CMD_USER}
-            DEPENDS ${DEP_DCP_LIST_SYNTH_SHELL}
+            DEPENDS ${DEP_DCP_LIST_SYNTH_SHELL} ${DEP_DCP_LIST_SYNTH_SHELL_1}
         )
 
         if(BUILD_SHELL)
@@ -1286,6 +1332,15 @@ macro(gen_targets)
                 ${SYNTH_CMD_SHELL}
                 DEPENDS ${DEP_DCP_LIST_SYNTH_STATIC}
             )
+
+            # PCIe bifurcation: the second shell's netlist (independent of the first, so make -j2 runs both)
+            if(PCIE_BIFURCATED)
+                add_custom_command(
+                    OUTPUT ${DEP_DCP_LIST_SYNTH_SHELL_1}
+                    ${SYNTH_CMD_SHELL_1}
+                    DEPENDS ${DEP_DCP_LIST_SYNTH_STATIC}
+                )
+            endif()
 
             add_custom_command(
                 OUTPUT ${DEP_DCP_LIST_SYNTH_STATIC}

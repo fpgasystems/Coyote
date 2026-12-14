@@ -66,6 +66,8 @@ if arg1 == 2 :
     proj_dir = build_dir + '/${CMAKE_PROJECT_NAME}'
 if arg1 == 3 :
     proj_dir = build_dir + '/${CMAKE_PROJECT_NAME}_sim'
+if arg1 == 4 :
+    proj_dir = build_dir + '/${CMAKE_PROJECT_NAME}_shell_1'
 
 output_dir = proj_dir + '/hdl'
 static_dir = output_dir + '/static'
@@ -117,7 +119,15 @@ if arg1 == 0 :
     # Shell layer
     renderhdl(env_common, 'shell_top', static_dir, 0)
     
-if arg1 == 1 :
+if arg1 == 4 :
+    #
+    # Second shell (PCIe bifurcation): the shell flow below, for the shell that owns HBM stack 1,
+    # whose card memory starts 16 GiB above the first shell's
+    #
+    cfg['mem_offset'] = cfg['mem_offset'] + (1 << 34)
+    cfg['mem_start'] = cfg['mem_start'] + (1 << 34)
+
+if arg1 == 1 or arg1 == 4 :
     #
     # Shell flow
     #

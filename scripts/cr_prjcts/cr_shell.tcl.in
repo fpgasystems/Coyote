@@ -37,6 +37,12 @@ unset ::env(PYTHONHOME)
 
 source "${CMAKE_BINARY_DIR}/base.tcl"
 
+# PCIe bifurcation: this script runs once per shell, with the shell index (0 or 1) as argument;
+# the second shell has its own project and netlist, and owns HBM stack 1 (cr_hbm.tcl)
+if {$cfg(pcie_bifurcated) eq 1} {
+    set cfg(shell_idx) [lindex $argv 0]
+}
+
 ########################################################################################################
 # CREATE PROJECT
 ########################################################################################################
@@ -45,6 +51,9 @@ puts "[color $clr_flow "**"]"
 
 # Create project
 set proj_dir "$build_dir/$project\_shell"
+if {$cfg(shell_idx) eq 1} {
+    set proj_dir "$build_dir/$project\_shell_1"
+}
 create_project $project $proj_dir -part $part -force
 set proj [current_project]
 set_property IP_REPO_PATHS $lib_dir [current_fileset]
@@ -81,7 +90,11 @@ proc call_write_hdl {r_path op c_cnfg c_reg} {
     set output [exec /usr/bin/python3 "$r_path/write_hdl.py" $op $c_cnfg $c_reg]
     puts $output
 }
-call_write_hdl $build_dir 1 0 0
+if {$cfg(shell_idx) eq 1} {
+    call_write_hdl $build_dir 4 0 0
+} else {
+    call_write_hdl $build_dir 1 0 0
+}
 
 # Add source files
 add_files "$hw_dir/hdl/pkg"
