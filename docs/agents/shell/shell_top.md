@@ -56,7 +56,7 @@ shell_top
  ├─ debug_bridge_dynamic     -> US+ only: demux of the shell BSCAN chain into N_REGIONS user chains
  ├─ shell_slave              -> axi_cnfg regs (probe, config readback, IP/MAC, decouple, DMA/net stats)
  ├─ network_top              -> if EN_NET (RDMA / TCP / sniffer); see ../services/network.md
- ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc)   -> if EN_CARD; see ../services/memory.md
+ ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc; PCIE_BIFURCATED: one HBM stack per shell)   -> if EN_CARD; see ../services/memory.md
  ├─ design_dynamic_top (dynamic_top_tmplt)
  │    ├─ dcpl_select, decoupling of all vFPGA-facing interfaces (axis/dma/axil/meta decouplers)
  │    ├─ host path (EN_STRM): dma_reg_array -> mux_host -> [axis_ccross to uclk] -> slices -> decoupler

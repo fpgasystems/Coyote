@@ -197,6 +197,7 @@ Consequences:
 | `N_HCHAN` (fixed 3) / `N_SCHAN` | [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) -> [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | Number of DMA channels; XDMA `xdma_{r,w}num_chnl`, bypass bitmask |
 | `SCLK_F` | CMake | Versal `xclk` frequency (US+ fixed 250) |
 | `PCIE_GEN` | CMake | Versal CPM PCIE0 x16 vs PCIE1 x8, `PCIE_GT_BITS` |
+| `PCIE_BIFURCATED` | CMake | V80: adds PCIE0 as a second Gen5x8 QDMA with its own wrappers and shell ([host_dma.md](host_dma.md#9-pcie-bifurcation-v80)) |
 | `NR_ST_S0` (`N_REG_STAT_S0`, default 2) | CMake | Register stages in `dcpl_static` (module default 3 is overridden) |
 | `NR_ST_S1` (`N_REG_STAT_S1`, default 2) | CMake | No effect (`N_STAGES_1` unused in `dcpl_static`) |
 | `N_REG_STA_DCPL` (`NR_SD`, default 3) | CMake | Pipeline stages of the decouple flag |

@@ -98,6 +98,7 @@ make app       (EN_PR only) US+: flow_dyn.tcl (subdivide -> cfg0 PnR -> lock -> 
                             app flow: flow_app.tcl
 make bitgen    bitgen.tcl (+ fix_bif.py + bootgen on Versal)
 ```
+With `PCIE_BIFURCATED=1` (V80), each shell has its own project and netlist: `cr_shell.tcl` and `synth_shell.tcl` run once per shell with the shell index as argument (`-tclargs 0`/`1`, read into `cfg(shell_idx)`, which `base.tcl` sets to 0). The second shell gets `<prj>_shell_1` (`write_hdl 4`) and `checkpoints/shell/shell_1_synthed.dcp`; the two shell syntheses are separate rules on the static DCP, so `make -j2 synth` runs them in parallel. `link.tcl` scopes each shell DCP to its own cell (`inst_shell`, `inst_shell_1`) and the config-0 user DCPs to both.
 
 ## 4. Configuration parameters
 
@@ -148,6 +149,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `HCLK_F` | *derived* (450 u55c/u280, 400 v80, 1 u200/u250) | do not set | HBM clock; **overwritten by validation** (a user value is ignored) | HBM devices |
 | `SCLK_F` | 250 | MHz | Static-layer clock | Versal only (CIPS-generated); US+ fixed 250. V80 shell flow: forced to **333** (checkpoint was built at that value); only honoured in static flow |
 | `PCIE_GEN` | 4 | 4 or 5 | V80: Gen4x16 or Gen5x8 (`PCIE_GT_BITS` 16/8); picks checkpoint `..._gen<N>.dcp` | Versal only; US+ is Gen3x16 |
+| `PCIE_BIFURCATED` | 0 | 0/1 | V80: two Gen5x8 QDMAs, each with its own shell netlist ([host_dma.md](../static/host_dma.md#9-pcie-bifurcation-v80)); exported | V80, `PCIE_GEN=5`, static flow, `EN_PR=0`, `EN_SHELL_PBLOCK=0`; card memory only as HBM, one stack per shell (V80 device block: `N_STRIPE_CHAN=16`, `N_MEM_BLOCKS=32`) |
 | `HLS_CLOCK_UNCERTAINTY` | 27 | % | HLS clock uncertainty for user HLS kernels | |
 | `STATIC_PROBE`, `SHELL_PROBE` | 1044942 | 32-bit ID | Magic values read by driver (`probe`) | Use a unique `SHELL_PROBE` to tell shells apart (validation prints a hint if equal) |
 | `COMP_CORES` | 8 | | `launch_runs -jobs N` for synthesis only (PnR is mostly single-threaded) | |
@@ -188,6 +190,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking) on the V80; VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80`, `PCIE_GEN=5`, `BUILD_STATIC=1`, or with `EN_SHELL_PBLOCK`, `EN_PR` or DDR card memory (`EN_DCARD`).
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
@@ -238,6 +241,7 @@ Every P&R script ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in), [f
 | 1 shell | `cr_shell` | into `<prj>_shell/hdl/`: `lynx_pkg.sv`, `shell_top.sv`, `shell_ctrl.sv`, `dynamic_top.sv`, `dynamic_xbar.sv` (arch dir), `user_wrapper_c<i>_<j>.sv` for every config/region; Versal: `<prj>_shell/xdc/shell_clk.xdc` |
 | 2 user | `cr_user` (per cfg i, region j) | under `<prj>_config_<i>/user_c<i>_<j>/`: `hdl/lynx_pkg.sv`, `hdl/wrappers/user_wrapper_c<i>_<j>.sv`, `hdl/wrappers/user_logic_c<i>_<j>.sv`, `xdc/user_clk_c<i>_<j>.xdc` (`uclk_p` = `1000/UCLK_F` if `EN_UCLK` else `1000/ACLK_F`) |
 | 3 sim | `cr_sim` | `<build>/sim/lynx_pkg.sv`, `user_logic_c0_0.sv` |
+| 4 second shell | `cr_shell` with `cfg(shell_idx)=1` (`PCIE_BIFURCATED`) | as layer 1, into `<prj>_shell_1/`; adds 16 GiB (`1 << 34`, HBM stack 1) to `mem_offset` and `mem_start` |
 
 Template roles: [../shell/shell_top.md](../shell/shell_top.md), [../user/user_top.md](../user/user_top.md), [../static/static_top.md](../static/static_top.md). `lynx_pkg` is the single parameter package for all layers (`` `define EN_*`` macros + `localparam` such as `N_REGIONS`, `PMTU_BYTES`, `STAT_PROBE`, `SHELL_PROBE`, `AVX_FLOW`, `PR_FLOW`).
 

@@ -132,7 +132,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
   | Per-NMU BW hint | 250 | 12000 |
   | SW | `mem_block` optional (selects a 512 MB window, then striped) | `mem_block` **required**, and `dest` must equal it, else the transfer stalls |
 - **Address map (`HBM_ADDR_MAP`):** the HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology); `HBM_IMPL` decides which NMUs reach which pseudo-channels (unified: all-to-all, block: one NMU per port). `auto` (default): as in the table; `coyote_block` = Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG` (`BA3,RA14..RA0,SID,BA1,BA0,CA5..CA1,BA2`, `SID` at address bit 13); `row_bank_column_bgo` = Vivado's predefined `ROW_BANK_COLUMN_BGO` (`RA14..RA0,SID,BA1,BA0,BA3,CA5..CA1,BA2`, `SID` at bit 14). Both explicit values apply to `unified` and `block`. Set once before the `unified`/`block` controller blocks in `cr_bd_design_hbm` (`hbm_pre_map`, `hbm_user_map`, `hbm_map`); the two `HBM_CHNL0_CONFIG` blocks use it and are otherwise identical.
-- **NMU placement (block):** vFPGA channels are spread evenly: `gap = 64/(N_vfpga_chan+1)`, `loc = round(i*gap)-1` for `i=1..N_vfpga_chan`; `MC = loc/4`, `port = loc%4` (`hbm_nmu_gap`, `hbm_nmu_loc`). The driver re-derives the same formula to turn a `mem_block` into a physical block (`tlb_get_user_pages` in vfpga_gup.c: `DIV_ROUND_CLOSEST(n_mem_blocks*(t+1), N_REGIONS*N_CARD_AXI+1) - 1`, `t = vfid*N_CARD_AXI + mem_block`). **Both must stay in sync.**
+- **NMU placement (block):** vFPGA channels are spread evenly: `gap = n_hbm_ports/(N_vfpga_chan+1)` (64 ports; 32 per shell with PCIe bifurcation, 5.7), `loc = round(i*gap)-1` for `i=1..N_vfpga_chan`; `MC = loc/4`, `port = loc%4` (`hbm_nmu_gap`, `hbm_nmu_loc`). The driver re-derives the same formula to turn a `mem_block` into a physical block (`tlb_get_user_pages` in vfpga_gup.c: `DIV_ROUND_CLOSEST(n_mem_blocks*(t+1), N_REGIONS*N_CARD_AXI+1) - 1`, `t = vfid*N_CARD_AXI + mem_block`). **Both must stay in sync.**
 - **Clocking:** `hclk` comes from Clocking Wizard `clk_gen_hbm` (memory_infrastructure.tcl; input `aclk`, output `HCLK_F` = **400 MHz** for v80; recommended `HCLK_F = 2*ACLK_F`). Only `hclk` is passed to the NoC (`aclk0`); no `hresetn`, no APB/CATTRIP plumbing in the BD (NoC handles HBM init).
 - **Addresses** start at `0x40_0000_0000` (256 GiB) = `MEM_OFFSET` in HW = `MEM_START` (driver `mem_start`).
 
@@ -168,6 +168,19 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | Striping | RAMA (HBM) / `axi_stripe` (multi-DDR) | `axi_stripe` (`unified` only) / none (`block`) |
 | Memory-block selection | none; driver `N_MEM_BLOCKS=1`, `mem_block` ignored | HBM: 64 blocks of 512 MB; `mem_block` honored (`block`: required). DDR: 1 block |
 | Sync/offload path | normal channel (index `N_NET_CHAN`) via same HBM/DDR | HBM: NoC PL port (`S00_AXI`), channel 0. DDR: normal channel |
+
+### 5.7 PCIe bifurcation (v80)
+With `PCIE_BIFURCATED=1` ([host_dma.md](../static/host_dma.md#9-pcie-bifurcation-v80)) each shell has its own netlist and its own `design_hbm` (as in a normal V80 shell) and owns one HBM stack (8 MCs, 16 PCs, 16 GiB). Software and driver are unchanged: each shell reports its own layout in `MEM_START_REG`/`MEM_CNFG_REG` (section 8).
+| | Shell 0 (`inst_shell`, CPM PCIE1) | Shell 1 (`inst_shell_1`, CPM PCIE0) |
+|---|---|---|
+| `cfg(shell_idx)` | 0 | 1 (`cr_shell.tcl -tclargs 1`, project `<prj>_shell_1`) |
+| HBM MCs (`HBM_START_CHNL`, `HBM_NUM_CHNL`) | `HBM0..HBM7` (0, 8), stack 0 | `HBM8..HBM15` (8, 8), stack 1 |
+| Block NMU sites | `NOC_NMU_HBM2E_X<loc>Y0`, `loc` 0..31 | `NOC_NMU_HBM2E_X<32+loc>Y0` |
+| `MEM_OFFSET` = `MEM_START` | `0x40_0000_0000` | `0x44_0000_0000` (`write_hdl.py` layer 4 adds `1 << 34`) |
+| `N_MEM_BLOCKS` x block | 32 x 512 MiB | 32 x 512 MiB |
+- **BD:** `cr_bd_design_hbm` selects the shell's HBM channels (MCs) once: `hbm_first_chan = 8*shell_idx`, `n_hbm_chan = 8` (default: 0 and 16), `n_hbm_ports = 4*n_hbm_chan`. These set `HBM_START_CHNL`/`HBM_NUM_CHNL`, the `S00_AXI` and unified-NMU connection list (one loop: `PORT0`/`PORT2` of each MC) and the block placement (`loc = 4*hbm_first_chan + round(i*n_hbm_ports/N_MEM_CHAN) - 1`). The NoC address map therefore gives shell 0 only `0x40_0000_0000..0x43_FFFF_FFFF` and shell 1 only `0x44_0000_0000..0x47_FFFF_FFFF`. Invariant: two HBM NoCs in one design must not share a stack (one `hbm_phyio_control` per stack; overlapping channels fail validation with `BD 41-2772`/`41-2788`).
+- **Striping:** `N_STRIPE_CHAN=16` and `N_MEM_BLOCKS=32` (V80 device block in CMake, `if(PCIE_BIFURCATED)`); `axi_stripe` works relative to `MEM_OFFSET`, so striped addresses stay in the shell's stack.
+- **Block transform:** `get_card_target_block` uses `n_mem_blocks = 32`, which matches the per-stack spacing, and block `b` is at `MEM_START + b*512 MiB` in the shell's stack.
 
 ## 6. Configuration knobs
 CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg(...)` in [base.tcl.in](../../../scripts/base.tcl.in); SV params in [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt)); see [build_top.md](../build/build_top.md):
@@ -242,6 +255,7 @@ Card-memory layout: set per board in [FindCoyoteHW.cmake](../../../cmake/FindCoy
 | `card_reg_offs` / `card_huge_offs` | 0 / 4 GiB | 0 / 256 MiB (within each 512 MiB block) | 0 / 2 GiB |
 
 On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the memory size (u55c: 16 GiB HBM, of which 8 GiB are handed out; u280 HBM: MEM-07).
+`PCIE_BIFURCATED=1`: per-shell layout in 5.7.
 
 ## 9. Gotchas
 - **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The statement "channel 0 = sync/offload" holds on Versal only (no net).

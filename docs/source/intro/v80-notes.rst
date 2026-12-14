@@ -126,7 +126,9 @@ The configuration can be changed by setting the `PCIE_GEN` variable in CMake for
     set(PCIE_GEN 5) # for PCIe Gen 5x8
 
 
-.. note::  The V80 can be configured to include two QDMAs, with a theoretical bandwidth of 64 GBps. While tested, this feature is not fully supported in Coyote yet. It will be added in a future pull request.
+.. note::  The V80 can also split its PCIe slot into two Gen 5x8 links (theoretical 64 GBps), each with its own QDMA and its own shell. Set `PCIE_BIFURCATED=1` together with `PCIE_GEN=5`, `BUILD_STATIC=1`, `BUILD_SHELL=0` and `EN_SHELL_PBLOCK=0`;
+    reconfiguration and networking are not supported in this mode. With card memory (`EN_MEM`), each shell gets one HBM stack (16 GB); the driver reads its location from the shell. The host BIOS must configure the slot for x8x8 bifurcation. The driver then exposes two devices, one per link;
+    use only one of them at a time, because both share the driver's module-wide tables (known issues DRV-11 and DRV-15 in ``docs/agents/known_issues.md``).
 
 The plot below shows the measured throughput for host-to-device transfers using the QDMA on the V80, configured in PCIe Gen 5x8 mode, compared to the XDMA on the U55C, configured in PCIe Gen 3x16 mode.
 
