@@ -131,6 +131,8 @@ set cfg(uclk_f)                 ${UCLK_F}
 set cfg(hclk_f)                 ${HCLK_F}
 set cfg(sclk_f)                 ${SCLK_F}
 set cfg(pcie_gen)               ${PCIE_GEN}
+set cfg(pcie_bifurcated)        ${PCIE_BIFURCATED}
+set cfg(shell_idx)              0
 set cfg(pcie_gt_bits)           ${PCIE_GT_BITS}
 set cfg(pol_inv)                ${POL_INV}
 set cfg(en_rsfec)               ${EN_RSFEC}
