@@ -50,7 +50,7 @@
 
 ## 3. XDMA path (UltraScale+)
 
-IP: `xilinx.com:ip:xdma` 4.1 (Vivado < 2025.1) / 4.2 (>= 2025.1), AXI-Stream mode (`xdma_axi_intf_mm = AXI_Stream`), `xdma_{r,w}num_chnl = N_HCHAN`, `dsc_bypass_{rd,wr}` = bitmask of all channels (every channel in descriptor-bypass mode), `axist_bypass_en` (256 MB AXI bypass BAR for `axi_main`), AXI-Lite master for `axi_cnfg`, `xdma_num_usr_irq=16`, MSI-X (32-entry table), 512-bit data, `xdma_sts_ports` enabled (descriptor status). [cr_pci.tcl](../../../hw/bd/ultrascale_plus/cr_pci.tcl) has per-device blocks (`u250/u200`, `u280/u55c`).
+IP: `xilinx.com:ip:xdma` 4.1 (Vivado < 2025.1) / 4.2 (>= 2025.1), AXI-Stream mode (`xdma_axi_intf_mm = AXI_Stream`), `xdma_{r,w}num_chnl = N_HCHAN`, `dsc_bypass_{rd,wr}` = bitmask of all channels (every channel in descriptor-bypass mode), `axist_bypass_en` (32 GB AXI bypass BAR for `axi_main`), AXI-Lite master for `axi_cnfg`, `xdma_num_usr_irq=16`, MSI-X (32-entry table), 512-bit data, `xdma_sts_ports` enabled (descriptor status). [cr_pci.tcl](../../../hw/bd/ultrascale_plus/cr_pci.tcl) has per-device blocks (`u250/u200`, `u280/u55c`).
 
 Per-channel datapath:
 - Data: `axis_dyn_in_N` -> XDMA `S_AXIS_C2H_N`; XDMA `M_AXIS_H2C_N` -> `axis_dyn_out_N`. No wrapper on data.
@@ -131,7 +131,7 @@ Platform-level differences: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-
 
 ## 8. Driver platform code
 
-Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_device` -> `assign_device_id` (names `coyote_fpga_<id>`, `coyote_fpga_<id>_reconfig`) -> PCIe tweaks (relaxed ordering, extended tag, `pcie_set_readrq(512)`, `pci_set_master`) -> `pci_check_msix` -> `pci_request_regions` -> `map_bars` (first `CYT_BARS=3` non-empty BARs, `pci_iomap`) -> `dma_set_mask_and_coherent(DMA_BIT_MASK(44))` -> platform DMA init (US+: `probe_engines`; Versal: `ioremap` stat/shell BARs then `enable_queues`) -> shell reset pulse (`reconfig_eost_reset` 0 -> 1) -> `read_shell_config` -> sysfs -> card memory -> reconfig device -> vFPGA devices -> `irq_setup(.., true)` (+ US+ interrupt enables). `pci_remove` reverses. `shell_pci_init/remove` (called from `IOCTL_RECONFIGURE_SHELL`) redo only the shell-dependent part (config read, sysfs, card memory, vFPGA devices, vFPGA IRQs).
+Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_device` -> `assign_device_id` (names `coyote_fpga_<id>`, `coyote_fpga_<id>_reconfig`) -> PCIe tweaks (relaxed ordering, extended tag, `pcie_set_readrq(512)`, `pci_set_master`) -> `pci_check_msix` -> `pci_request_regions` -> `map_bars` (first `CYT_BARS=3` non-empty BARs, `pci_iomap` except BAR2) -> `dma_set_mask_and_coherent(DMA_BIT_MASK(44))` -> platform DMA init (US+: `probe_engines`; Versal: `ioremap` stat/shell BARs then `enable_queues`) -> shell reset pulse (`reconfig_eost_reset` 0 -> 1) -> `read_shell_config` -> sysfs -> card memory -> reconfig device -> vFPGA devices -> `irq_setup(.., true)` (+ US+ interrupt enables). `pci_remove` reverses. `shell_pci_init/remove` (called from `IOCTL_RECONFIGURE_SHELL`) redo only the shell-dependent part (config read, sysfs, card memory, vFPGA devices, vFPGA IRQs).
 
 ### pci_xdma.c
 - `probe_for_engine(c2h, channel)`: offset = `c2h*0x1000 + channel*0x100` in `BAR_DMA_CONFIG`; checks `id[31:16] == 0x1fc0/0x1fc1` and channel id `id[11:8]`.

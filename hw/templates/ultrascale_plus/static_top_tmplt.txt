@@ -248,9 +248,11 @@ module static_top (
         .eos_resetn(eos_resetn)
 	);
 
-    assign axi_main_int.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0];
+    // BAR4 has the card memory at 0 and the shell control above it; inverting bit BAR_MEM_BITS
+    // gives the shell its control at 0 and the card memory at BAR_MEM_BASE
+    assign axi_main_int.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0] ^ BAR_MEM_BASE[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_int.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
-    assign axi_main_int.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0];
+    assign axi_main_int.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0] ^ BAR_MEM_BASE[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_int.awaddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
 
     // ================-----------------------------------------------------------------

@@ -54,11 +54,6 @@ module nvme_top (
     // Host-connected NVMe: doorbell DMA write (merged upstream via arbiter)
     dmaIntf.m           m_db_wr_req,
     AXI4S.m             m_db_wr_data,
-
-    // Card window page table writes
-    output logic                            m_card_tbl_valid,
-    output logic [NVME_CARD_TBL_BITS-1:0]   m_card_tbl_idx,
-    output logic [NVME_CARD_PAGE_BITS-1:0]  m_card_tbl_page,
 `elsif NVME_ATTACH_PL
     // PL-connected NVMe: doorbell AXI-MM path to design_plnvme
     AXI4.m              m_axi_nvme_mmio,
@@ -83,19 +78,32 @@ module nvme_top (
 );
 
     // Constants
-    // Fixed 16-MiB PRP-list window (1 MiB per device) for every queue depth;
-    // the same offset as the PRP address segment in hw/bd/<arch>/cr_ctrl.tcl.
-    localparam logic [63:0] PRP_OFFSET = 64'h0500_0000;
 `ifdef NVME_ATTACH_PL
     // SQ 1 tail doorbell at SSD BAR0 + 0x1008; the CQ head tracker adds four for
     // CQ 1. nvme_pl_setup_fsm creates this queue pair and assumes CAP.DSTRD = 0.
     localparam logic [63:0] PL_NVME_SQ_DB_ADDR = NVME_PL_SSD_BAR_BASE + 64'h1008;
+`else
+    // Fixed 16-MiB PRP-list window (1 MiB per device) for every queue depth;
+    // the same offset as the PRP address segment in hw/bd/<arch>/cr_ctrl.tcl.
+    localparam logic [63:0] PRP_OFFSET = 64'h0500_0000;
 `endif
 
     // Config signals
     logic [63:0] fpga_bar_base;
-    logic [63:0] fpga_prp_bar_base;
-    assign fpga_prp_bar_base = fpga_bar_base + PRP_OFFSET;
+
+    // Bases under which the SSD reaches host memory, card memory and the PRP lists
+    logic [63:0] prp_host_base, prp_card_base, prp_list_base;
+`ifdef NVME_ATTACH_PL
+    assign prp_host_base = NVME_PL_RP_DMA_PCIE_BASE + NVME_PL_HOST_BASE;
+    assign prp_card_base = NVME_PL_RP_DMA_PCIE_BASE + NVME_PL_CARD_BASE;
+    assign prp_list_base = NVME_PL_RP_DMA_PCIE_BASE + NVME_PL_PRP_BASE;
+`else
+    // BAR4 holds card memory at offset 0 and the shell control (fpga_bar_base) at
+    // BAR_MEM_BASE; card paddrs include MEM_OFFSET
+    assign prp_host_base = 64'd0;
+    assign prp_list_base = fpga_bar_base + PRP_OFFSET;
+    always_ff @(posedge aclk) prp_card_base <= fpga_bar_base - BAR_MEM_BASE - MEM_OFFSET;
+`endif
 
     // Arbitrated user interfaces (N_REGIONS → 1)
     metaIntf #(.STYPE(nvme_req_t)) user_req_arb   ();
@@ -436,17 +444,9 @@ module nvme_top (
         .m_nvme_mmu_req       (mmu_req_int),
         .s_nvme_mmu_rsp       (s_nvme_rd_rsp),
         .m_nvme_prp_write_req (prp_write_strm),
-        .FPGA_BAR_BASE        (fpga_bar_base),
-        .FPGA_PRP_BAR_BASE    (fpga_prp_bar_base),
-`ifdef NVME_ATTACH_HOST
-        .m_card_tbl_valid     (m_card_tbl_valid),
-        .m_card_tbl_idx       (m_card_tbl_idx),
-        .m_card_tbl_page      (m_card_tbl_page)
-`else
-        .m_card_tbl_valid     (),
-        .m_card_tbl_idx       (),
-        .m_card_tbl_page      ()
-`endif
+        .HOST_BASE            (prp_host_base),
+        .CARD_BASE            (prp_card_base),
+        .PRP_LIST_BASE        (prp_list_base)
     );
 
     // Stage 2: Combine cmd_dispatched + prp_rsp → SQE + doorbell

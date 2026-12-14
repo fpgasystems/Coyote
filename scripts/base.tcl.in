@@ -80,6 +80,7 @@ set cfg(ddr_size)               ${DDR_SIZE}
 set cfg(hbm_size)               ${HBM_SIZE}
 set cfg(mc_size)                ${MC_SIZE}
 set cfg(n_mem_chan)             ${N_MEM_CHAN}
+set cfg(n_pcie_mem_chan)        ${N_PCIE_MEM_CHAN}
 set cfg(hbm_split)              ${HBM_SPLIT}
 set cfg(hbm_impl)               ${HBM_IMPL}
 set cfg(en_mem_stripe)          ${EN_MEM_STRIPE}
@@ -101,7 +102,7 @@ set cfg(en_tcp)                 ${EN_TCP}
 set cfg(en_nvme)                ${EN_NVME}
 set cfg(nvme_queue_depth)       ${NVME_QUEUE_DEPTH}
 set cfg(nvme_num_devices)       ${NVME_NUM_DEVICES}
-set cfg(nvme_card_mem_chan)     ${NVME_CARD_MEM_CHAN}
+set cfg(nvme_pl_mem_chan)       ${NVME_PL_MEM_CHAN}
 set cfg(nvme_attach_host)       ${NVME_ATTACH_HOST}
 set cfg(nvme_attach_pl)         ${NVME_ATTACH_PL}
 set cfg(nvme_en_card_mem)       ${NVME_EN_CARD_MEM}

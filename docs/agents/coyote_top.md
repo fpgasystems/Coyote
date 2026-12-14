@@ -20,7 +20,7 @@ Host: application (C++ / pyCoyote)
   libcoyote (sw/): cThread, cRcnfg, cService/cFunc, cConn, cBench
     | ioctl + mmap: /dev/coyote_fpga_<d>_v<vfid>, /dev/coyote_fpga_<d>_reconfig
   coyote_driver.ko (driver/)
-    | PCIe: BAR0 static cnfg | BAR1 XDMA/QDMA core | BAR2 shell (axi_main, 256 MB)
+    | PCIe: BAR0 static cnfg | BAR1 XDMA/QDMA core | BAR2 shell (axi_main: card memory + shell registers)
 FPGA
   STATIC LAYER (fixed, routed+locked checkpoint)
     XDMA (US+) | CIPS/CPM-QDMA + NoC (Versal), DMA wrappers, static_slave,
@@ -68,7 +68,7 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 |---|---|---|
 | Boards | u55c, u280, u250, u200 (`FPGA_ARCH=ultrascale_plus`) | v80 (`FPGA_ARCH=versal`) |
 | Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv` |
-| Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x208_0000_0000` (shell); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
+| Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x210_0000_0000` (shell; Gen5: `CPM_PL_AXI0`); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |

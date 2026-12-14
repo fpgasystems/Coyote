@@ -65,7 +65,7 @@
 #define NVME_PCI_CLASS_STORAGE_NVME 0x010802U
 
 /* ============================================================
- * FPGA-side BRAM layout for NVMe queues (offsets within BAR_SHELL_CONFIG)
+ * FPGA-side BRAM layout for NVMe queues (offsets within the shell control space)
  * Per-device SQ/CQ memory regions; the SSD DMAs SQEs and CQEs to/from these.
  * Same offsets as the NVMe SQ/CQ address segments in hw/bd/<arch>/cr_ctrl.tcl.
  * ============================================================ */
@@ -139,18 +139,6 @@ static void nvme_write_permission(volatile struct nvme_fpga_cnfg_regs *cnfg,
                                   uint32_t lba_size);
 static void nvme_revoke_permission(volatile struct nvme_fpga_cnfg_regs *cnfg,
                                    uint32_t region_id, uint32_t dev_id);
-
-/* Full size of the FPGA shell BAR */
-static resource_size_t nvme_fpga_bar_size(struct bus_driver_data *bd) {
-    int i;
-    for (i = 0; i < PCI_ROM_RESOURCE; i++) {
-        if (pci_resource_len(bd->pci_dev, i) &&
-            pci_resource_start(bd->pci_dev, i) == bd->bar_phys_addr[BAR_SHELL_CONFIG]) {
-            return pci_resource_len(bd->pci_dev, i);
-        }
-    }
-    return bd->bar_len[BAR_SHELL_CONFIG];
-}
 
 /* ============================================================
  * Device table helpers (caller holds mgr->lock)
@@ -1264,8 +1252,9 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
 
         /* Map the FPGA shell BAR through this NVMe device's DMA API so that the IOMMU
          * (if enabled) translates IOVAs in NVMe PRPs back to the FPGA BAR's physical address.
-         * Without an IOMMU this returns the raw PA, so the same code path works either way. */
-        ds->ctx.iova_size = nvme_fpga_bar_size(bd);
+         * Without an IOMMU this returns the raw PA, so the same code path works either way.
+         * One mapping of the whole BAR: the FPGA derives card memory IOVAs from fpga_bar_base. */
+        ds->ctx.iova_size = bd->bar_len[BAR_SHELL_CONFIG];
         ds->ctx.iova_base = dma_map_resource(&ds->ctx.pdev->dev,
                                              bd->bar_phys_addr[BAR_SHELL_CONFIG],
                                              ds->ctx.iova_size,
@@ -1278,9 +1267,10 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
             goto err_iova;
         }
 
-        /* SQ/CQ live in the FPGA shell BAR; expose them to the SSD as IOVAs */
-        ds->io_sq_phys    = ds->ctx.iova_base + NVME_SQ_BASE + ds->dev_id * NVME_SQ_SIZE;
-        ds->io_cq_phys    = ds->ctx.iova_base + NVME_CQ_BASE + ds->dev_id * NVME_CQ_SIZE;
+        /* SQ/CQ live in the shell control space, the upper half of the FPGA shell BAR;
+         * expose them to the SSD as IOVAs */
+        ds->io_sq_phys    = ds->ctx.iova_base + ds->ctx.iova_size / 2 + NVME_SQ_BASE + ds->dev_id * NVME_SQ_SIZE;
+        ds->io_cq_phys    = ds->ctx.iova_base + ds->ctx.iova_size / 2 + NVME_CQ_BASE + ds->dev_id * NVME_CQ_SIZE;
 
         ret = nvme_create_admin_queue(&ds->ctx);
         if (ret) { goto err_admin; }
@@ -1313,9 +1303,9 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
             goto err_db;
         }
 
-        /* Push device info to FPGA; the FPGA stamps this base into PRP entries,
-         * so it must be the IOVA seen by the NVMe device, not the raw FPGA BAR PA. */
-        nvme_write_device_info(cnfg, ds, ds->ctx.iova_base);
+        /* Push device info to FPGA; fpga_bar_base is the IOVA of the shell control space seen by
+         * the NVMe device, not the raw FPGA BAR PA: the FPGA derives PRP entries from it. */
+        nvme_write_device_info(cnfg, ds, ds->ctx.iova_base + ds->ctx.iova_size / 2);
 
         ds->active = true;
         ds->ctx.initialized = true;

@@ -20,6 +20,7 @@ This file covers the shell skeleton, the control-path address map, the shell-lev
 | [cnfg_slave_avx.sv](../../../hw/hdl/shell/cnfg_slave_avx.sv) | Same registers, AXI4 256-bit, one posted command = one 256-bit write (`EN_AVX=1`) |
 | [shell_data_cc.sv](../../../hw/hdl/shell/shell_data_cc.sv) | xclk <-> aclk crossing of host data streams, DMA requests, writeback, user IRQs |
 | [shell_split_data.sv](../../../hw/hdl/shell/shell_split_data.sv) | 1 -> N_CHAN fan-out of one static channel (only instantiated if `N_CHAN > N_SCHAN`) |
+| [pcie_mem_split.sv](../../../hw/hdl/shell/pcie_mem_split.sv), [pcie_mem_stripe.sv](../../../hw/hdl/stripe/pcie_mem_stripe.sv) | Card memory path of `axi_main` (`EN_MEM`, section 2.2) |
 | [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `lynxTypes` package + `` `define EN_* `` flags: all SV params (N_REGIONS, AXI_BPSS_BAR_BITS, ...) |
 | [user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt), [shell_clk_tmplt.txt (Versal)](../../../hw/templates/versal/shell_clk_tmplt.txt) | XDC templates for the user-flow clock and Versal xclk |
 | [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in) | Renders the templates per build flow (`static`/`shell`/`user`) |
@@ -104,11 +105,11 @@ Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`)
    - Master numbering: M00 = cnfg; no-AVX: M(1+i) = ctrl_i; AVX: M(1+2i) = ctrl_i, M(2+2i) = axim_ctrl_i. `NUM_MI = 1 + n_reg (x2 if AVX)`.
    - US+: `axi_interconnect` 2.1 (`STRATEGY=2`, `S00_HAS_REGSLICE=4`, `S00_HAS_DATA_FIFO=2`, per-M regslice; xclk on S side, `aclk` on M side). Versal: `smartconnect` 1.0 (`NUM_CLKS=2`; `aclk`=xclk, `aclk1`=clk_wiz out1), no `arregion/awregion` pins (template omits them via `fpga_arch == 'ultrascale_plus'` guards).
 
-### 2.2 Address map of `axi_main` (offsets within the shell BAR, driver `BAR_SHELL_CONFIG`)
+### 2.2 Address map of `axi_main` (offsets within the upper half of the shell BAR, driver `BAR_SHELL_CONFIG`)
 
 Naming: throughout this doc "BAR2" = driver index `BAR_SHELL_CONFIG = 2` into `bar[CYT_BARS=3]`, i.e. the third Coyote BAR (the 64-bit PCIe BARs are 0, 2, 4 -> static regs, DMA core regs, shell bypass; see comment above `CYT_BARS` in [coyote_defs.h](../../../driver/include/coyote_defs.h)). So physically it is PCIe BAR4.
 
-The static layer masks the bypass-BAR address to `AXI_BPSS_BAR_BITS = 28` bits (256 MB BAR; `lynx_pkg`, [static_top templates](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt)), so these offsets are the PCIe BAR offsets.
+The static layer masks the bypass-BAR address to `AXI_BPSS_BAR_BITS = BAR_MEM_BITS + 1` bits and inverts bit `BAR_MEM_BITS` (`lynx_pkg`, [static_top templates](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt)), so these offsets are the offsets in the upper half of BAR2, and its lower half (card memory) appears at `BAR_MEM_BASE`. With `EN_MEM`, `pcie_mem_split` sends the memory half (from `BAR_MEM_BASE`) to card memory as `MEM_OFFSET + offset` (through `axi_ccross` and `pcie_mem_stripe`, `N_PCIE_MEM_CHAN` channels, [../services/memory.md](../services/memory.md#2-memory-channel-numbering-important)) and the rest to `shell_ctrl_cc`, in request order; a control write waits for the responses of earlier memory writes.
 
 | Segment | Offset | Range | Sink (AXI) | Driver const |
 |---|---|---|---|---|
@@ -307,7 +308,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 - **SW/HW AVX mismatch hangs the bus.** In AVX shells `axi_ctrl_cnfg` is tied off with `AXIL_TIE_OFF_S` (`awready=arready=1`, `wready=0`, `bvalid=rvalid=0`): software built without `EN_AVX` (`sw/CMakeLists.txt` option) maps `MMAP_CNFG` and any access to `+0x30000` never completes. Conversely, SW built with `EN_AVX` against a non-AVX shell correctly falls back (runtime `fcnfg.en_avx`). Build HW and SW with the same `EN_AVX`.
 - `EN_AVX`: lTLB/sTLB/user CSR still go through `axi_ctrl` (AXI4L); *only* cnfg moves to `axim_ctrl`.
 - Address pairing is rigid: `cr_ctrl.tcl` segment offsets, `dyn_crossbar` base addresses (`shell_infrastructure.tcl`, `cr_xbar.tcl`) and `coyote_defs.h` (`VFPGA_CTRL_OFFS=0x100000`, `VFPGA_CTRL_SIZE=256K`, `*_USER_OFFS=0x20000`, `*_CNFG_OFFS=0x30000`, `*_AVX_OFFS=0x1000000`) must change together; `0x10 + 4*i` / `0x100 + 4*i` formulas are duplicated in three Tcl places.
-- Region count limits: `N_REGIONS <= 15` (CMake), `MAX_N_REGIONS=16` in driver; BAR window max index must stay < 256 MB (`AXI_BPSS_BAR_BITS=28`) -> `0x100_0000 + 15*0x40000` fits.
+- Region count limits: `N_REGIONS <= 15` (CMake), `MAX_N_REGIONS=16` in driver; BAR window max index must stay < `BAR_MEM_BASE` -> `0x100_0000 + 15*0x40000` fits.
 - `CTRL_REG` write posts a request **on every write** (`post <= 1'b1`), also for clear-stat; the non-AVX flow depends on writing reg 0 last.
 - Completion counters are per **pid** (6 bits, `N_CTID_MAX=64`); wrap/clear with `CTRL_CLR_STAT`. RDMA counters (non-AVX 0x400 range) and `STAT_RDMA_REG` (128) in SW.
 - `N_SCHAN` (2) vs `N_CHAN`: `shell_split_data` is instantiated only for `N_CHAN > N_SCHAN`, which does not occur today; keep it as the guarded branch when adding shell channels (also needs a mux on the static side).

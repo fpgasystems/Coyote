@@ -122,9 +122,10 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
+| `N_PCIE_MEM_CHAN` | 1 | 1/2/4/8 | Memory channels of the shell BAR card memory path (`EN_MEM`) | More than 1 needs memory striping (`EN_MEM_STRIPE`; fatal otherwise) |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
-| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
+| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1 + N_PCIE_MEM_CHAN` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) + `NVME_PL_MEM_CHAN` (NVMe PL with card memory) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
@@ -184,6 +185,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET_1` (networking only on QSFP 0); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
+- `EN_MEM`: `N_PCIE_MEM_CHAN` not 1/2/4/8, or above 1 without memory striping (`EN_MEM_STRIPE`).
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.

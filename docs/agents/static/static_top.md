@@ -18,6 +18,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | [xdma_wrapper.sv](../../../hw/hdl/static/xdma_wrapper.sv) | `dmaIntf` -> XDMA descriptor-bypass (US+) |
 | [qdma_rd_wrapper.sv](../../../hw/hdl/static/qdma_rd_wrapper.sv), [qdma_wr_wrapper.sv](../../../hw/hdl/static/qdma_wr_wrapper.sv), [qdma_reg_slice.sv](../../../hw/hdl/static/qdma_reg_slice.sv), [qdma_interrupt_wrapper.sv](../../../hw/hdl/static/qdma_interrupt_wrapper.sv) | `dmaIntf` -> QDMA streaming bypass, IRQ serializer (Versal) |
 | [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal PR controller (QDMA MM descriptor to PMC SBI) |
+| [axi_single_id.sv](../../../hw/hdl/static/axi_single_id.sv), [axi_ccross_static.sv](../../../hw/hdl/static/common/ccross/axi_ccross_static.sv) | Versal Gen5: `axi_main` from `CPM_PL_AXI0` reduced to one ID, then crossed from `bclk` to `xclk` |
 | [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+ PR completion (`eos`) after `eos_time` pclk cycles |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | Counters on the PR/WB channel (`hdma_stat_t`) |
 | [common/decouplers/](../../../hw/hdl/static/common/decouplers/), [common/regs/](../../../hw/hdl/static/common/regs/) | `*_decoupler_static`, `*_reg_array_static` building blocks |
@@ -34,7 +35,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 ## 1. What the static layer does
 
 - Terminates PCIe and the host DMA IP (XDMA or QDMA) and converts it to Coyote's neutral interfaces:
-  - `m_axi_main` (AXI4, 512-bit): CPU MMIO to the shell (BAR for shell registers, 256 MB window).
+  - `m_axi_main` (AXI4, 512-bit): CPU MMIO to the shell (BAR for card memory and shell registers, section 5).
   - `N_SCHAN` pairs of `m_axis_dyn_out` / `s_axis_dyn_in` (512-bit AXI-Stream) and `s_dma_rd_req` / `s_dma_wr_req` (`dmaIntf`): host <-> shell data channels.
   - `s_wback` (`metaIntf`, `wback_t`): shell-issued write-back of completion counters to host memory.
   - `s_usr_irq[14:0]`: one interrupt line per vFPGA (shell `cnfg_slave.irq_pending`), plus bit 15 = PR-complete generated inside the static layer.
@@ -59,7 +60,7 @@ Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/W
 ```
  host <-PCIe-> [XDMA | CIPS QDMA] <- design_static (BD) ->
     axi_cnfg  (AXI4-Lite) -> static_slave (static regs)
-    axi_main  (AXI4 512b) -> addr trim to 28 bits -> dcpl_static -> m_axi_main -> shell
+    axi_main  (AXI4 512b) -> addr trim to AXI_BPSS_BAR_BITS, invert bit BAR_MEM_BITS -> [Gen5: axi_single_id, axi_ccross_static] -> dcpl_static -> m_axi_main -> shell
     H2C/C2H streams + descriptor bypass ->
         ch 0..N_SCHAN-1 : dcpl_static <-> shell (s_dma_*_req / axis_dyn_*)
         ch N_SCHAN      : PR (read, static_slave -> DMA) and writeback (write, wback_dma)
@@ -91,13 +92,13 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | Aspect | UltraScale+ | Versal |
 |---|---|---|
 | Host DMA IP | XDMA 4.1/4.2 (AXI-Stream mode, descriptor bypass for all `N_HCHAN` channels, `xdma_num_usr_irq=16`, MSI-X) | CIPS CPM5 QDMA (`versal_cips 3.4`): AXI-MM + AXI-Stream, descriptor bypass (`DSC_BYPASS_RD/WR`) |
-| PCI BARs | AXI-Lite BAR, XDMA register BAR, 256 MB bypass BAR | BAR0 AXI-Bridge-Master, BAR2 DMA regs, BAR4 bridge (256 MB) -> `axi_main` (BAR4 type not set explicitly in `cr_pci.tcl`) |
+| PCI BARs | AXI-Lite BAR, XDMA register BAR, 32 GB bypass BAR | BAR0 AXI-Bridge-Master, BAR2 DMA regs, BAR4 bridge (64 GB) -> `axi_main` (BAR4 type not set explicitly in `cr_pci.tcl`) |
 | PCIe | Gen3 x16, `PCIE4C_X1Y1` on u55c/u280 | `PCIE_GEN=4` -> CPM PCIE0 x16 (16 GT/s); `PCIE_GEN=5` -> CPM PCIE1 x8 (32 GT/s). Build switches in `cr_pci.tcl` |
 | `xclk` source | XDMA `axi_aclk` | `clk_wizard` from CIPS `pl0_ref_clk` (frequency `SCLK_F`, see [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `SCLK_F`). Also drives CIPS `dma{0,1}_intrfc_clk`. |
-| Other clocks | `pclk` 200 MHz (PR/ICAP), `dclk` 100 MHz (debug); both from `clk_wiz_0` (`clk_out1`/`clk_out2`), input = XDMA `ext_ch_gt_drpclk` | none (NoC/CPM clocks internal to the BD) |
+| Other clocks | `pclk` 200 MHz (PR/ICAP), `dclk` 100 MHz (debug); both from `clk_wiz_0` (`clk_out1`/`clk_out2`), input = XDMA `ext_ch_gt_drpclk` | Gen5: `bclk` 250 MHz (`clk_wiz_0/clk_out2`, reset `bresetn`) for `axi_main` up to `axi_ccross_static`. NoC/CPM clocks internal to the BD |
 | `sresetn` | `proc_sys_reset_1` on XDMA `axi_aresetn` | `proc_sys_reset_s` on CPM `dma{0,1}_axi_aresetn` |
 | `xresetn` | `proc_sys_reset_x`, `ext_reset_in = AND(1, eos_resetn)` (i.e. only `eos_resetn` resets the shell domain) | `proc_sys_reset_x`, `ext_reset_in = eos_resetn` |
-| Control BAR path | XDMA `M_AXI_LITE` -> `axi_cnfg` (1 MB seg @0); `M_AXI_BYPASS` -> `axi_main` (256 MB seg @0) | CPM NoC: BAR0 -> `axi_cnfg`, BAR4 -> `axi_main`, via `axi_noc_0` + `smartconnect_{0,1}` (apertures in the summary and section 5) |
+| Control BAR path | XDMA `M_AXI_LITE` -> `axi_cnfg` (1 MB seg @0); `M_AXI_BYPASS` -> `axi_main` (32 GB seg @0) | CPM NoC: BAR0 -> `axi_cnfg`, BAR4 -> `axi_main`, via `axi_noc_0` + `smartconnect_{0,1}`; Gen5: BAR4 from `CPM_PL_AXI0` via `axi_reg_slice_1` (apertures in the summary and section 5) |
 | PR path | PR bitstream = H2C stream ch `N_SCHAN` -> `pr_clock_converter` -> `pr_dwidth_converter` (64B->4B) -> `N_REG_PR` x `pr_reg_slice` -> `ICAPE3`; `pr_cmplt` generates `eos` | `pr_ctrl_versal` issues QDMA MM H2C descriptors (queue 0) to PMC `slave_boot_stream` `0x1_0210_0000`; CIPS `eos` -> `eos_pmc` -> `eos_ctrl` |
 | Interrupts | `usr_irq[15:0]` straight to XDMA `usr_irq_req` | `qdma_interrupt_wrapper` serializes one-hot IRQs to `usr_irq_valid/vec/fnc/ack/fail` |
 | VIO decoupling override | yes (`pr_slct`) | no (SW registers only) |
@@ -120,17 +121,17 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 
 ## 5. BARs and address map
 
-Driver maps the first three **non-empty** PCI BARs (`map_bars`, `CYT_BARS=3`) to `bd_data->bar[0..2]`:
+Driver maps the first three **non-empty** PCI BARs (`map_bars`, `CYT_BARS=3`) to `bd_data->bar[0..2]` (index 2 is only recorded, not mapped):
 
 | Index | Name (`coyote_defs.h`) | US+ (XDMA) | Versal (QDMA) | Content |
 |---|---|---|---|---|
 | 0 | `BAR_STAT_CONFIG` | BAR with AXI4-Lite master (1 MB `axi_cnfg`) | PCI BAR0 (1 MB, `PCIEBAR2AXIBAR` -> `0x201_0000_0000`) | `static_slave` registers; only first 32 KB mapped by driver (`FPGA_STAT_CNFG_SIZE`) |
 | 1 | `BAR_DMA_CONFIG` | XDMA register BAR (engines @`0x0`/`0x1000`+ch*0x100, SGDMA +0x4000, IRQ block @`0x2000`) | PCI BAR2 (QDMA registers: context regs `0x804..`, `0x844`, MM ctrl `0x1204`, etc.) | DMA IP control (driver only) |
-| 2 | `BAR_SHELL_CONFIG` | XDMA AXI bypass BAR (256 MB `axi_main`) | PCI BAR4 (256 MB, -> `0x208_0000_0000`) | Shell registers (`shell_slave`, per-vFPGA `cnfg_slave`, TLBs, user regs); see [../shell/shell_top.md](../shell/shell_top.md). Driver maps first 32 KB as `shell_cnfg`; vFPGA windows are mapped separately via `mmap` |
+| 2 | `BAR_SHELL_CONFIG` | XDMA AXI bypass BAR (32 GB `axi_main`) | PCI BAR4 (64 GB, -> `0x210_0000_0000`) | Lower half: card memory (`EN_MEM`). Upper half: shell registers (`shell_slave`, per-vFPGA `cnfg_slave`, TLBs, user regs); see [../shell/shell_top.md](../shell/shell_top.md). Driver maps first 32 KB of the upper half as `shell_cnfg`; vFPGA windows are mapped separately via `mmap` |
 
 Notes:
-- `axi_main` is a 64-bit AXI address bus; `static_top` keeps only `AXI_BPSS_BAR_BITS = 28` low bits (256 MB) and zeroes the rest. On Versal the NoC address (`0x208_0000_0000`) upper bits are routing-only and are discarded.
-- Versal NoC apertures (from `cr_pci.tcl`): `M00 = 0x201_0000_0000/1G` (axi_cnfg), `M01 = 0x208_0000_0000/1G` (axi_main), `M03 = 0x202_4000_0000/1G` (debug hub, 2 MB segment, accessed by PMC not PCIe), `M02` = PMC (`slave_boot_stream` `0x1_0210_0000`/64 KB, reached from `CPM_PCIE_NOC_1` for PR data). `S00` (`CPM_PCIE_NOC_0`) carries register access, `S01` (`CPM_PCIE_NOC_1`) carries QDMA MM (PR) data to avoid contention.
+- `axi_main` is a 64-bit AXI address bus; `static_top` keeps only `AXI_BPSS_BAR_BITS = BAR_MEM_BITS + 1` low bits and zeroes the rest; it inverts bit `BAR_MEM_BITS`, so the shell sees its registers at 0 and card memory at `BAR_MEM_BASE` (`lynx_pkg`). On Versal the address (`0x210_0000_0000`) upper bits are routing-only and are discarded.
+- Versal NoC apertures (from `cr_pci.tcl`): `M00 = 0x201_0000_0000/1G` (axi_cnfg), `M01 = 0x210_0000_0000/64G` (axi_main), `M03 = 0x202_4000_0000/1G` (debug hub, 2 MB segment, accessed by PMC not PCIe), `M02` = PMC (`slave_boot_stream` `0x1_0210_0000`/64 KB, reached from `CPM_PCIE_NOC_1` for PR data). `S00` (`CPM_PCIE_NOC_0`) carries register access, `S01` (`CPM_PCIE_NOC_1`) carries QDMA MM (PR) data to avoid contention. On Gen5, `axi_main` comes from `CPM_PL_AXI0`: there is no `M01`, and the PMC and debug hub are `M01` and `M02`.
 - Interrupt vectors: user IRQ `i` (vFPGA `i`, `0..14`) -> MSI-X vector `i`; PR IRQ is vector 15 (`FPGA_RECONFIG_IRQ_VECTOR`). See [host_dma.md](host_dma.md#6-user-interrupts).
 
 ## 6. static_slave register map
@@ -220,7 +221,7 @@ Forward path (SW -> HW), PR as the main user:
 Reverse path (HW -> SW): `eos` -> `PR_DONE` -> `pr_irq` -> `usr_irq[15]` -> MSI-X vector 15 -> [`reconfig_isr`](../../../driver/src/reconfig/reconfig_isr.c) (sets `wait_rcnfg`, wakes `waitqueue_rcnfg`, writes `PR_CLR`) -> `ioctl` returns to SW.
 
 Probe-time register use ([pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) `pci_probe`):
-- `ioremap` BAR0 -> `stat_cnfg` (32 KB), BAR2-index -> `shell_cnfg` (32 KB).
+- `ioremap` BAR0 -> `stat_cnfg` (32 KB), BAR2-index upper half -> `shell_cnfg` (32 KB).
 - Pulse `reconfig_eost_reset` 0 -> 1 (resets the shell domain once at load).
 - `read_shell_config()` ([coyote_setup.c](../../../driver/src/coyote_setup.c)): reads `probe`, then shell config; if the shell has `EN_PR`, writes `stat_cnfg->reconfig_eost = eost` (module param).
 - Versal only: per C2H queue, `stat_cnfg->qdma_pfch_tag = {valid, qid, tag}` (see [host_dma.md](host_dma.md)).

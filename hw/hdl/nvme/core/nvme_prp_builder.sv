@@ -50,94 +50,34 @@ module nvme_prp_builder #(
 
     metaIntf.m          m_nvme_prp_write_req, // nvme_prp_write_t
 
-    input  logic [63:0] FPGA_BAR_BASE,
-    input  logic [63:0] FPGA_PRP_BAR_BASE,
-
-    // Card window page table writes
-    output logic                            m_card_tbl_valid,
-    output logic [NVME_CARD_TBL_BITS-1:0]   m_card_tbl_idx,
-    output logic [NVME_CARD_PAGE_BITS-1:0]  m_card_tbl_page
+    // Bases under which the SSD reaches host memory, card memory and the PRP lists
+    input  logic [63:0] HOST_BASE,
+    input  logic [63:0] CARD_BASE,
+    input  logic [63:0] PRP_LIST_BASE
 );
 
     // PRP-list window: one 4-KiB page per CID and a fixed 1-MiB stride per
     // device (256 pages), whatever the configured queue depth.
     localparam int unsigned PRP_DEV_STRIDE_BITS = 20;
 
-`ifdef NVME_ATTACH_PL
-    // SSD-visible address of the PRP-list window
-    localparam logic [63:0] PL_PRP_PCIE_BASE = NVME_PL_RP_DMA_PCIE_BASE + NVME_PL_PRP_BASE;
-
-    function automatic logic [63:0] pl_extend_paddr(
-        input logic [PADDR_BITS-1:0] paddr
-    );
-        pl_extend_paddr = {{(64-PADDR_BITS){1'b0}}, paddr};
-    endfunction
-
-    function automatic logic pl_host_paddr_valid(
-        input logic [PADDR_BITS-1:0] paddr
-    );
-        // Host addresses must fit in the 8 TiB host window. The window size is
-        // a power of two, so this tests that no bit at or above it is set.
-        pl_host_paddr_valid =
-            ((pl_extend_paddr(paddr) & ~(NVME_PL_HOST_SIZE - 64'd1)) == 64'd0);
-    endfunction
-
-    function automatic logic [63:0] pl_encode_paddr(
-        input logic [PADDR_BITS-1:0] paddr,
-        input logic                  is_host
-    );
-        // The terms occupy disjoint bits, so OR equals the sum: the aperture
-        // base is bit 44 and the card window base bit 43; a host paddr is
-        // below 8 TiB (pl_host_paddr_valid faults otherwise) and a card
-        // address is far below 8 TiB (card memory is tens of GiB).
-        pl_encode_paddr = pl_extend_paddr(paddr) | NVME_PL_RP_DMA_PCIE_BASE |
-                          (is_host ? NVME_PL_HOST_BASE : NVME_PL_CARD_BASE);
-    endfunction
-
 `ifndef SYNTHESIS
-    initial assert (NVME_PL_HOST_BASE == 64'd0 &&
-                    (NVME_PL_HOST_SIZE & (NVME_PL_HOST_SIZE - 64'd1)) == 64'd0 &&
-                    (NVME_PL_CARD_BASE & (NVME_PL_CARD_BASE - 64'd1)) == 64'd0 &&
-                    (NVME_PL_RP_DMA_PCIE_BASE & (NVME_PL_RP_DMA_PCIE_BASE - 64'd1)) == 64'd0 &&
-                    NVME_PL_CARD_BASE >= NVME_PL_HOST_SIZE &&
-                    NVME_PL_RP_DMA_PCIE_BASE > NVME_PL_CARD_BASE)
-        else $fatal(1, "nvme_prp_builder: PL route bases must be disjoint single bits above the host window");
-    initial assert (PL_PRP_PCIE_BASE[N_NVME_BITS+PRP_DEV_STRIDE_BITS-1:0] == '0 &&
-                    NVME_QUEUE_BITS + 12 <= PRP_DEV_STRIDE_BITS)
-        else $fatal(1, "nvme_prp_builder: PRP-list base must clear the device and CID fields");
-`endif
+    initial assert (NVME_QUEUE_BITS + 12 <= PRP_DEV_STRIDE_BITS)
+        else $fatal(1, "nvme_prp_builder: the CID pages must fit in the device stride");
 `endif
 
     // SSD-reachable page: host memory (PL: only with the host stream, which
     // carries the SSD's host traffic), or card memory when enabled (on HOST
-    // through the card window)
+    // through BAR4)
     logic mmu_rsp_reachable;
     assign mmu_rsp_reachable = s_nvme_mmu_rsp.data.is_host ? (NVME_ATTACH_PL == 0 || STRM_FLOW != 0)
                                                            : (NVME_EN_CARD_MEM != 0);
 
-`ifndef NVME_ATTACH_PL
-    // Card window base
-    logic [63:0] card_bar_base;
-
-    always_ff @(posedge aclk) begin
-        card_bar_base <= FPGA_BAR_BASE + NVME_CARD_WIN_BASE;
-    end
-`endif
-
-    // Page of the command and window slot (device, CID)
-    logic [5:0]                                     pg_C, pg_N;
-    logic [NVME_CARD_DEV_BITS+NVME_QUEUE_BITS-1:0]  card_slot;
-
-    assign card_slot = (NVME_CARD_DEV_BITS+NVME_QUEUE_BITS)'({prp_req_C.dev_id, prp_req_C.cid});
-
-    // Page table write
-    logic                           tbl_valid_C, tbl_valid_N;
-    logic [NVME_CARD_TBL_BITS-1:0]  tbl_idx_C, tbl_idx_N;
-    logic [NVME_CARD_PAGE_BITS-1:0] tbl_page_C, tbl_page_N;
-
-    assign m_card_tbl_valid = tbl_valid_C;
-    assign m_card_tbl_idx   = tbl_idx_C;
-    assign m_card_tbl_page  = tbl_page_C;
+    // PL host bridge limits: host pages below NVME_PL_HOST_SIZE and, as the bridge
+    // moves whole 64-byte beats, a 64-byte aligned PRP1
+    function automatic logic pl_reject(input nvme_mmu_rsp_t rsp, input logic prp1);
+        return NVME_ATTACH_PL != 0 && ((rsp.is_host && 64'(rsp.paddr) >= NVME_PL_HOST_SIZE) ||
+                                       (prp1 && rsp.paddr[5:0] != '0));
+    endfunction
 
     // State machine
     typedef enum logic [3:0] {
@@ -167,13 +107,12 @@ module nvme_prp_builder #(
     // Temporaries (module scope)
     nvme_mmu_req_t   mmu_req;
 
-`ifndef NVME_ATTACH_PL
-    // Window addresses of the first page and of the page of the MMU response
-    logic [63:0] card_prp_first, card_prp_page;
+    // PRP entries of the first page and of the page of the MMU response: paddr plus
+    // the base of its memory
+    logic [63:0] prp_first, prp_page;
 
-    assign card_prp_first = card_bar_base + {{(52-NVME_CARD_TBL_BITS){1'b0}}, card_slot, 6'd0, mmu_rsp_C.paddr[11:0]};
-    assign card_prp_page  = card_bar_base + {{(52-NVME_CARD_TBL_BITS){1'b0}}, card_slot, pg_C, s_nvme_mmu_rsp.data.paddr[11:0]};
-`endif
+    assign prp_first = 64'(mmu_rsp_C.paddr) + (mmu_rsp_C.is_host ? HOST_BASE : CARD_BASE);
+    assign prp_page  = 64'(s_nvme_mmu_rsp.data.paddr) + (s_nvme_mmu_rsp.data.is_host ? HOST_BASE : CARD_BASE);
 
     // Combinational logic
     always_comb begin
@@ -183,10 +122,6 @@ module nvme_prp_builder #(
         prp_rsp_N   = prp_rsp_C;
         prp_write_N = prp_write_C;
         mmu_rsp_N   = mmu_rsp_C;
-        pg_N        = pg_C;
-        tbl_valid_N = 1'b0;
-        tbl_idx_N   = tbl_idx_C;
-        tbl_page_N  = tbl_page_C;
 
         s_nvme_prp_req.ready       = 1'b0;
         m_nvme_mmu_req.valid       = 1'b0;
@@ -210,7 +145,6 @@ module nvme_prp_builder #(
                 if (s_nvme_prp_req.valid) begin
                     prp_req_N = s_nvme_prp_req.data;
                     prp_rsp_N = '0;
-                    pg_N      = '0;
                     state_N   = ST_SEND_MMU_PRP1;
                 end
             end
@@ -240,41 +174,19 @@ module nvme_prp_builder #(
                     if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable)
                         state_N = ST_FAULT;
                     else begin
-`ifndef NVME_ATTACH_PL
-                        // Card page: the slot entry of this page in the page table
-                        tbl_valid_N = !s_nvme_mmu_rsp.data.is_host;
-                        tbl_idx_N   = {card_slot, pg_C};
-                        tbl_page_N  = s_nvme_mmu_rsp.data.paddr[PADDR_BITS-1:12];
-`endif
-                        pg_N = pg_C + 1'b1;
                         state_N = ST_CHECK_SIZE;
                     end
                 end
             end
 
-            // ST_CHECK_SIZE: Decide path based on transfer size
+            // ST_CHECK_SIZE: Set PRP1, decide path based on transfer size
             ST_CHECK_SIZE: begin
-                // Set PRP1
-                prp_rsp_N = prp_rsp_C;
-`ifdef NVME_ATTACH_PL
-                if (mmu_rsp_C.paddr[5:0] != '0 ||
-                    (mmu_rsp_C.is_host && !pl_host_paddr_valid(mmu_rsp_C.paddr))) begin
-                    // The PL host bridge moves whole 64-byte beats, so buffers
-                    // must be 64-byte aligned. Host physical addresses >= 8 TiB
-                    // lie outside the host window and cannot be represented by
-                    // the aperture.
-                    state_N = ST_FAULT;
-                end else begin
-                    prp_rsp_N.prp1 = pl_encode_paddr(
-                        mmu_rsp_C.paddr, mmu_rsp_C.is_host);
-`else
-                if (mmu_rsp_C.is_host == 1'b0)
-                    prp_rsp_N.prp1 = card_prp_first;
-                else
-                    prp_rsp_N.prp1 = mmu_rsp_C.paddr;
-`endif
+                prp_rsp_N.prp1 = prp_first;
 
-                if (mmu_rsp_C.last) begin
+                if (pl_reject(mmu_rsp_C, 1'b1)) begin
+                    state_N = ST_FAULT;
+                end
+                else if (mmu_rsp_C.last) begin
                     // One page: Only PRP1 needed
                     prp_rsp_N.prp2 = 64'd0;
                     state_N = ST_SEND_PRP_4KB;
@@ -283,9 +195,6 @@ module nvme_prp_builder #(
                     // More pages: Need PRP2, send MMU request
                     state_N = ST_SEND_MMU_PRP2;
                 end
-`ifdef NVME_ATTACH_PL
-                end
-`endif
             end
 
             // ST_SEND_PRP_4KB: Send PRP response (4KB case)
@@ -311,77 +220,23 @@ module nvme_prp_builder #(
                 if (s_nvme_mmu_rsp.valid) begin
                     mmu_rsp_N = s_nvme_mmu_rsp.data;
 
-                    if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable
-`ifdef NVME_ATTACH_PL
-                        || (s_nvme_mmu_rsp.data.is_host &&
-                            !pl_host_paddr_valid(s_nvme_mmu_rsp.data.paddr))
-`endif
-                    ) begin
+                    if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable || pl_reject(s_nvme_mmu_rsp.data, 1'b0)) begin
                         // Translation fault → abort
                         state_N = ST_FAULT;
                     end
                     else if (s_nvme_mmu_rsp.data.last) begin
                         // Two pages: PRP2 is direct address
-`ifndef NVME_ATTACH_PL
-                        // Card page: the slot entry of this page in the page table
-                        tbl_valid_N = !s_nvme_mmu_rsp.data.is_host;
-                        tbl_idx_N   = {card_slot, pg_C};
-                        tbl_page_N  = s_nvme_mmu_rsp.data.paddr[PADDR_BITS-1:12];
-`endif
-                        pg_N = pg_C + 1'b1;
-                        prp_rsp_N = prp_rsp_C;
-`ifdef NVME_ATTACH_PL
-                        prp_rsp_N.prp2 = pl_encode_paddr(
-                            s_nvme_mmu_rsp.data.paddr,
-                            s_nvme_mmu_rsp.data.is_host);
-`else
-                        if (s_nvme_mmu_rsp.data.is_host == 1'b0)
-                            prp_rsp_N.prp2 = card_prp_page;
-                        else
-                            prp_rsp_N.prp2 = s_nvme_mmu_rsp.data.paddr;
-`endif
+                        prp_rsp_N.prp2 = prp_page;
                         state_N = ST_SEND_PRP_8KB;
                     end
                     else begin
                         // More pages: PRP2 points to PRP list
-`ifndef NVME_ATTACH_PL
-                        // Card page: the slot entry of this page in the page table
-                        tbl_valid_N = !s_nvme_mmu_rsp.data.is_host;
-                        tbl_idx_N   = {card_slot, pg_C};
-                        tbl_page_N  = s_nvme_mmu_rsp.data.paddr[PADDR_BITS-1:12];
-`endif
-                        pg_N = pg_C + 1'b1;
-                        prp_rsp_N = prp_rsp_C;
-`ifdef NVME_ATTACH_PL
-                        // Disjoint fields: 16-MiB aligned base, device in
-                        // [23:20], CID page in [19:12]; OR equals the sum.
-                        prp_rsp_N.prp2 = PL_PRP_PCIE_BASE
-                                       | ({{(64-N_NVME_BITS){1'b0}},
-                                            prp_req_C.dev_id}
-                                          << PRP_DEV_STRIDE_BITS)
-                                       | ({{(64-NVME_QUEUE_BITS){1'b0}},
-                                            prp_req_C.cid} << 12);
-`else
-                        prp_rsp_N.prp2 = FPGA_PRP_BAR_BASE
-                                       + ({{(64-N_NVME_BITS){1'b0}},
-                                            prp_req_C.dev_id}
-                                          << PRP_DEV_STRIDE_BITS)
-                                       + ({{(64-NVME_QUEUE_BITS){1'b0}},
-                                            prp_req_C.cid} << 12);
-`endif
+                        prp_rsp_N.prp2 = PRP_LIST_BASE + (64'(prp_req_C.dev_id) << PRP_DEV_STRIDE_BITS)
+                                                       + (64'(prp_req_C.cid) << 12);
 
                         // Prepare first write entry
                         prp_write_N.addr = {prp_req_C.dev_id, prp_req_C.cid, {NVME_PRP_ADDR_BITS{1'b0}}};
-`ifdef NVME_ATTACH_PL
-                        prp_write_N.data = pl_encode_paddr(
-                            s_nvme_mmu_rsp.data.paddr,
-                            s_nvme_mmu_rsp.data.is_host);
-`else
-                        if (s_nvme_mmu_rsp.data.is_host == 1'b0)
-                            prp_write_N.data = card_prp_page;
-                        else
-                            prp_write_N.data = s_nvme_mmu_rsp.data.paddr;
-`endif
+                        prp_write_N.data = prp_page;
 
                         // Do not expose PRP2 until its entire list is stored.
                         state_N = ST_SEND_WRITE_MULT;
@@ -426,36 +281,13 @@ module nvme_prp_builder #(
                 if (s_nvme_mmu_rsp.valid) begin
                     mmu_rsp_N = s_nvme_mmu_rsp.data;
 
-                    if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable
-`ifdef NVME_ATTACH_PL
-                        || (s_nvme_mmu_rsp.data.is_host &&
-                            !pl_host_paddr_valid(s_nvme_mmu_rsp.data.paddr))
-`endif
-                    ) begin
+                    if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable || pl_reject(s_nvme_mmu_rsp.data, 1'b0)) begin
                         // Translation fault → abort
                         state_N = ST_FAULT;
                     end
                     else begin
-`ifndef NVME_ATTACH_PL
-                        // Card page: the slot entry of this page in the page table
-                        tbl_valid_N = !s_nvme_mmu_rsp.data.is_host;
-                        tbl_idx_N   = {card_slot, pg_C};
-                        tbl_page_N  = s_nvme_mmu_rsp.data.paddr[PADDR_BITS-1:12];
-`endif
-                        pg_N = pg_C + 1'b1;
                         // Prepare write data
-                        prp_write_N = prp_write_C;
-`ifdef NVME_ATTACH_PL
-                        prp_write_N.data = pl_encode_paddr(
-                            s_nvme_mmu_rsp.data.paddr,
-                            s_nvme_mmu_rsp.data.is_host);
-`else
-                        if (s_nvme_mmu_rsp.data.is_host == 1'b0)
-                            prp_write_N.data = card_prp_page;
-                        else
-                            prp_write_N.data = s_nvme_mmu_rsp.data.paddr;
-`endif
-
+                        prp_write_N.data = prp_page;
                         state_N = ST_SEND_WRITE_LOOP;
                     end
                 end
@@ -512,10 +344,6 @@ module nvme_prp_builder #(
             prp_rsp_C   <= '0;
             prp_write_C <= '0;
             mmu_rsp_C   <= '0;
-            pg_C        <= '0;
-            tbl_valid_C <= 1'b0;
-            tbl_idx_C   <= '0;
-            tbl_page_C  <= '0;
         end
         else begin
             state_C     <= state_N;
@@ -523,10 +351,6 @@ module nvme_prp_builder #(
             prp_rsp_C   <= prp_rsp_N;
             prp_write_C <= prp_write_N;
             mmu_rsp_C   <= mmu_rsp_N;
-            pg_C        <= pg_N;
-            tbl_valid_C <= tbl_valid_N;
-            tbl_idx_C   <= tbl_idx_N;
-            tbl_page_C  <= tbl_page_N;
         end
     end
 
@@ -550,7 +374,7 @@ module nvme_prp_builder #(
         .probe12(m_nvme_prp_write_req.valid),           // 1
         .probe13(m_nvme_prp_write_req.ready),           // 1
         .probe14(state_C),                              // 4
-        .probe15(FPGA_BAR_BASE)                         // 64
+        .probe15(CARD_BASE)                             // 64
     );
 `endif
 

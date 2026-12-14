@@ -104,12 +104,6 @@ module design_dynamic_top #(
     AXI4.s                                      s_axi_nvme_prp,
     AXI4.s                                      s_axi_nvme_sq,
     AXI4.s                                      s_axi_nvme_cq,
-{% if cnfg.nvme_card_window %}
-    // NVMe card window page table writes
-    output logic                                m_nvme_card_tbl_valid,
-    output logic [NVME_CARD_TBL_BITS-1:0]       m_nvme_card_tbl_idx,
-    output logic [NVME_CARD_PAGE_BITS-1:0]      m_nvme_card_tbl_page,
-{% endif %}
 {% if cnfg.nvme_attach_pl %}
     // PL-connected NVMe doorbell MMIO path and pipelined discovery result.
     AXI4.m                                      m_axi_nvme_mmio,
@@ -1346,11 +1340,6 @@ module design_dynamic_top #(
 {% if cnfg.nvme_attach_host %}
         .m_db_wr_req(nvme_db_wr_req),
         .m_db_wr_data(nvme_db_wr_data),
-{% if cnfg.nvme_card_window %}
-        .m_card_tbl_valid(m_nvme_card_tbl_valid),
-        .m_card_tbl_idx(m_nvme_card_tbl_idx),
-        .m_card_tbl_page(m_nvme_card_tbl_page),
-{% endif %}
 {% elif cnfg.nvme_attach_pl %}
         .m_axi_nvme_mmio(m_axi_nvme_mmio),
         .nvme_pl_ready(nvme_pl_ready),

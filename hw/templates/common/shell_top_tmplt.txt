@@ -444,9 +444,9 @@ module shell_top (
     AXI4 axi_nvme_sq ();
     AXI4 axi_nvme_cq ();
     {% endif %}
-    {% if cnfg.nvme_en_card_mem or cnfg.nvme_attach_pl %}
+    {% if cnfg.nvme_attach_pl %}
     {% if cnfg.nvme_en_card_mem %}
-    // NVMe card-memory traffic uses the last NVME_CARD_MEM_CHAN memory channels.
+    // NVMe PL card-memory traffic uses the last NVME_PL_MEM_CHAN memory channels.
     {% else %}
     // Placeholder for design_plnvme's disabled card-memory DMA master.
     {% endif %}
@@ -484,15 +484,12 @@ module shell_top (
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
 
-{% if cnfg.nvme_card_window %}
-    // NVMe card window split (axi_main is on xclk)
+{% if cnfg.en_mem %}
+    // Card memory split (axi_main is on xclk)
     AXI4 s_axi_main_r ();
     AXI4 axi_main_ctrl ();
-    AXI4 axi_nvme_card_win ();
-    AXI4 axi_nvme_card_x ();
-    logic                           nvme_card_tbl_valid;
-    logic [NVME_CARD_TBL_BITS-1:0]  nvme_card_tbl_idx;
-    logic [NVME_CARD_PAGE_BITS-1:0] nvme_card_tbl_page;
+    AXI4 axi_pcie_mem_x ();
+    AXI4 axi_pcie_mem ();
 
     axi_reg_array #(.N_STAGES(1)) inst_main_reg (
         .aclk(xclk),
@@ -501,33 +498,22 @@ module shell_top (
         .m_axi(s_axi_main_r)
     );
 
-    nvme_card_split inst_nvme_card_split (
+    pcie_mem_split inst_pcie_mem_split (
         .aclk(xclk),
         .aresetn(xresetn),
         .s_axi(s_axi_main_r),
         .m_axi_ctrl(axi_main_ctrl),
-        .m_axi_card(axi_nvme_card_x)
+        .m_axi_mem(axi_pcie_mem_x)
     );
 
-    // Card window to aclk
-    nvme_card_ccross inst_nvme_card_ccross (
-        .xclk(xclk),
-        .xresetn(xresetn),
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_axi(axi_nvme_card_x),
-        .m_axi(axi_nvme_card_win)
-    );
-
-    // Card window to card memory
-    nvme_card_xlat inst_nvme_card_xlat (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .tbl_valid(nvme_card_tbl_valid),
-        .tbl_idx(nvme_card_tbl_idx),
-        .tbl_page(nvme_card_tbl_page),
-        .s_axi(axi_nvme_card_win),
-        .m_axi(axi_nvme_card_mem)
+    // Card memory to aclk
+    axi_ccross inst_pcie_mem_cc (
+        .s_aclk(xclk),
+        .s_aresetn(xresetn),
+        .m_aclk(aclk),
+        .m_aresetn(aresetn),
+        .s_axi(axi_pcie_mem_x),
+        .m_axi(axi_pcie_mem)
     );
 
 {% endif %}
@@ -547,7 +533,7 @@ module shell_top (
         .axi_debug_hub(s_axi_debug_hub),
         {% endif %}
 
-{% if cnfg.nvme_card_window %}
+{% if cnfg.en_mem %}
         .axi_main(axi_main_ctrl),
 {% else %}
         .axi_main(s_axi_main),
@@ -1124,16 +1110,35 @@ module shell_top (
     // ================-----------------------------------------------------------------
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
-{% if cnfg.nvme_en_card_mem %}
+{% if cnfg.en_mem %}
 
-    // NVMe card memory channels
-    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_CARD_MEM_CHAN] ();
+    // PCIe memory channels, before the NVMe PL channels
+    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_pcie_mem_chan [N_PCIE_MEM_CHAN] ();
 
-    nvme_stripe #(
-{% if cnfg.nvme_card_mem_chan > 1 %}
+    pcie_mem_stripe #(
+        .N_STAGES(N_REG_DYN_CARD_S0),
+        .N_CHAN(N_PCIE_MEM_CHAN)
+    ) inst_pcie_mem_stripe (
+        .aclk(aclk),
+        .aresetn(aresetn),
+        .s_axi(axi_pcie_mem),
+        .m_axi(axi_pcie_mem_chan)
+    );
+
+{% for i in range(0, cnfg.n_pcie_mem_chan) %}
+    `AXI_ASSIGN(axi_pcie_mem_chan[{{ i }}], axi_mem[{{ cnfg.n_mem_chan - cnfg.n_pcie_mem_chan - cnfg.nvme_pl_mem_chan + i }}])
+{% endfor %}
+{% endif %}
+{% if cnfg.nvme_attach_pl and cnfg.nvme_en_card_mem %}
+
+    // NVMe PL card memory channels
+    AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_nvme_mem [NVME_PL_MEM_CHAN] ();
+
+    pcie_mem_stripe #(
+{% if cnfg.nvme_pl_mem_chan > 1 %}
         .N_STAGES(N_REG_DYN_CARD_S0),
 {% endif %}
-        .N_CHAN(NVME_CARD_MEM_CHAN)
+        .N_CHAN(NVME_PL_MEM_CHAN)
     ) inst_strp_nvme_card (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -1141,8 +1146,8 @@ module shell_top (
         .m_axi(axi_nvme_mem)
     );
 
-{% for i in range(0, cnfg.nvme_card_mem_chan) %}
-    `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_CARD_MEM_CHAN+{{ i }}])
+{% for i in range(0, cnfg.nvme_pl_mem_chan) %}
+    `AXI_ASSIGN(axi_nvme_mem[{{ i }}], axi_mem[N_MEM_CHAN-NVME_PL_MEM_CHAN+{{ i }}])
 {% endfor %}
 {% endif %}
 	
@@ -1804,11 +1809,6 @@ module shell_top (
         .s_axi_nvme_prp(axi_nvme_prp),
         .s_axi_nvme_sq(axi_nvme_sq),
         .s_axi_nvme_cq(axi_nvme_cq),
-{% endif %}
-{% if cnfg.nvme_card_window %}
-        .m_nvme_card_tbl_valid(nvme_card_tbl_valid),
-        .m_nvme_card_tbl_idx(nvme_card_tbl_idx),
-        .m_nvme_card_tbl_page(nvme_card_tbl_page),
 {% endif %}
 {% if cnfg.nvme_attach_pl %}
         .m_axi_nvme_mmio(axi_nvme_mmio),

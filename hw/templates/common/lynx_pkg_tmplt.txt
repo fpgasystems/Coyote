@@ -166,7 +166,15 @@ package lynxTypes;
     localparam integer AXI_DDR_BITS = 512;
     localparam integer AXI_TLB_BITS = 128;
     localparam integer AXI_ID_BITS = 6;
-    localparam integer AXI_BPSS_BAR_BITS = 28;
+
+    // Shell BAR: card memory, then the shell control; the static layer inverts bit BAR_MEM_BITS
+    {% if cnfg.fpga_arch == 'versal' %}
+    localparam integer BAR_MEM_BITS = 35;
+    {% else %}
+    localparam integer BAR_MEM_BITS = 34;
+    {% endif %}
+    localparam integer AXI_BPSS_BAR_BITS = BAR_MEM_BITS + 1;
+    localparam logic [AXI_ADDR_BITS-1:0] BAR_MEM_BASE = 64'd1 << BAR_MEM_BITS;
 
     // TLB ram
     localparam integer TLB_S_ORDER = {{ cnfg.tlbs_s }};
@@ -400,6 +408,7 @@ package lynxTypes;
     localparam integer N_DDR_CHAN_BITS = clog2s({{ cnfg.n_ddr_chan }});
     localparam integer N_MEM_CHAN = {{ cnfg.n_mem_chan }};
     localparam integer N_MEM_CHAN_BITS = clog2s({{ cnfg.n_mem_chan }});
+    localparam integer N_PCIE_MEM_CHAN = {{ cnfg.n_pcie_mem_chan }};
     localparam integer N_STRIPE_CHAN = {{ cnfg.n_stripe_chan }};
     localparam integer N_STRIPE_CHAN_BITS = clog2s({{ cnfg.n_stripe_chan }});
     localparam integer STRIPE_FRAG_SIZE = {{ cnfg.stripe_frag_size }};
@@ -863,20 +872,12 @@ package lynxTypes;
     localparam integer NVME_CARD_WINDOW = {{ cnfg.nvme_card_window }};
     localparam integer NVME_N_OUTSTANDING = 8;   // per-(region,device) NVMe in-flight credit
 
-    // NVMe card window in the upper half of the 256 MB shell BAR, mapped to card memory page by page
-    localparam logic [63:0] NVME_CARD_WIN_BASE = 64'h0000_0000_0800_0000;
-    localparam logic [63:0] NVME_CARD_WIN_SIZE = 64'h0000_0000_0800_0000;
-
     localparam integer N_NVME_BITS = 4;
     // Instantiated capacity is independent of the public 4-bit device ID.
     localparam integer NVME_NUM_DEVICES = {{ cnfg.nvme_num_devices }};
     // Queue geometry is shared by shell, applications, setup engine, and driver.
     localparam integer NVME_QUEUE_DEPTH = {{ cnfg.nvme_queue_depth }};
     localparam integer NVME_QUEUE_BITS = $clog2(NVME_QUEUE_DEPTH);
-    // NVMe card window: a 256 KB slot of 64 pages per device and CID
-    localparam integer NVME_CARD_DEV_BITS = $clog2(NVME_NUM_DEVICES);
-    localparam integer NVME_CARD_TBL_BITS = NVME_CARD_DEV_BITS + NVME_QUEUE_BITS + 6;
-    localparam integer NVME_CARD_PAGE_BITS = PADDR_BITS - 12;
     // Assignment response {device[15:12], CID[11:4], error[3:0]} at every depth.
     // CIDs are 8 bits in the response and in nvme_cqe_t; CIDs of shallower
     // queues are zero-extended.
@@ -885,7 +886,7 @@ package lynxTypes;
     localparam integer NVME_PRP_ADDR_BITS = 5;
     localparam integer NVME_NSID_BITS = 4;
     localparam integer NVME_LBAF_BITS = 4;
-    localparam integer NVME_CARD_MEM_CHAN = {{ cnfg.nvme_card_mem_chan }};
+    localparam integer NVME_PL_MEM_CHAN = {{ cnfg.nvme_pl_mem_chan }};
 
     // PL-attached NVMe address map: fixed, not meant to be changed. The address
     // segments in hw/bd/versal/cr_plpcie_nvme.tcl repeat it.

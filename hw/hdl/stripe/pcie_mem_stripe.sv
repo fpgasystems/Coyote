@@ -31,13 +31,13 @@ import lynxTypes::*;
 `include "axi_macros.svh"
 
 /**
- * @brief   NVMe card memory stripe mapper
+ * @brief   Card memory stripe mapper of the PCIe memory path and of NVMe PL
  *
  * Same address mapping and register stages as axi_stripe, with AXI-compliant read and write
  * engines. Fragment f goes to memory channel f mod N_CHAN.
  * Without EN_MEM_STRIPE, s_axi passes through to m_axi[0].
  */
-module nvme_stripe #(
+module pcie_mem_stripe #(
     parameter integer N_STAGES = 1,
     parameter integer N_CHAN = 1
 ) (
@@ -47,9 +47,9 @@ module nvme_stripe #(
     AXI4.s              s_axi,
     AXI4.m              m_axi [N_CHAN]
 );
-// Comment out this define to remove the post-BD NVMe card-path ILA.
-// `define EN_ILA_NVME_STRIPE
-`ifdef EN_ILA_NVME_STRIPE
+// Uncomment for the ILA, together with set nvme_ila 1 in nvme_infrastructure.tcl (IP ila_nvme_stripe)
+// `define EN_ILA_PCIE_MEM_STRIPE
+`ifdef EN_ILA_PCIE_MEM_STRIPE
 ila_nvme_stripe inst_ila_nvme_stripe (
     .clk    (aclk),
     // AW: valid, ready, address, length, size, burst
@@ -181,7 +181,7 @@ for (genvar i = 0; i < N_CHAN; i++) begin : gen_chan
 end
 
 // Reads
-nvme_stripe_rd #(.N_CHAN(N_CHAN)) inst_nvme_stripe_rd (
+pcie_mem_stripe_rd #(.N_CHAN(N_CHAN)) inst_pcie_mem_stripe_rd (
     .aclk            (aclk),
     .aresetn         (aresetn),
 
@@ -227,7 +227,7 @@ nvme_stripe_rd #(.N_CHAN(N_CHAN)) inst_nvme_stripe_rd (
 );
 
 // Writes
-nvme_stripe_wr #(.N_CHAN(N_CHAN)) inst_nvme_stripe_wr (
+pcie_mem_stripe_wr #(.N_CHAN(N_CHAN)) inst_pcie_mem_stripe_wr (
     .aclk            (aclk),
     .aresetn         (aresetn),
 

@@ -234,7 +234,7 @@ extern bool en_hmm;
  * Determined by the QDMA/XDMA specification
  * In Coyote, we use the following interfaces (naming per specification):
  *      - AXI4-Lite for static layer, configuration
- *      - PCIe to DMA Bypass (AXI4-Full) for shell configuration
+ *      - PCIe to DMA Bypass (AXI4-Full) for card memory (lower half) and shell configuration (upper half)
  * Additionally, there is always a BAR for controlling the QDMA/XDMA core 
  */
 #define BAR_STAT_CONFIG 0   
@@ -665,7 +665,7 @@ struct vfpga_cnfg_regs {
 
 /**
  * @brief NVMe FPGA config registers; see nvme_cnfg_slave.sv for more details and register layout
- * Mapped at SHELL BAR + FPGA_NVME_CNFG_OFFS (0x4000), single instance shared by all regions
+ * Mapped at shell control + FPGA_NVME_CNFG_OFFS (0x4000), single instance shared by all regions
  * Used to push per-device info (LBA format, doorbell address, etc) and per-region LBA permissions to the FPGA;
  * with PL-attached NVMe the FPGA writes the device info itself, and the driver writes only permissions
  */
@@ -1302,6 +1302,7 @@ struct bus_driver_data {
     void *__iomem bar[CYT_BARS];            /* The BARs that are mapped to the kernel space*/
     unsigned long bar_phys_addr[CYT_BARS];  /* Physical address of each BAR */
     unsigned long bar_len[CYT_BARS];        /* Size (in bytes) of each BAR; determined by the QDMA/XDMA configuration; see cr_pci.tcl for more details */
+    unsigned long shell_ctrl_phys_addr;     /* Physical address of the shell control space: the upper half of the shell BAR */
 
     #ifdef PLATFORM_ULTRASCALE_PLUS
     // XDMA engines metadata
@@ -1350,7 +1351,7 @@ struct bus_driver_data {
     /// NVMe SSD attachment; bit 1 of shell_cnfg->nvme_cnfg (HOST=0, PL=1)
     enum coyote_nvme_attach nvme_attach;
 
-    /// True if the SSD reaches card memory through the card window; bit 2 of shell_cnfg->nvme_cnfg
+    /// True if the SSD reaches card memory through the shell BAR; bit 2 of shell_cnfg->nvme_cnfg
     int nvme_card_window;
 
     /// I/O queue entries from the matching shell's CSR [16:8].
@@ -1358,7 +1359,7 @@ struct bus_driver_data {
     /// Instantiated device slots from the matching shell's CSR [24:20].
     uint8_t nvme_num_devices;
 
-    /// Pointer to the FPGA NVMe config registers (single instance at SHELL_BAR + FPGA_NVME_CNFG_OFFS); NULL if EN_NVME is disabled
+    /// Pointer to the FPGA NVMe config registers (single instance at shell control + FPGA_NVME_CNFG_OFFS); NULL if EN_NVME is disabled
     volatile struct nvme_fpga_cnfg_regs *nvme_cnfg_regs;
 
     /// Global NVMe device manager; allocated on driver init when en_nvme is true

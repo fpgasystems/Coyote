@@ -29,7 +29,7 @@
 import lynxTypes::*;
 
 /**
- * @brief   Read half of nvme_stripe
+ * @brief   Read half of pcie_mem_stripe
  *
  * Splits each burst at fragment boundaries and sends fragment f to channel f mod N_CHAN with ID 0.
  * R returns in request order with the request's ID and one RLAST per burst.
@@ -37,7 +37,7 @@ import lynxTypes::*;
  * More channels: R waits in per-channel buffers; a fragment is issued only if its buffer has room,
  * so at most 256 beats are in flight in total.
  */
-module nvme_stripe_rd #(
+module pcie_mem_stripe_rd #(
     parameter integer N_CHAN = 1
 ) (
     input  logic                                    aclk,

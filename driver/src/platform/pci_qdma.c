@@ -152,6 +152,15 @@ int map_single_bar(struct bus_driver_data *bd_data, struct pci_dev *pdev, int id
         return 0;
     }
 
+    // The shell BAR spans card memory and is not mapped; its control windows are mapped where used
+    if (curr_idx == BAR_SHELL_CONFIG) {
+        dbg_info("BAR%d at 0x%llx, length=%llu, not mapped\n", idx, (u64) bar_start, (u64) bar_len);
+        bd_data->bar_phys_addr[curr_idx] = bar_start;
+        bd_data->bar_len[curr_idx] = bar_len;
+        bd_data->shell_ctrl_phys_addr = bar_start + bar_len / 2;
+        return 1;
+    }
+
     if (bar_len > INT_MAX) {
         pr_warn("BAR %d limited from %llu to %d bytes\n", idx, (u64) bar_len, INT_MAX);
         map_len = (resource_size_t) INT_MAX;
@@ -850,7 +859,7 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
 
     // Memory map registers into the kernel space
     bd_data->stat_cnfg = ioremap(bd_data->bar_phys_addr[BAR_STAT_CONFIG] + FPGA_STAT_CNFG_OFFS, FPGA_STAT_CNFG_SIZE);
-    bd_data->shell_cnfg = ioremap(bd_data->bar_phys_addr[BAR_SHELL_CONFIG] + FPGA_SHELL_CNFG_OFFS, FPGA_SHELL_CNFG_SIZE);
+    bd_data->shell_cnfg = ioremap(bd_data->shell_ctrl_phys_addr + FPGA_SHELL_CNFG_OFFS, FPGA_SHELL_CNFG_SIZE);
 
     // Set-up the QDMA queues
     ret_val = enable_queues(bd_data);

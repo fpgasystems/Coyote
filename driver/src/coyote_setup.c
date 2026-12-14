@@ -150,7 +150,7 @@ int read_shell_config(struct bus_driver_data *data) {
 
     if (data->en_nvme) {
         data->nvme_cnfg_regs = ioremap(
-            data->bar_phys_addr[BAR_SHELL_CONFIG] + FPGA_NVME_CNFG_OFFS,
+            data->shell_ctrl_phys_addr + FPGA_NVME_CNFG_OFFS,
             FPGA_NVME_CNFG_SIZE
         );
         if (!data->nvme_cnfg_regs) {
@@ -444,8 +444,8 @@ int setup_vfpga_devices(struct bus_driver_data *data) {
         data->vfpga_dev[i].bd_data = data;
 
         // Set physical address of control registers (AVX + non-AVX)
-        data->vfpga_dev[i].vfpga_cnfg_phys_addr = data->bar_phys_addr[BAR_SHELL_CONFIG] + VFPGA_CTRL_OFFS + i * VFPGA_CTRL_SIZE;
-        data->vfpga_dev[i].vfpga_cnfg_avx_phys_addr = data->bar_phys_addr[BAR_SHELL_CONFIG] + VFPGA_CTRL_CNFG_AVX_OFFS + i * VFPGA_CTRL_CNFG_AVX_SIZE;
+        data->vfpga_dev[i].vfpga_cnfg_phys_addr = data->shell_ctrl_phys_addr + VFPGA_CTRL_OFFS + i * VFPGA_CTRL_SIZE;
+        data->vfpga_dev[i].vfpga_cnfg_avx_phys_addr = data->shell_ctrl_phys_addr + VFPGA_CTRL_CNFG_AVX_OFFS + i * VFPGA_CTRL_CNFG_AVX_SIZE;
         
         // Memory map the control registers for MMU and shell configuration
         data->vfpga_dev[i].fpga_lTlb = ioremap(data->vfpga_dev[i].vfpga_cnfg_phys_addr + VFPGA_CTRL_LTLB_OFFS, VFPGA_CTRL_LTLB_SIZE);

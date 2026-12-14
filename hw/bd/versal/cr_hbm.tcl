@@ -456,19 +456,19 @@ proc cr_bd_design_hbm { parentCell } {
    # Set HBM_NMU properties
    # Each HBM memory controller (MC) has two pseudo-channels (PC0 and PC1), each with two ports
    # Therefore, each HBM_NMU can connect to up to 64 ports
+   # The last channels serve the PCIe memory path, then the NVMe PL card memory path
+   set nvme_start [expr {$cnfg(n_mem_chan) - $cnfg(nvme_pl_mem_chan)}]
+   set pcie_start [expr {$nvme_start - $cnfg(n_pcie_mem_chan)}]
+   set hbm_all_ports "HBM10_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM10_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}}"
    if {$cnfg(hbm_impl) eq "unified"} {
       # In the unified implementation, each HBM_NMU can access the entire memory space (all-to-all)
-      for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
+      for {set i 1}  {$i < $pcie_start} {incr i} {
          set nmu_idx [expr {$i - 1}]
          set cmd [format "set_property -dict \[ list \
-            CONFIG.CONNECTIONS {HBM10_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM10_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}}} \
+            CONFIG.CONNECTIONS {$hbm_all_ports} \
             CONFIG.NOC_PARAMS {} \
             CONFIG.CATEGORY {pl_hbm} \
          ] \[get_bd_intf_pins inst_hbm_noc/HBM%02d_AXI]" $nmu_idx]
-         # NVMe channels: shared bandwidth
-         if {$cnfg(nvme_en_card_mem) eq 1 && $i >= $cnfg(n_mem_chan) - $cnfg(nvme_card_mem_chan)} {
-            set cmd [string map [list "{250}" "{[expr {250 / $cnfg(nvme_card_mem_chan)}]}"] $cmd]
-         }
          eval $cmd
       }
       
@@ -478,10 +478,10 @@ proc cr_bd_design_hbm { parentCell } {
       # that is, there are no horizontal NoC (HNOC) traversals
       
       # To reduce design congestion, the vFPGA card streams are equally spaced out on the device
-      set n_vfpga_chan [expr {$cnfg(n_mem_chan) - 1}]
+      set n_vfpga_chan [expr {$pcie_start - 1}]
       set hbm_nmu_gap  [expr {double($n_hbm_ports) / ($n_vfpga_chan + 1)}]
       
-      for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
+      for {set i 1}  {$i < $pcie_start} {incr i} {
          set hbm_axi_idx [expr {$i - 1}]
          set hbm_nmu_loc [expr {round(($i) * $hbm_nmu_gap) - 1}]
          set memory_controller_idx [expr {$hbm_nmu_loc / 4}]
@@ -498,6 +498,17 @@ proc cr_bd_design_hbm { parentCell } {
    } else {
       puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
       exit 1
+   }
+
+   # PCIe and NVMe PL memory channels: all-to-all in both implementations, each path's bandwidth shared by its channels
+   for {set i $pcie_start}  {$i < $cnfg(n_mem_chan)} {incr i} {
+      set n_shared [expr {$i < $nvme_start ? $cnfg(n_pcie_mem_chan) : $cnfg(nvme_pl_mem_chan)}]
+      set cmd [format "set_property -dict \[ list \
+         CONFIG.CONNECTIONS {$hbm_all_ports} \
+         CONFIG.NOC_PARAMS {} \
+         CONFIG.CATEGORY {pl_hbm} \
+      ] \[get_bd_intf_pins inst_hbm_noc/HBM%02d_AXI]" [expr {$i - 1}]]
+      eval [string map [list "{250}" "{[expr {250 / $n_shared}]}"] $cmd]
    }
    
    # Set associated clock

@@ -41,6 +41,12 @@ set(EN_NVME 1)
 # Number of vFPGAs (user applications)
 set(N_REGIONS 1)
 
+# Two memory channels for host-connected SSDs on the V80 (unified HBM), which reach card memory through the shell BAR:
+# one HBM port carries at most 12.8 GB/s
+if(FDEV_NAME STREQUAL "v80" AND HBM_IMPL STREQUAL "unified" AND NVME_ATTACH STREQUAL "HOST")
+    set(N_PCIE_MEM_CHAN 2)
+endif()
+
 # Confirm that the selected options are allowed
 validation_checks_hw()
 

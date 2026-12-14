@@ -29,14 +29,14 @@
 import lynxTypes::*;
 
 /**
- * @brief   Write half of nvme_stripe
+ * @brief   Write half of pcie_mem_stripe
  *
  * Splits each burst at fragment boundaries and sends fragment f to channel f mod N_CHAN with ID 0.
  * W beats follow their fragment's AW through a per-channel buffer, WLAST from the fragment length.
  * B returns in request order with the request's ID, one per burst, carrying the worst fragment response.
  * At most ORD_DEPTH fragments are outstanding in total.
  */
-module nvme_stripe_wr #(
+module pcie_mem_stripe_wr #(
     parameter integer N_CHAN = 1
 ) (
     input  logic                                    aclk,
