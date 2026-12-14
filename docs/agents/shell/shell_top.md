@@ -96,7 +96,7 @@ Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`)
 `shell_ctrl_cc` ([shell_ctrl_tmplt.txt](../../../hw/templates/common/shell_ctrl_tmplt.txt)) only instantiates BD `design_ctrl` and maps the AXI interface structs onto its flattened ports. It does three jobs:
 
 1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`). All three outputs are *always* generated; `EN_NCLK`/`EN_UCLK` only decide whether downstream logic crosses into them. `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`.
-2. **Resets**: three `proc_sys_reset` (a/n/u), `ext_reset_in = xresetn`, `slowest_sync_clk` = each generated clock -> `aresetn/nresetn/uresetn`. (`dcm_locked` is not wired.)
+2. **Resets**: three `proc_sys_reset` (a/n/u), `ext_reset_in = xresetn`, `slowest_sync_clk` = each generated clock -> `aresetn/nresetn/uresetn`; `dcm_locked` = `clk_wiz.locked`.
 3. **Control crossbar**: one slave `axi_main` (AXI4, 512b data, 64b addr, ID 6b, on `xclk`) split into masters on `aclk`:
    - `axi_cnfg` : AXI4-Lite 64b
    - `axi_ctrl_i`: AXI4-Lite 64b, one per region
@@ -151,7 +151,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 6 (0x30) | `SHELL_PBLOCK_CNFG_REG` | R | `SHELL_PBLOCK_EN` | `shell_pblock_cnfg` -> `en_shell_pblock` |
 | 7 (0x38) | `RDMA_CNFG_REG` | R | [0] `RDMA_FLOW`, [1] `QSFP` | `rdma_cnfg` -> `en_rdma`, `qsfp` |
 | 8 (0x40) | `TCP_CNFG_REG` | R | [0] `TCP_FLOW`, [1] `QSFP` | `tcp_cnfg` -> `en_tcp` |
-| 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (left unconnected in `shell_top`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid`) |
+| 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (per-vFPGA reset, to `dynamic_top.s_reset_sw`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid` and `1ULL << (32 + vfid)`) |
 | 10 (0x50) | `CTRL_DP_REG_CLR` | W1C | clears bits of reg 9 | `reconfig_dcpl_app_clr` (`reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`) |
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
@@ -161,7 +161,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 67/68/69 | `HDMA_STAT_1_*` | R | same for ch1 (EN_XCH_1) | `hdma_debug[3..5]` |
 | 96..104 (0x300..) | `NET_STAT_{PKG,ARP,ICMP,TCP,RDMA,IBV,DROP,SESS,DOWN}_REG` | R | `{tx,rx}` packet counters per protocol; DROP = `{retrans, psn_drop}`; SESS = TCP sessions [31:0]; DOWN = `axis_stream_down` [0] (EN_STATS+EN_NET) | `net_debug[0..8]`; sysfs `cyt_attr_nstats`, `IOCTL_SHELL_NET_STATS` |
 
-Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET[63:32] <= 1'b1`, i.e. just bit 32 (`shell_slave.sv` reset block), and RDMA/TCP offsets=0 are defined); the decouple bits rely on the driver (or synthesis don't-care) before first write. `N_HDMA_STAT_REGS`/`N_NET_STAT_REGS` in the driver are 12 / 10 slots (padded: `reserved_3[32-12]`, index 105 not implemented in RTL).
+Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET` = 0, i.e. all vFPGAs coupled and out of reset, and RDMA/TCP offsets=0 are defined). `N_HDMA_STAT_REGS`/`N_NET_STAT_REGS` in the driver are 12 / 10 slots (padded: `reserved_3[32-12]`, index 105 not implemented in RTL).
 
 Aliasing: `shell_slave` decodes only `ADDR_MSB = log2(128)` index bits (1 KB) of the 32 KB `axi_cnfg` aperture, so offsets repeat every 0x400. Stats-ioctl mismatch: `IOCTL_SHELL_HDMA_STATS` copies `n_fpga_chan * N_HDMA_STAT_CH_REGS` words, and `N_HDMA_STAT_CH_REGS = 12/XDMA_MAX_NUM_CHANNELS(3) = 4`, but RTL/sysfs ([coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), `cyt_attr_hstats_show`) use **3 regs per channel**, so ioctl channel 1 data is shifted by one register.
 
@@ -280,7 +280,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 
 CDC points:
 - **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
-- **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
+- **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`, `xpm_cdc_sync_rst` (4 FF) for `s_reset_sw`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
 - **aclk <-> nclk**: inside `network_top` (`CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`).
 - User constraint file ([user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt)): `create_clock -period uclk_p [get_ports aclk]` of the user wrapper (`uclk_p` falls back to `aclk` period when `EN_UCLK=0`, [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)); `CLOCK_BUFFER_TYPE NONE` on `aclk` when `EN_PR` (Vivado AR 73360: no clock buffers across PR boundaries); US+ also constrains `dclk` 10 ns and wires the user debug core `inst_debug_bridge_user` to it.
 
@@ -311,8 +311,8 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 - `CTRL_REG` write posts a request **on every write** (`post <= 1'b1`), also for clear-stat; the non-AVX flow depends on writing reg 0 last.
 - Completion counters are per **pid** (6 bits, `N_CTID_MAX=64`); wrap/clear with `CTRL_CLR_STAT`. RDMA counters (non-AVX 0x400 range) and `STAT_RDMA_REG` (128) in SW.
 - `N_SCHAN` (2) vs `N_CHAN`: `shell_split_data` is instantiated only for `N_CHAN > N_SCHAN`, which does not occur today; keep it as the guarded branch when adding shell channels (also needs a mux on the static side).
-- `m_decouple` and `m_rst_pr`: only decouple is consumed (`dcpl_select`, default `N_STAGES=1` register, then `decouple_uclk` CDC). Decouple gates `axis/dma/axil/meta` interfaces of the user wrapper; the AXI `ctrl` window of the *user CSRs* is decoupled but `cnfg_slave` and TLB windows are not.
-- Known defects in this area: [known_issues.md](../known_issues.md) (`REG-*`, `REC-03`).
+- `m_decouple` -> `dcpl_select` (default `N_STAGES=1` register), then `decouple_uclk` CDC. `m_rst_pr` -> `dynamic_top.s_reset_sw` -> per-region `vfpga_aresetn` (registered in the user clock domain, also held by the shell reset), which resets only the user wrapper. Decouple gates `axis/dma/axil/meta` interfaces of the user wrapper; the AXI `ctrl` window of the *user CSRs* is decoupled but `cnfg_slave` and TLB windows are not.
+- Known defects in this area: [known_issues.md](../known_issues.md) (`REG-*`).
 - The published Coyote v1 thesis (ch.4), OSDI'20 paper and Coyote v2 paper (external) describe the older Coyote v1 layout (per-vFPGA `ctrl` with `cnfg`/`ctrl` regs in a single slave, "static" owning TLB); this file follows the code.
 
 ---
