@@ -45,7 +45,7 @@
 
 - Shell channels not enabled by `EN_STRM`/`EN_MEM` are tied off in the shell ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt), `tie_off_s/m()`).
 - `dma_rd_req_int[N_SCHAN]` is driven by `static_slave`; `dma_wr_req_int[N_SCHAN]` by `wback_dma` (through `dcpl_static`); `axis_dyn_out_int[N_SCHAN]` is the PR data sink; `axis_dyn_in_int[N_SCHAN]` the writeback data source.
-- The PR/WB channel is the only one monitored by `pr_stats` (static registers 11-16; on Versal PR data beats are not countable, the counters see 4 KiB descriptors). Shell-side stats for channels 0..N_SCHAN-1 are in the shell register file (`hdma_debug[12]`, read via `IOCTL_SHELL_HDMA_STATS`).
+- The PR/WB channel is the only one monitored by `pr_stats` (static registers 11-16; on Versal PR data beats are not countable, the counters see 32 KiB descriptors and no completions; prebuilt checkpoints: 4 KiB descriptors with completions). Shell-side stats for channels 0..N_SCHAN-1 are in the shell register file (`hdma_debug[12]`, read via `IOCTL_SHELL_HDMA_STATS`).
 - Driver channel limits: `XDMA_MAX_NUM_CHANNELS=3`; `QDMA_N_ACTIVE_QUEUES=64` per direction.
 
 ## 3. XDMA path (UltraScale+)
@@ -76,7 +76,7 @@ IP: Versal CIPS CPM5 QDMA (`DMA_INTF = AXI_MM_and_AXI_Stream`, `DSC_BYPASS_RD/WR
 - Command: round-robin over `N_CHAN=N_SCHAN` channels with `valid` (the pointer advances on every grant); emits `addr=paddr`, `len=len[15:0]` (QDMA command only carries 16 bits), `qid = 1 + ch`, `sop=eop=mrkr_req=1`, `func=0`, other fields 0.
 - Completion: H2C status record valid, `qid == 1+i`, `port_id==0`, `op==8'h1` (H2C-ST), and `!data[16]` (error) -> `s_dma_rd[i].rsp.done`. A status with the error bit set never produces `done`, so the issuer's credit is never returned (no error path).
 - Data: `qdma_out` (H2C stream) routed to `dyn_out[i]` where `qid == 1+i`, `tkeep` rebuilt from `mty` on `tlast`. Beats with `err` or `zero_byte` set (or an unexpected qid) are **not** forwarded and `qdma_out.tready` is only raised when some `dyn_out[i]` is valid and ready, so such a beat is never consumed and the H2C stream stalls.
-- Limit: `len[15:0]` truncates requests >= 64 KiB. The real users of this wrapper are the local read channels (the PR path does **not** go through it: `dma_rd_req_int[N_SCHAN]` feeds `pr_ctrl_versal`, which builds its own MM descriptors in 4 KiB pieces). Local transfers are split at `PMTU_BYTES` (default 4096) by the shell `req_parser` and at page boundaries by the TLB FSM, and migrations are issued in 4 KiB chunks (`vfpga_hw.c`), so the limit is not hit in practice.
+- Limit: `len[15:0]` truncates requests >= 64 KiB. The real users of this wrapper are the local read channels (the PR path does **not** go through it: `dma_rd_req_int[N_SCHAN]` feeds `pr_ctrl_versal`, which builds its own MM descriptors in 32 KiB pieces with `mrkr_req=0`; 4 KiB with markers in the prebuilt checkpoints). Local transfers are split at `PMTU_BYTES` (default 4096) by the shell `req_parser` and at page boundaries by the TLB FSM, and migrations are issued in 4 KiB chunks (`vfpga_hw.c`), so the limit is not hit in practice.
 
 ### qdma_wr_wrapper (C2H)
 - FSM `ST_IDLE` / `ST_WRITING`: one command + its data at a time; command and data are never issued in the same cycle.

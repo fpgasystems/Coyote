@@ -36,7 +36,21 @@ int reconfig_check_len(struct reconfig_buff_metadata *buff, uint64_t len) {
     return 0;
 }
 
-void reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadata *buff, uint64_t len) {
+// Waits until fewer than RECONFIG_THRESHOLD descriptors are queued; returns the new count, or -ETIMEDOUT if the queue makes no progress
+static int reconfig_throttle(struct bus_driver_data *bus_data, int cmd_sent) {
+    unsigned long deadline = jiffies + msecs_to_jiffies(CYT_POLL_TIMEOUT_MS);
+    while (cmd_sent >= RECONFIG_THRESHOLD) {
+        cmd_sent = bus_data->stat_cnfg->reconfig_ctrl;
+        if (time_after(jiffies, deadline)) {
+            pr_warn("PR descriptor queue made no progress for %d ms\n", CYT_POLL_TIMEOUT_MS);
+            return -ETIMEDOUT;
+        }
+        usleep_range(RECONFIG_MIN_SLEEP_CMD, RECONFIG_MAX_SLEEP_CMD);
+    }
+    return cmd_sent;
+}
+
+int reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadata *buff, uint64_t len) {
     // Parse bus data and check non-null
     BUG_ON(!device);
     struct bus_driver_data *bus_data = device->bd_data;
@@ -53,9 +67,9 @@ void reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadat
     // Write full pages, sequentially; but make sure not to over-saturate with writes (cmd_sent)
     int cmd_sent = 0;
     for (int i = 0; i < n_bistream_full_pages; i++) {
-        while (cmd_sent >= RECONFIG_THRESHOLD) {
-            cmd_sent = bus_data->stat_cnfg->reconfig_ctrl;
-            usleep_range(RECONFIG_MIN_SLEEP_CMD, RECONFIG_MAX_SLEEP_CMD);
+        cmd_sent = reconfig_throttle(bus_data, cmd_sent);
+        if (cmd_sent < 0) {
+            return cmd_sent;
         }
 
         bus_data->stat_cnfg->reconfig_addr_low = LOW_32(buff->hpages[i]);
@@ -69,13 +83,14 @@ void reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadat
             bus_data->stat_cnfg->reconfig_ctrl = RECONFIG_CTRL_START_MIDDLE;
         }
         wmb();
+        cmd_sent++;
     }
 
     // Write the last partial page
     if (partial_bitsream_size > 0) {
-        while(cmd_sent >= RECONFIG_THRESHOLD) {
-            cmd_sent = bus_data->stat_cnfg->reconfig_ctrl;
-            usleep_range(RECONFIG_MIN_SLEEP_CMD, RECONFIG_MAX_SLEEP_CMD);
+        cmd_sent = reconfig_throttle(bus_data, cmd_sent);
+        if (cmd_sent < 0) {
+            return cmd_sent;
         }
 
         bus_data->stat_cnfg->reconfig_addr_low = LOW_32(buff->hpages[n_bistream_full_pages]);
@@ -87,4 +102,6 @@ void reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadat
         wmb();
         cmd_sent++;
     }
+
+    return 0;
 }

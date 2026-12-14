@@ -54,11 +54,6 @@ puts "[color $clr_flow "**"]"
 create_project -in_memory -part $part
 
 # Quick sanity check; CMake validation checks should prevent this case from ever happening
-if {$cfg(build_static) eq 1} {
-    puts "ERROR: Static build flow is not compatible with partial reconfiguration (EN_PR = 1)."
-    exit 1
-}
-
 if {$cfg(en_shell_pblock) eq 1} {
     puts "ERROR: Nested reconfiguration not supported on Versal devices; shell reconfiguration should be explicitly disabled when application-level PR is enabled (EN_PR = 1 => EN_SHELL_RECONFIGURATION = 0)."
     exit 1
@@ -66,7 +61,11 @@ if {$cfg(en_shell_pblock) eq 1} {
 
 # Static checkpoint & constraints
 set vivado_ver [version -short]
-if {[package vcompare $vivado_ver "2024.2"] >= 0} {
+if {$cfg(build_static) eq 1} {
+    # Top-level (cyt_top) checkpoint from the static synthesis of this build
+    add_files "$dcp_dir/static/static_synthed.dcp"
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/impl"
+} elseif {[package vcompare $vivado_ver "2024.2"] >= 0} {
     add_files "$cfg(static_path)/static_synthed_$cfg(fdev)_gen$cfg(pcie_gen).dcp"   
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/impl"
     set_property SCOPED_TO_CELLS {inst_static} [get_files "$cfg(static_path)/static_synthed_$cfg(fdev)_gen$cfg(pcie_gen).dcp" ]

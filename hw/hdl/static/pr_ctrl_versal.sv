@@ -30,7 +30,7 @@ import lynxTypes::*;
  * @brief Versal PR controller
  *
  * Parses incoming DMA requests, which contain physical addresses of the partial PDI on the host,
- * splits them into 4 KiB transfers and issues commands on the QDMA MM H2C interface. The partial
+ * splits them into 32 KiB transfers and issues commands on the QDMA MM H2C interface. The partial
  * PDI is delivered to the PMC SBI through a keyhole transfer at h000102100000. Additionally,
  * it waits for completion from the PMC (eos_pmc) after which it asserts the eos_ctrl signal.
  */
@@ -53,7 +53,7 @@ module pr_ctrl_versal(
     output logic        pr_cmd_done
 );
 
-localparam integer PARSE_SIZE = 4096;
+localparam integer PARSE_SIZE = 32768;
 
 typedef enum logic[2:0]  {ST_IDLE, ST_WAIT_NEXT, ST_PARSE, ST_SEND, ST_WAIT_EOS} state_t;
 logic [2:0] state_C, state_N;
@@ -153,7 +153,8 @@ always_comb begin: DP
     m_qdma_h2c_pr_desc.req.qid      = QDMA_PR_QUEUE_IDX;
     m_qdma_h2c_pr_desc.req.waddr    = 64'h000102100000;         // SBI keyhole address to write partial images to
     m_qdma_h2c_pr_desc.req.len      = len_prev_C[15:0];         // Per specification, only lower 16 bits of len should be set
-    m_qdma_h2c_pr_desc.req.mrkr_req = 1;                        // Ensures completion signal on the s_qdma_h2c_sts interface
+    // No marker: completion is eos_pmc and throttling uses the static_slave FIFO count; only pr_stats dma_rd_done (pr_cmd_done) stays 0
+    m_qdma_h2c_pr_desc.req.mrkr_req = 0;
 
     // Tie off unused/constant
     m_qdma_h2c_pr_desc.req.func     = 0; 
