@@ -112,7 +112,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_REGIONS` | 1 | 1..15 (fatal if >15; driver `MAX_N_REGIONS`=16) | Number of vFPGAs; `MULT_REGIONS` derived | |
 | `N_CONFIG` | 1 | >=1; >1 requires `EN_PR=1` (fatal) | PR configurations per vFPGA; `load_apps` needs `N_REGIONS*N_CONFIG` entries | |
 | `EN_PR` | 0 | 0/1 | vFPGA partial reconfiguration; per-vFPGA `.bin/.pdi` | Versal and static flow: requires `EN_SHELL_PBLOCK=0` (no nested DFX) |
-| `FPLAN_PATH` | `0` | path to `.xdc` or `0` | vFPGA floorplan (PR). Added with `PROCESSING_ORDER LATE` | US+ nested `EN_PR` with `0`: `make shell` exits 1 with a "floorplan now" message; the US+ static flow (`EN_SHELL_PBLOCK=0`) does not check it. Versal `EN_PR`: `0` fatal in `flow_dyn`. See [constraints.md](constraints.md) |
+| `FPLAN_PATH` | `0` | path to `.xdc` or `0` | vFPGA floorplan (PR). Added with `PROCESSING_ORDER LATE` | Static flow `EN_PR` with `0`: fatal at configure. Shell flow `EN_PR` with `0`: US+ `make shell` exits 1 with a "floorplan now" message; Versal: fatal in `flow_dyn`. See [constraints.md](constraints.md) |
 | `EN_SHELL_PBLOCK` | 1 | 0/1 | Floorplan the shell (needed for run-time shell reconfiguration + locked static checkpoint). `0` can give better timing | May be 0 only if `BUILD_STATIC=1`, or Versal with `EN_PR=1`. In shell flow (US+) must be 1 (checkpoint already contains pblock). With `EN_PR=1`, 0 selects the non-nested PR flow |
 | `EOS_TIME` | 1000000 | clock cycles | PR "end of startup" timeout (ICAP done lost across SLRs on U55C); reset value of the static `reconfig_eost` register (`RECONFIG_EOS_TIME`), which the driver overwrites with its own `eost` (default 1000000) when `en_pr` | PR only |
 | `COMPRESSED_BITSTREAM` / `UNCOMPRESSED_BITSTREAM` | 1 / 0 | any CMake boolean, converted to 0/1; at least one enabled (fatal otherwise) | Image variants written by `bitgen.tcl` for `cyt_top`, `shell_top` and the vFPGA partials (§8). Compressed images keep the default names (`BITSTREAM.GENERAL.COMPRESS TRUE` from `<dev>_static_base.xdc`); uncompressed ones (`COMPRESS FALSE`) get the suffix `_uncompressed` | Exported (app flow uses the shell's values) |
@@ -179,7 +179,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 ### 4.3 Validation rules (all `FATAL_ERROR` unless noted)
 
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
-- `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
+- `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.

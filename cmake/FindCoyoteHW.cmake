@@ -571,6 +571,11 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "Static builds with PR (EN_PR=1) require EN_SHELL_PBLOCK=0.")
         endif()
 
+        # Fail before synthesis; flow_dyn_*.tcl would only find a missing floorplan hours later
+        if(BUILD_STATIC AND EN_PR AND "${FPLAN_PATH}" STREQUAL "0")
+            message(FATAL_ERROR "Static builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
+        endif()
+
         # Check if the shell pblock option is valid; the shell floorplan (and shell reconfiguration) can only be disabled when:
         # 1. Running a static build, as the entire design is re-synthesized and re-implemented (with no pre-routed checkpoints with prior constraints)
         # 2. When enabling vFPGA reconfiguration on Versal devices (EN_PR=1), as nested reconfiguration is not supported on Versal devices (may become available in future Vivado releases)
