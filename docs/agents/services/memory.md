@@ -91,7 +91,7 @@ All expose the same module name `cdma` and ports (`aclk, aresetn, dmaIntf.s rd_C
   - US+ DDR with `N_DDR_CHAN > 1`  -> 1 (`MC_SIZE=DDR_SIZE=34`, `N_STRIPE_CHAN=N_DDR_CHAN`);
   - US+ HBM -> **0** (striping done by RAMA in the BD, see 5.1);
   - Versal + `HBM_IMPL=unified` -> 1 (`MC_SIZE=30`, `N_STRIPE_CHAN=32`, `MEM_OFFSET=2^38`); Versal + `block` -> 0.
-  - A user-given `EN_MEM_STRIPE=0` disables this choice (e.g. unified HBM without striping); a user `1` is accepted only where the choice is already 1. With `unified` and `EN_MEM_STRIPE=0`, the NoC hints in `cr_hbm.tcl` (`NUM_*_OUTSTANDING`, `avg_burst`) still assume striped traffic (they depend on `hbm_impl` only).
+  - A user-given `EN_MEM_STRIPE=0` disables this choice (e.g. unified HBM without striping); a user `1` is accepted only where the choice is already 1.
 - `N_STRIPE_CHAN` must be a power of two (`N_STRIPE_CHAN_BITS = clog2s`); 3 DDR channels is rejected by CMake (`DDR_AUTO` sets ddr_2 *and* ddr_3 -> "DDRs have not been configured properly").
 - The network channels also go through `axi_stripe` (shell_top_tmplt.txt).
 
@@ -124,8 +124,8 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
   | NMU connections | each NMU lists 32 `CONNECTIONS` (`HBM{0..15}_PORT0` and `_PORT2`, i.e. one port of each of the 32 PCs), which still gives it the whole 32 GiB ("uniform random") | each NMU reaches exactly 1 port (`HBM%d_PORT%d`, point-to-point), `PHYSICAL_LOC NOC_NMU_HBM2E_X<loc>Y0` |
   | Striping | `EN_MEM_STRIPE=1` (`axi_stripe`, `STRIPE_FRAG_SIZE`) to reduce PC collisions | none |
   | Address map (`HBM_ADDR_MAP=auto`) | `ROW_BANK_COLUMN_BGO` | user-defined `1BG-15RA-1SID-2BA-5CA-1BG` |
-  | `NUM_*_OUTSTANDING` (`n_outsanding`) | `N_OUTSTANDING * PMTU_BYTES / STRIPE_FRAG_SIZE` | `N_OUTSTANDING` |
-  | `avg_burst` | `STRIPE_FRAG_SIZE/256*8` | `PMTU_BYTES*8/256` |
+  | `NUM_*_OUTSTANDING` (`n_outsanding`) | `N_OUTSTANDING * PMTU_BYTES / STRIPE_FRAG_SIZE` (`EN_MEM_STRIPE=0`: `N_OUTSTANDING`) | `N_OUTSTANDING` |
+  | `avg_burst` | `STRIPE_FRAG_SIZE/256*8` (`EN_MEM_STRIPE=0`: `PMTU_BYTES*8/256`) | `PMTU_BYTES*8/256` |
   | Per-NMU BW hint | 250 | 12000 |
   | SW | `mem_block` optional (selects a 512 MB window, then striped) | `mem_block` **required**, and `dest` must equal it, else the transfer stalls |
 - **Address map (`HBM_ADDR_MAP`):** the HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology); `HBM_IMPL` decides which NMUs reach which pseudo-channels (unified: all-to-all, block: one NMU per port). `auto` (default): as in the table; `coyote_block` = Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG` (`BA3,RA14..RA0,SID,BA1,BA0,CA5..CA1,BA2`, `SID` at address bit 13); `row_bank_column_bgo` = Vivado's predefined `ROW_BANK_COLUMN_BGO` (`RA14..RA0,SID,BA1,BA0,BA3,CA5..CA1,BA2`, `SID` at bit 14). Both explicit values apply to `unified` and `block`. Set once before the `unified`/`block` controller blocks in `cr_bd_design_hbm` (`hbm_pre_map`, `hbm_user_map`, `hbm_map`); the two `HBM_CHNL0_CONFIG` blocks use it and are otherwise identical.

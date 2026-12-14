@@ -94,19 +94,17 @@ proc cr_bd_hbm_cc_dwc { parentCell } {
 ########################################################################################################
 # Create interface ports
 ########################################################################################################
-   if {$cnfg(hbm_impl) eq "unified"} {
-      # In the unified HBM implemenation, striping is enabled by default
-      # Therefore, the maximum number of outstanding transactions is dictate by 
-      # N_OUTSTANDING (shell-wide) and striping, which partitions each PMTU-sized request 
-      # into STRIPE_FRAG_SIZE requests.
-      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu_card) / $cnfg(stripe_frag_size)}]
-   } elseif {$cnfg(hbm_impl) eq "block"} {
-      # In the block HBM implementation, each HBM_NMU accesses one specific HBM PC
-      # With no striping, there it at most N_OUTSTANDING outstanding requests
-      set n_outsanding [expr {$cnfg(n_outs)}]
-   } else {
+   if {$cnfg(hbm_impl) ne "unified" && $cnfg(hbm_impl) ne "block"} {
       puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
       exit 1
+   }
+   if {$cnfg(en_mem_stripe) eq 1} {
+      # With striping (default for unified HBM), each PMTU-sized request is split into STRIPE_FRAG_SIZE requests
+      # Therefore, the maximum number of outstanding transactions is N_OUTSTANDING * PMTU_CARD / STRIPE_FRAG_SIZE
+      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu_card) / $cnfg(stripe_frag_size)}]
+   } else {
+      # With no striping (block HBM, or unified HBM with EN_MEM_STRIPE=0), there are at most N_OUTSTANDING outstanding requests
+      set n_outsanding [expr {$cnfg(n_outs)}]
    }
 
    set S_AXI [create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 S_AXI]
@@ -309,19 +307,17 @@ proc cr_bd_design_hbm { parentCell } {
 ########################################################################################################
 # Create interface ports
 ########################################################################################################
-   if {$cnfg(hbm_impl) eq "unified"} {
-      # In the unified HBM implemenation, striping is enabled by default
-      # Therefore, the maximum number of outstanding transactions is dictate by 
-      # N_OUTSTANDING (shell-wide) and striping, which partitions each PMTU-sized request 
-      # into STRIPE_FRAG_SIZE requests.
-      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu_card) / $cnfg(stripe_frag_size)}]
-   } elseif {$cnfg(hbm_impl) eq "block"} {
-      # In the block HBM implementation, each HBM_NMU accesses one specific HBM PC
-      # With no striping, there it at most N_OUTSTANDING outstanding requests
-      set n_outsanding [expr {$cnfg(n_outs)}]
-   } else {
+   if {$cnfg(hbm_impl) ne "unified" && $cnfg(hbm_impl) ne "block"} {
       puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
       exit 1
+   }
+   if {$cnfg(en_mem_stripe) eq 1} {
+      # With striping (default for unified HBM), each PMTU-sized request is split into STRIPE_FRAG_SIZE requests
+      # Therefore, the maximum number of outstanding transactions is N_OUTSTANDING * PMTU_CARD / STRIPE_FRAG_SIZE
+      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu_card) / $cnfg(stripe_frag_size)}]
+   } else {
+      # With no striping (block HBM, or unified HBM with EN_MEM_STRIPE=0), there are at most N_OUTSTANDING outstanding requests
+      set n_outsanding [expr {$cnfg(n_outs)}]
    }
 
    # AXI-MM ports
@@ -444,15 +440,12 @@ proc cr_bd_design_hbm { parentCell } {
    }
 
    # The average burst length is TRANSFER_SIZE [B] / 256 [b] (data width of NoC) * 8 [B]
-   if {$cnfg(hbm_impl) eq "unified"} {
+   if {$cnfg(en_mem_stripe) eq 1} {
       # With striping, requests are of size STRIPE_FRAG_SIZE
       set avg_burst [expr {$cnfg(stripe_frag_size) / 256 * 8}]
-   } elseif {$cnfg(hbm_impl) eq "block"} {
+   } else {
       # Without striping requests are typically of PMTU_SIZE
       set avg_burst [expr {($cnfg(pmtu_card) * 8) / 256}]
-   } else {
-      puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
-      exit 1
    }
 
    # Set offload/sync channel properties and connect to all PCs, to allow access to all of HBM's address space
