@@ -13,7 +13,7 @@
 | [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal: splits request into 4 KiB QDMA MM H2C descriptors to PMC keyhole; waits for `eos_pmc` |
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv), [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Static-side decoupling / reset selection |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | PR/WB channel counters |
-| [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) | Shell registers `CTRL_DP_REG_SET/CLR` (words 9/10): per-vFPGA decouple (`[N_REGIONS-1:0]`; reset value `'X`) and an unconnected `m_rst_pr` output (REC-03) |
+| [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) | Shell registers `CTRL_DP_REG_SET/CLR` (words 9/10): per-vFPGA decouple `m_decouple` (`[N_REGIONS-1:0]`) and reset `m_rst_pr` (`[32+:N_REGIONS]`); reset value 0 |
 | [cr_pci.tcl (Versal)](../../../hw/bd/versal/cr_pci.tcl) | `dsc_pr` -> CPM `dmaX_h2c_byp_in_mm_0`; address segment `0x1_0210_0000` (PMC `slave_boot_stream`); CIPS `eos` -> `eos_pmc` |
 | [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c) | char-dev `open/release/ioctl/mmap` for `/dev/coyote_fpga_<n>_reconfig` |
 | [reconfig_hw.c](../../../driver/src/reconfig/reconfig_hw.c) | `reconfigure_start()`: writes descriptors to `static_slave` |
@@ -86,7 +86,7 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
 | `ST_PARSE` | Take next <=4 KiB piece (`len_prev`, `paddr_rd_prev`), advance `paddr_rd` |
 | `ST_SEND` | Present `qdma_h2c_mm_desc {raddr=paddr, waddr=0x1_0210_0000, len[15:0], qid=0 (QDMA_PR_QUEUE_IDX), mrkr_req=1}`; on `ready` (and `last_C` set) `rsp.done` is pulsed for **every** accepted piece, not just the last; then go to `ST_PARSE` if bytes remain, else `ST_WAIT_EOS` (if `last`) or `ST_WAIT_NEXT` |
 | `ST_WAIT_NEXT` | `rsp.done=1`; wait for next descriptor from `static_slave` |
-| `ST_WAIT_EOS` | `eos_ctrl = eos_pmc`; return to `ST_IDLE` when `eos_pmc` |
+| `ST_WAIT_EOS` | `eos_ctrl = eos_pmc_s` (`eos_pmc` synchronised to `aclk`); return to `ST_IDLE` when `eos_pmc_s` |
 
 - No DMA error handling: `pr_cmd_done` (status `op==3`, `qid==0`, no error bit) is statistics only; completion is **solely** `eos_pmc`. A failed/corrupt PDI is therefore only caught by the driver's timeout (`CYT_RCNFG_TIMEOUT_MS`, see [driver.md#reconfiguration](../driver.md#reconfiguration)).
 - `eos_time` is unused (left open); `PR_EOST_REG` is meaningless on Versal.
@@ -118,10 +118,11 @@ Registers: static `PR_DCPL_REG_SET/CLR` (0x24/0x28), `PR_EOST_RESET_REG` (0x20);
 **App reconfiguration (`IOCTL_RECONFIGURE_APP`):**
 
 1. `mutex_lock`, then the same `-EIO` check.
-2. `shell_cnfg->reconfig_dcpl_app_set = 1 << vfid` (decouple that vFPGA; no vFPGA reset after app PR, REC-03).
-3. `reconfigure_start()`; wait for `reconfig_isr` as above. On a timeout the ioctl returns `-ETIMEDOUT` and skips step 4, so the vFPGA stays decoupled.
-4. `shell_cnfg->reconfig_dcpl_app_clr = 1 << vfid`.
-5. `mutex_unlock`. No `shell_pci_*` and no `eos_resetn` pulse; the vFPGA device nodes remain.
+2. `shell_cnfg->reconfig_dcpl_app_set = 1 << vfid` (decouple that vFPGA).
+3. `reconfigure_start()`; wait for `reconfig_isr` as above. On a timeout the ioctl returns `-ETIMEDOUT` and skips steps 4-5, so the vFPGA stays decoupled.
+4. `shell_cnfg->reconfig_dcpl_app_set`, then `reconfig_dcpl_app_clr`, with `1ULL << (32 + vfid)` (`m_rst_pr`: resets the vFPGA while it is still decoupled).
+5. `shell_cnfg->reconfig_dcpl_app_clr = 1 << vfid`.
+6. `mutex_unlock`. No `shell_pci_*` and no `eos_resetn` pulse; the vFPGA device nodes remain.
 
 Before step 1, both paths look up the buffer (else `-ENOENT`) and check the length against it (else `-EINVAL`: 0 or larger than the buffer), so a bad request tears nothing down. The app path also rejects a `vfid` >= `n_fpga_reg` before it decouples.
 
@@ -193,7 +194,7 @@ IRQ registration: `irq_setup(bd_data, pdev, enable_reconfig_irq=true)` at probe 
 | `PR_EOST` (0x1C) | `pr_cmplt.eos_time` | `read_shell_config` (if `en_pr`), sysfs `cyt_attr_eost` | - |
 | `PR_EOST_RESET` (0x20) | `eos_resetn` -> `xresetn` | `pci_probe`, `IOCTL_RECONFIGURE_SHELL` | - |
 | `PR_DCPL_SET/CLR` (0x24/0x28) | `dcpl_static` | `IOCTL_RECONFIGURE_SHELL` | - |
-| shell `reconfig_dcpl_app_set/clr` (0x48/0x50) | `shell_slave` `CTRL_DP_REG_SET/CLR` -> `dynamic_top` decouplers | `IOCTL_RECONFIGURE_APP` | - |
+| shell `reconfig_dcpl_app_set/clr` (0x48/0x50) | `shell_slave` `CTRL_DP_REG_SET/CLR` -> `dynamic_top` decouplers and vFPGA reset | `IOCTL_RECONFIGURE_APP` | - |
 | `usr_irq[15]` | `pr_irq` | `reconfig_isr` | blocks `ioctl` |
 | `IOCTL_ALLOC_HOST_RECONFIG_MEM` `_IOW('P',1)` | - | `alloc_reconfig_buffer` | `cRcnfg::getMem` |
 | `IOCTL_RECONFIGURE_APP` `_IOW('P',3)` | - | `reconfig_dev_ioctl` | `reconfigureApp` / `cSched` |
@@ -211,7 +212,7 @@ See [../driver.md](../driver.md#reconfiguration) and [../software.md](../softwar
 
 - **One unmapped buffer at a time / same process.** `alloc_reconfig_buffer` refuses a second allocation until the previous one is `mmap`ed (`curr_buff.n_pages != 0`), and `reconfig_dev_mmap` only succeeds for the process that allocated it.
 - **`eos_resetn` naming.** Driver field `reconfig_eost_reset` / RTL `PR_EOST_RESET_REG` actually drives the shell reset (`xresetn`). App PR does not reset the shell.
-- **US+ eos timing.** `eos` is a one-pclk-cycle pulse crossed into xclk by `xpm_cdc_single`.
+- **US+ eos timing.** `eos` is a one-pclk-cycle pulse crossed into xclk by `xpm_cdc_pulse`.
 - **`eos_time` counts pclk (200 MHz) cycles**, not xclk.
 - Static layer decoupling does not cover the PR channel; do not decouple/reset `sresetn` during PR.
 - Shell PR changes `N_REGIONS`/features: the driver re-reads shell config, and stale user-space `cThread` handles on old vFPGAs are invalid after `reconfigureShell`.
