@@ -391,7 +391,8 @@ package lynxTypes;
     localparam integer BPSS_FLOW = 1;
     localparam integer WB_FLOW = {{ cnfg.en_wb }};
     localparam integer STRM_FLOW = {{ cnfg.en_strm }};
-    localparam integer MEM_FLOW = {{ cnfg.en_mem }};
+    localparam integer HBM_FLOW = {{ cnfg.en_mem and cnfg.en_hcard }};
+    localparam integer DDR_FLOW = {{ cnfg.en_mem and cnfg.en_dcard }};
     localparam integer RDMA_FLOW = {{ cnfg.en_rdma }};
     localparam integer TCP_FLOW = {{ cnfg.en_tcp }};
     localparam integer N_WBS = {{ cnfg.n_wbs }};
@@ -402,7 +403,7 @@ package lynxTypes;
     localparam integer N_RDMA_AXI = {{ cnfg.n_rdma_axi }};
     localparam integer N_TCP_AXI  = {{ cnfg.n_tcp_axi  }};
 
-    {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_mem %}
+    {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_mem and cnfg.en_hcard %}
     localparam integer BLOCK_MEM_IMPL_EN = 1;
     {% else %}
     localparam integer BLOCK_MEM_IMPL_EN = 0;

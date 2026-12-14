@@ -129,7 +129,7 @@ struct CoyoteAlloc {
     /// File descriptor for the DMABuff used for GPU memory
     int32_t gpu_dmabuf_fd = { 0 };
 
-    /// Target memory block on the card; only applicable to Versal devices; otherwise ignored
+    /// Target memory block (HBM pseudo-channel port) on the card; only applicable to Versal HBM shells; otherwise ignored
     /// TODO: Add a pointer to some docs, once available
     int32_t mem_block = { -1 };
 

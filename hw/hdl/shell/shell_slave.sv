@@ -273,10 +273,11 @@ always_ff @(posedge aclk) begin
         end
         MEM_CNFG_REG: begin // Data movement configuration (host, card streams)
           axi_rdata[0] <= STRM_FLOW;
-          axi_rdata[1] <= MEM_FLOW;
-          axi_rdata[7:2] <= N_STRM_AXI;
-          axi_rdata[13:8] <= N_CARD_AXI;
-          axi_rdata[14] <= BLOCK_MEM_IMPL_EN;
+          axi_rdata[1] <= HBM_FLOW;
+          axi_rdata[2] <= DDR_FLOW;
+          axi_rdata[8:3] <= N_STRM_AXI;
+          axi_rdata[14:9] <= N_CARD_AXI;
+          axi_rdata[15] <= BLOCK_MEM_IMPL_EN;
         end
         PR_CNFG_REG: // PR config
           axi_rdata <= PR_FLOW;

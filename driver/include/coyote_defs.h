@@ -254,14 +254,16 @@ extern bool en_hmm;
 
 #define EN_STRM_MASK 0x1
 #define EN_STRM_SHIFT 0x0
-#define EN_MEM_MASK 0x2
-#define EN_MEM_SHIFT 0x1
-#define N_STRM_AXI_MASK 0xfc
-#define N_STRM_AXI_SHIFT 0x2
-#define N_CARD_AXI_MASK 0x3f00
-#define N_CARD_AXI_SHIFT 0x8
-#define EN_BLOCK_MEM_MASK 0x4000
-#define EN_BLOCK_MEM_SHIFT 0xe
+#define EN_HBM_MASK 0x2
+#define EN_HBM_SHIFT 0x1
+#define EN_DDR_MASK 0x4
+#define EN_DDR_SHIFT 0x2
+#define N_STRM_AXI_MASK 0x1f8
+#define N_STRM_AXI_SHIFT 0x3
+#define N_CARD_AXI_MASK 0x7e00
+#define N_CARD_AXI_SHIFT 0x9
+#define EN_BLOCK_MEM_MASK 0x8000
+#define EN_BLOCK_MEM_SHIFT 0xf
 #define EN_PR_MASK 0x1
 #define EN_PR_SHIFT 0x0
 #define EN_SHELL_PBLOCK_MASK 0x1

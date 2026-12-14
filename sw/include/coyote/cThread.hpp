@@ -266,7 +266,7 @@ protected:
 	 *
 	 * @param vaddr Virtual address of the buffer
 	 * @param len Length of the buffer, in bytes
-	 * @param mem_block What memory block to store this memory in; only applicable to Versal devices
+	 * @param mem_block What memory block to store this memory in; only applicable to Versal HBM shells (ignored with DDR)
 	 *		When -1, the driver picks the first PC with sufficient space
 	 * @param lazy_card_alloc Only allocate the card memory once the buffer is migrated to the card, ignored for GPU memory
 	 */
