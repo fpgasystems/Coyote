@@ -10,7 +10,7 @@
 | [static_top (US+)](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt) | `pr_clock_converter` -> `pr_dwidth_converter` -> `pr_reg_slice` x`N_REG_PR` -> `ICAPE3`, `pr_cmplt` |
 | [static_top (Versal)](../../../hw/templates/versal/static_top_tmplt.txt) | `pr_ctrl_versal` + QDMA MM descriptor port `dsc_pr` |
 | [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+: asserts `eos` `eos_time` pclk cycles after last ICAP beat |
-| [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal: splits request into 4 KiB QDMA MM H2C descriptors to PMC keyhole; waits for `eos_pmc` |
+| [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal: splits request into 32 KiB QDMA MM H2C descriptors to PMC keyhole; waits for `eos_pmc` |
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv), [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Static-side decoupling / reset selection |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | PR/WB channel counters |
 | [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) | Shell registers `CTRL_DP_REG_SET/CLR` (words 9/10): per-vFPGA decouple (`[N_REGIONS-1:0]`; reset value `'X`) and an unconnected `m_rst_pr` output (REC-03) |
@@ -78,17 +78,17 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
   -> PMC loads the partial PDI; CIPS `eos` -> eos_pmc
 ```
 
-[pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) FSM (`PARSE_SIZE = 4096`):
+[pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) FSM (`PARSE_SIZE = 32768`; the prebuilt `static_*_v80_*.dcp` checkpoints still use 4 KiB with `mrkr_req=1`):
 
 | State | Action |
 |---|---|
 | `ST_IDLE` | `s_pr_dma_rd_req.ready=1`; latch `paddr,len,last` on `valid` |
-| `ST_PARSE` | Take next <=4 KiB piece (`len_prev`, `paddr_rd_prev`), advance `paddr_rd` |
-| `ST_SEND` | Present `qdma_h2c_mm_desc {raddr=paddr, waddr=0x1_0210_0000, len[15:0], qid=0 (QDMA_PR_QUEUE_IDX), mrkr_req=1}`; on `ready` (and `last_C` set) `rsp.done` is pulsed for **every** accepted piece, not just the last; then go to `ST_PARSE` if bytes remain, else `ST_WAIT_EOS` (if `last`) or `ST_WAIT_NEXT` |
+| `ST_PARSE` | Take next <=32 KiB piece (`len_prev`, `paddr_rd_prev`), advance `paddr_rd` |
+| `ST_SEND` | Present `qdma_h2c_mm_desc {raddr=paddr, waddr=0x1_0210_0000, len[15:0], qid=0 (QDMA_PR_QUEUE_IDX), mrkr_req=0}`; on `ready` (and `last_C` set) `rsp.done` is pulsed for **every** accepted piece, not just the last; then go to `ST_PARSE` if bytes remain, else `ST_WAIT_EOS` (if `last`) or `ST_WAIT_NEXT` |
 | `ST_WAIT_NEXT` | `rsp.done=1`; wait for next descriptor from `static_slave` |
 | `ST_WAIT_EOS` | `eos_ctrl = eos_pmc`; return to `ST_IDLE` when `eos_pmc` |
 
-- No DMA error handling: `pr_cmd_done` (status `op==3`, `qid==0`, no error bit) is statistics only; completion is **solely** `eos_pmc`. A failed/corrupt PDI is therefore only caught by the driver's timeout (`CYT_RCNFG_TIMEOUT_MS`, see [driver.md#reconfiguration](../driver.md#reconfiguration)).
+- No DMA error handling: `pr_cmd_done` (status `op==3`, `qid==0`, no error bit) is statistics only and stays 0, since descriptors request no marker (`mrkr_req=0`), so `pr_stats` `dma_rd_done` is 0 on Versal (non-zero with the prebuilt checkpoints); completion is **solely** `eos_pmc`. A failed/corrupt PDI is therefore only caught by the driver's timeout (`CYT_RCNFG_TIMEOUT_MS`, see [driver.md#reconfiguration](../driver.md#reconfiguration)).
 - `eos_time` is unused (left open); `PR_EOST_REG` is meaningless on Versal.
 - `pr_stats.axis_rd` tied 0: PR data bypasses the fabric.
 - The descriptor port is `qdmaH2CDescMM` ([lynx_intf.sv](../../../hw/hdl/pkg/lynx_intf.sv)), connected to `versal_cips_0/dmaX_h2c_byp_in_mm_0`; MM channel 1 and C2H MM are tied off.
@@ -199,7 +199,7 @@ IRQ registration: `irq_setup(bd_data, pdev, enable_reconfig_irq=true)` at probe 
 | `IOCTL_RECONFIGURE_APP` `_IOW('P',3)` | - | `reconfig_dev_ioctl` | `reconfigureApp` / `cSched` |
 | `IOCTL_RECONFIGURE_SHELL` `_IOW('P',4)` | - | `reconfig_dev_ioctl` | `reconfigureShell` |
 | `IOCTL_PR_CNFG` `_IOR('P',5)` | `pr_cnfg` (shell) | returns `bd_data->en_pr` | [`cSched::cSched`](../../../sw/src/cSched.cpp) -> `fcnfg.en_pr` |
-| `IOCTL_PR_WB_STATS` `_IOR('P',6)` | `pr_stats` | copies only `hdma_debug[0..3]` (4 of 6; the AXIS beat counters are dropped). On Versal `pr_stats` counts 4 KiB QDMA descriptors via `pr_ctrl_versal`, not 2 MB chunks | none (defined in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
+| `IOCTL_PR_WB_STATS` `_IOR('P',6)` | `pr_stats` | copies only `hdma_debug[0..3]` (4 of 6; the AXIS beat counters are dropped). On Versal `pr_stats` counts 32 KiB QDMA descriptors via `pr_ctrl_versal`, not 2 MB chunks; completions stay 0 (`mrkr_req=0`; prebuilt checkpoints: 4 KiB descriptors, completions counted) | none (defined in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
 | `mmap` offset `MMAP_RECONFIG` | - | `reconfig_dev_mmap` (compares `vma->vm_pgoff == 0x100`, a page offset) | `cRcnfg::getMem` (`MMAP_RECONFIG = 0x100 << PAGE_SHIFT`, byte offset, [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
 | sysfs `cyt_attr_prstats`, `cyt_attr_eost` | `pr_stats`, `PR_EOST` | [coyote_sysfs.c](../../../driver/src/coyote_sysfs.c) | shell |
 
