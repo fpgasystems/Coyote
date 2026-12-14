@@ -395,6 +395,7 @@ package lynxTypes;
     localparam integer PR_FLOW = {{ cnfg.en_pr }};
     localparam integer SHELL_PBLOCK_EN = {{ cnfg.en_shell_pblock }};
     localparam integer RECONFIG_EOS_TIME = {{ cnfg.eos_time }};
+    localparam logic [31:0] RANDOM_FREQ_VAR = 32'd{{ cnfg.random_freq_var }};
 
     localparam integer AVX_FLOW = {{ cnfg.en_avx }};
     localparam integer BPSS_FLOW = 1;
