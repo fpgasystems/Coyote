@@ -209,15 +209,28 @@ proc cr_bd_design_ddr { parentCell } {
         ] \$inst_ddrmc_noc "]
         eval $cmd
 
-        # Internal Connectivity (TODO: Fair Sharing?)
+        # NoC topology (docs/agents/services/memory.md): the on-board DDR4 pins (banks 700-702) use DDRMC_X0Y0. Channel i has one NMU on
+        # NOC_NMU512_X<i%2>Y<i/2> (the two VNoC columns next to it; SLR0 rows) and MC port MC_<i%4>, so concurrent channels alternate both.
+        # QoS per channel and direction: what a 512-bit port carries at ACLK_F, capped so that all reads and writes add up to the DDR4-3200 x64 peak.
+        set_property CONFIG.PHYSICAL_LOC {DDRMC_X0Y0} [get_bd_intf_pins inst_ddrmc_noc/CH0_DDR4_0]
+
+        set n_nmu_rows 7
+        set ddr_bw [expr {3200 * 8}]
+        set chan_bw [expr {min($cnfg(aclk_f) * 64, $ddr_bw / (2 * $cnfg(n_mem_chan)))}]
+
         for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
-            set si_idx [expr {$i}]
             set port_idx [expr {$i % 4}]
 
+            set nmu_loc {}
+            if {$i < 2 * $n_nmu_rows} {
+                set nmu_loc [format "CONFIG.PHYSICAL_LOC {NOC_NMU512_X%dY%d}" [expr {$i % 2}] [expr {$i / 2}]]
+            }
+
             set cmd [format "set_property -dict \[ list \
-                CONFIG.CONNECTIONS {MC_%d {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst} } } \
+                $nmu_loc \
+                CONFIG.CONNECTIONS {MC_%d {read_bw {$chan_bw} write_bw {$chan_bw} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst} } } \
                 CONFIG.NOC_PARAMS {} \
-            ] \[get_bd_intf_pins inst_ddrmc_noc/S%02d_AXI]" $port_idx $si_idx]
+            ] \[get_bd_intf_pins inst_ddrmc_noc/S%02d_AXI]" $port_idx $i]
             eval $cmd
         }
 
