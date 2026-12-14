@@ -199,7 +199,7 @@ Every P&R script ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in), [f
 | # | Rule | Arguments |
 |---|---|---|
 | 1 | The step's variable is set (`OPT_DIRECTIVE`, `PLACE_DIRECTIVE`, `PLACE_PHYS_OPT_DIRECTIVE`, `ROUTE_DIRECTIVE`, `ROUTE_PHYS_OPT_DIRECTIVE`) | `-directive <value>`; place: plus `-subdirective <list>` if `PLACE_SUBDIRECTIVE` is set |
-| 2 | `BUILD_OPT=1` | the script's `BUILD_OPT` branch (`opt_design Explore`; place `Auto_1`, Versal `pnr_shell` >= 2024.2 and `flow_dyn_versal` `AggressiveExplore` (retried with `Explore` on failure); both `phys_opt_design` and `route_design` `AggressiveExplore`) |
+| 2 | `BUILD_OPT=1` | the script's `BUILD_OPT` branch (`opt_design Explore`; place `Auto_1`, Versal >= 2024.2 (`pnr_shell`, `flow_dyn_versal`, `flow_app`) `AggressiveExplore` (retried with `Explore` on failure); both `phys_opt_design` and `route_design` `AggressiveExplore`) |
 | 3 | otherwise | the plain command; the post-route `phys_opt_design` is skipped |
 
 - So `BUILD_OPT=1` can be mixed with one custom step, and a set `ROUTE_PHYS_OPT_DIRECTIVE` enables the post-route `phys_opt_design` with `BUILD_OPT=0` (`-DROUTE_PHYS_OPT_DIRECTIVE=Default` gives a plain one).
