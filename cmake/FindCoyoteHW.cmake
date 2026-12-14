@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -29,7 +29,7 @@
 ############################################
 # @brief Set-up the necessary config, dependencies and software to build the Coyote hardware
 
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.16)
 
 set(IPREPO_DIR ${CMAKE_BINARY_DIR}/iprepo)
 file(MAKE_DIRECTORY ${IPREPO_DIR})
@@ -37,7 +37,7 @@ file(MAKE_DIRECTORY ${IPREPO_DIR})
 ############################################
 ##            USER CONFIGURATION          ##
 ############################################
-# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo V80
+# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80
 set(FDEV_NAME "0" CACHE STRING "Target FPGA device")
 
 ##
@@ -58,8 +58,13 @@ set(BUILD_SHELL 1 CACHE STRING "Build shell, linking against existing design che
 # Build the user logic (vFPGA) and link it against an existing shell 
 set(BUILD_APP 0 CACHE STRING "Build app portion of the design (on top of existing shell config)")
 
-# Packetization size; data transfers (host, card or net) of size > PMTU_BYTES are split into multiple packets
-set(PMTU_BYTES 4096 CACHE STRING "Packetization size [B]")
+# Packetization sizes [B]; transfers larger than these are split into multiple packets
+set(PMTU_HOST 4096 CACHE STRING "Host DMA packetization size [B]")
+set(PMTU_CARD 4096 CACHE STRING "Card memory packetization size [B]")
+set(PMTU_RDMA 4096 CACHE STRING "RDMA packetization size [B]")
+set(PMTU_TCP 32768 CACHE STRING "TCP packetization size [B]")
+# Deprecated; if set, overrides PMTU_HOST, PMTU_CARD and PMTU_RDMA
+set(PMTU_BYTES -1 CACHE STRING "Deprecated packetization size [B]")
 
 # Unit tests/Simulation
 set(UNIT_TEST_DIR "${CMAKE_SOURCE_DIR}/unit-tests" CACHE STRING "Path to the unit-test folder.")
@@ -127,7 +132,7 @@ set(TLBL_BITS 21 CACHE STRING "TLB (huge) page order")
 set(EN_NRU 0 CACHE STRING "Enable NRU eviction policy")
 
 # Number of outstanding requests in MMU
-set(N_TLB_ACTV 16 CACHE STRING "Number of outstanding PMTUs in MMU")
+set(N_TLB_ACTV 16 CACHE STRING "Number of outstanding packets in MMU")
 
 ##
 ## NETWORKING
@@ -143,6 +148,9 @@ set(EN_TCP 0 CACHE STRING "Enable TCP/IP stack.")
 
 # Number of TCP/IP streams, per vFPGA
 set(N_TCP_AXI 1 CACHE STRING "Number of TCP/IP streams")
+
+# TCP/IP RX queue per vFPGA [B]; also the initial RX credit of each vFPGA in the TOE
+set(TCP_RX_QUEUE_BYTES 262080 CACHE STRING "TCP/IP RX queue size per vFPGA [B]; caps one vFPGA's RX at this size per RTT")
 
 # Packet sniffer
 set(EN_SNIFFER 0 CACHE STRING "Enable packet sniffer.")
@@ -237,7 +245,7 @@ set(BUILD_OPT 0 CACHE STRING "Build optimizations (significantly longer compilat
 ##
 
 # Path to static layer checkpoint, routed and locked
-# Coyote provides static layer checkpoints for Alveo U55C, U280, U250 clocked at 250MHz
+# Coyote provides static layer checkpoints for Alveo U55C, U280, U250, U200 clocked at 250MHz
 # Since the static layer never changes, a checkpoint is used for faster Place-and-Route
 # Users are free to provide their own via this variable, or, rebuild the static part using BUILD_STATIC = 1
 set(STATIC_PATH "${CYT_DIR}/hw/checkpoints" CACHE STRING "Static layer checkpoint")
@@ -341,6 +349,36 @@ macro(validation_checks_hw)
     endif()
 
     if(BUILD_SHELL OR BUILD_STATIC)
+        if(NOT PMTU_BYTES EQUAL -1)
+            message(WARNING "PMTU_BYTES is deprecated; setting PMTU_HOST, PMTU_CARD and PMTU_RDMA to ${PMTU_BYTES}")
+            set(PMTU_HOST ${PMTU_BYTES})
+            set(PMTU_CARD ${PMTU_BYTES})
+            set(PMTU_RDMA ${PMTU_BYTES})
+        endif()
+        # Power of 2 in [64, 32768]: RDMA 16-bit PMTU, TCP/QDMA 16-bit length, FIFO depth ladder
+        foreach(P PMTU_HOST PMTU_CARD PMTU_RDMA PMTU_TCP)
+            set(V ${${P}})
+            if(NOT V MATCHES "^[0-9]+$" OR V LESS 64 OR V GREATER 32768)
+                message(FATAL_ERROR "${P}=${V} must be a power of 2 between 64 and 32768.")
+            endif()
+            math(EXPR POW2 "${V} & (${V} - 1)")
+            if(NOT POW2 EQUAL 0)
+                message(FATAL_ERROR "${P}=${V} must be a power of 2 between 64 and 32768.")
+            endif()
+        endforeach()
+        # RoCE v2 MTU is at most 4096 B
+        if(PMTU_RDMA GREATER 4096)
+            message(FATAL_ERROR "PMTU_RDMA=${PMTU_RDMA} must not exceed 4096.")
+        endif()
+        # RX credit is returned to the TOE in 12-bit counts of 64 B beats
+        if(NOT TCP_RX_QUEUE_BYTES MATCHES "^[0-9]+$" OR TCP_RX_QUEUE_BYTES LESS 64 OR TCP_RX_QUEUE_BYTES GREATER 262080)
+            message(FATAL_ERROR "TCP_RX_QUEUE_BYTES=${TCP_RX_QUEUE_BYTES} must be a multiple of 64 between 64 and 262080 (4095 x 64).")
+        endif()
+        math(EXPR RX_Q_REM "${TCP_RX_QUEUE_BYTES} % 64")
+        if(NOT RX_Q_REM EQUAL 0)
+            message(FATAL_ERROR "TCP_RX_QUEUE_BYTES=${TCP_RX_QUEUE_BYTES} must be a multiple of 64 between 64 and 262080 (4095 x 64).")
+        endif()
+
         if((SHELL_PROBE EQUAL STATIC_PROBE) AND BUILD_SHELL)
             message("** Maybe not a bad choice to set a unique probe ID for the shell.")
         endif()
@@ -371,6 +409,25 @@ macro(validation_checks_hw)
             # Striping --- effectively unused, since the RAMA IP handles striping
             set(MC_SIZE 29)
             set(N_STRIPE_CHAN 32)
+            set(MEM_OFFSET 0)
+        
+        # u200
+        elseif(FDEV_NAME STREQUAL "u200")
+            # Platform details
+            set(FPGA_ARCH "ultrascale_plus")
+	    set(FPGA_PART xcu200-fsgd2104-2-e CACHE STRING "FPGA Part" FORCE)
+
+            # DDR configuration
+            set(DDR_SIZE 34)
+            set(N_DDR_CHAN 1)
+            
+            # No HBM on the u200
+            set(HCLK_F 1)
+            set(HBM_SIZE 0)
+            
+            # Striping
+            set(MC_SIZE ${DDR_SIZE}) 
+            set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
         
         # u250
@@ -449,7 +506,7 @@ macro(validation_checks_hw)
         ## ! u280 has both DDR and HBM, HBM enabled by default; if DDR is required add u280 in DDR_DEV and remove it from HBM_DEV
         ## ! v80 has both DDR and HBM, HBM is enabled by default and supported; DDR not supported yet
         ##
-        set(DDR_DEV "u250")
+        set(DDR_DEV "u200" "u250")
         set(HBM_DEV "u55c" "u280" "v80")
 
         list(FIND DDR_DEV ${FDEV_NAME} TMP_DEV)
@@ -500,10 +557,6 @@ macro(validation_checks_hw)
             # UltraScale+ devices only support PCIe Gen3x16, therefore 16 bits
             set(PCIE_GT_BITS 16)
         endif()
-
-        # User credits (enabled by default)
-        set(EN_CRED_LOCAL 1)
-        set(EN_CRED_REMOTE 1)
 
         # User regs
         set(EN_USER_REG 0)
@@ -787,6 +840,10 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "External shell path not provided.")
         endif()
 
+        if(NOT PMTU_BYTES EQUAL -1)
+            message(WARNING "PMTU_BYTES is ignored in the app flow; the shell's values are used")
+        endif()
+
         include("${SHELL_PATH}/export.cmake")
 
         if(EN_PR EQUAL 0)
@@ -1013,7 +1070,13 @@ endmacro()
 # Generate build targets
 macro(gen_targets)
     if(EN_NET)
+        # The TOE's initial RX credit per owner matches the shell's RX queue (tcp_rx.sv)
+        set(TCP_STACK_RX_QUEUE_SIZE ${TCP_RX_QUEUE_BYTES} CACHE STRING "Per-owner RX queue size in bytes (initial RX credit)" FORCE)
         add_subdirectory(${CYT_DIR}/hw/services/network ${CMAKE_BINARY_DIR}/network)
+        # TOE session ids index the shell session table (SID_ADDR_BITS in hw/hdl/network/tcp/tcp_conn_table.sv)
+        if(EN_TCP AND TCP_STACK_MAX_SESSIONS GREATER 1024)
+            message(FATAL_ERROR "TCP_STACK_MAX_SESSIONS=${TCP_STACK_MAX_SESSIONS} exceeds the 1024-entry session table (SID_ADDR_BITS=10 in tcp_conn_table.sv).")
+        endif()
         set(NET_SYNTH_CMD COMMAND make services)
     endif()
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -121,8 +121,9 @@ void unmap_bars(struct bus_driver_data *data, struct pci_dev *pdev);
  * @brief Utility function, checks that queue context busy bit isn't set, meaning new values can be written to the regs
  *
  * @param data Pointer to the bus driver data structure, containing Coyote device information
+ * @return 0 once clear; -ENODEV if the card is gone (reads all ones), -ETIMEDOUT if it stays busy
  */
-void wait_until_busy_cleared(struct bus_driver_data *bd_data);
+int wait_until_busy_cleared(struct bus_driver_data *bd_data);
 
 /**
  * @brief Utility function, clears a given context of a queue

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -58,6 +58,7 @@
 #include <linux/poll.h>
 #include <asm/delay.h>
 #include <linux/mutex.h>
+#include <linux/semaphore.h>
 #include <linux/rwsem.h>
 #include <asm/set_memory.h>
 #include <linux/hashtable.h>
@@ -66,6 +67,7 @@
 #include <linux/sysfs.h>
 #include <linux/fs.h>
 #include <linux/kobject.h>
+#include <linux/kref.h>
 #include <linux/list.h>
 #include <linux/mdev.h>
 #include <linux/vfio.h>
@@ -316,6 +318,7 @@ extern bool en_hmm;
 // DMA constants
 #define DMA_THRSH 32
 #define DMA_MIN_SLEEP_CMD 10
+#define DMA_CTX_BUSY_POLLS 10000
 #define DMA_MAX_SLEEP_CMD 50
 #define DMA_CTRL_START_MIDDLE 0x1
 #define DMA_CTRL_START_LAST 0x7
@@ -417,7 +420,6 @@ extern bool en_hmm;
 
 // Reconfiguration IOCTL calls; see reconfig_ops.c for more details
 #define IOCTL_ALLOC_HOST_RECONFIG_MEM _IOW('P', 1, unsigned long)
-#define IOCTL_FREE_HOST_RECONFIG_MEM _IOW('P', 2, unsigned long) 
 #define IOCTL_RECONFIGURE_APP _IOW('P', 3, unsigned long) 
 #define IOCTL_RECONFIGURE_SHELL _IOW('P', 4, unsigned long)
 #define IOCTL_PR_CNFG _IOR('P', 5, unsigned long)
@@ -447,6 +449,12 @@ extern bool en_hmm;
 // Atomic flags (rather self-explanatory)
 #define FLAG_SET 1
 #define FLAG_CLR 0
+
+// Timeouts for waiting on the FPGA
+#define CYT_INVLDT_TIMEOUT_MS 1000
+#define CYT_DMA_TIMEOUT_MS 5000
+#define CYT_POLL_TIMEOUT_MS 2000
+#define CYT_RCNFG_TIMEOUT_MS 10000
 
 // Streaming flags, analogous to the definition in the software; HOST = 1, CARD = 0
 #define CARD_ACCESS 0
@@ -755,8 +763,11 @@ struct user_pages {
     /// scatter-gather table, which describes the physical memory layout of the dma buffer. 
     struct sg_table *sgt;
 
-    /// Array of physical addresses on the card, one for each page in the pages array
+    /// Array of physical addresses on the card, one for each page in the pages array. NULL if the shell has no card memory or, for lazily allocated buffers, until the buffer is migrated to the card for the first time
     uint64_t *cpages;
+
+    /// Memory block requested by the user for the card memory, -1 if none
+    int32_t mem_block;
 
     /// Array of physical addresses on the host, one for each page in the pages array, simply obtained by calling page_to_phys on each page
     uint64_t *hpages;
@@ -786,6 +797,8 @@ struct pf_aligned_desc {
     bool hugepages;
 };
 
+struct reconfig_dev;
+
 /**
  * @brief Reconfiguration buffer metadata
  *
@@ -795,6 +808,12 @@ struct pf_aligned_desc {
 struct reconfig_buff_metadata {
     /// Hash table entry for easy lookups in reconfig_buffs_map
     struct hlist_node entry;
+
+    /// Mappings and in-flight reconfigurations holding this buffer
+    struct kref ref;
+
+    /// Reconfiguration device this buffer was allocated for
+    struct reconfig_dev *device;
 
     /// Buffer starting virtual address
     uint64_t vaddr;
@@ -845,7 +864,10 @@ extern struct hlist_head reconfig_buffs_map[1 << (RECONFIG_HASH_TABLE_ORDER)];
 extern struct eventfd_ctx *user_notifier[MAX_N_REGIONS][N_CTID_MAX];
 
 /// Interrupt locks, ensuring that only one interrupt (per vFPGA and cThread) is processed at a time and that the user space can safely read/write to the eventfd context
-extern struct mutex user_notifier_lock[MAX_N_REGIONS][N_CTID_MAX];
+extern struct semaphore user_notifier_lock[MAX_N_REGIONS][N_CTID_MAX];
+
+/// Whether a notification was signalled to the user space and not yet acknowledged, i.e., whether user_notifier_lock is held for it
+extern atomic_t notification_pending[MAX_N_REGIONS][N_CTID_MAX];
 
 /// Interrupt values used to pass values between vpfga_isr and vpfga_ops
 extern int32_t interrupt_value[MAX_N_REGIONS][N_CTID_MAX];
@@ -1062,7 +1084,7 @@ struct reconfig_dev {
     struct mutex rcnfg_lock;
 
     /// Memory lock, ensuring no conditions occur when allocating buffers for reconfiguration
-    spinlock_t mem_lock;
+    struct mutex mem_lock;
 
     /// Waitqueue for the reconfiguration
     wait_queue_head_t waitqueue_rcnfg;
@@ -1072,6 +1094,18 @@ struct reconfig_dev {
 
     /// The buffer (holding the partial bitstream) currently being used for dynamic reconfiguration
     struct reconfig_buff_metadata curr_buff;
+
+    /// File that allocated curr_buff. Its release frees the buffer if it was never mapped
+    struct file *curr_buff_owner;
+
+    /// Set when a shell reconfiguration timed out: the shell is removed and its state is unknown
+    bool shell_removed;
+
+    /// Set when a reconfiguration timed out: its bitstream may still be in the PR queue, so later reconfigurations are refused
+    bool rcnfg_timed_out;
+
+    /// Buffer held by the reconfiguration that timed out; released in teardown_reconfig_device
+    struct reconfig_buff_metadata *stalled_buff;
 };
 
 /// Placeholder for an empty kobject, used to avoid NULL pointer dereferences when removing the sysfs

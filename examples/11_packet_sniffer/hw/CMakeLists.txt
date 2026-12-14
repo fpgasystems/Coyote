@@ -3,7 +3,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -28,7 +28,7 @@
 # CMake configuration
 # Coyote has its own internal build system, which must be sourced when synthesizing bitstreams
 # This can be done using find_package(CoyoteHW REQUIRED)
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.16)
 set(CYT_DIR ${CMAKE_SOURCE_DIR}/../../../)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CYT_DIR}/cmake)
 find_package(CoyoteHW REQUIRED)

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -87,7 +87,7 @@ void create_tlb_mapping(
     uint64_t physical_address_masked = (physical_address >> tlb_meta->page_shift) & tlb_meta->phy_mask;
 
     // Create new entry
-    uint64_t entry [2];
+    uint64_t entry [2] = {0, 0};
     entry[0] |= physical_address_masked | ((uint64_t) hpid << 32);
     entry[1] |= key | (tag                          << (tlb_meta->key_size)) 
                     | ((uint64_t) ctid              << (tlb_meta->key_size + tlb_meta->tag_size))
@@ -116,7 +116,7 @@ void create_tlb_unmapping(struct vfpga_dev *device, struct tlb_metadata *tlb_met
     uint64_t tag = (vaddr >> (tlb_meta->page_shift - PAGE_SHIFT)) >> tlb_meta->key_size;
 
     // Invalidate entry, by setting field to zero
-    uint64_t entry [2];
+    uint64_t entry [2] = {0, 0};
     entry[0] |= ((uint64_t) hpid << 32);
     entry[1] |= key | (tag << (tlb_meta->key_size)) 
                     | (0UL << (tlb_meta->key_size + tlb_meta->tag_size + PID_SIZE + STRM_SIZE));
@@ -149,8 +149,13 @@ void trigger_dma_offload(struct vfpga_dev *device, uint64_t *host_address, uint6
         }
 
         // Sleep until some of the off-loads have been marked as processed and the current number becomes smaller than the limit
+        unsigned long deadline = jiffies + msecs_to_jiffies(CYT_POLL_TIMEOUT_MS);
         while (cmd_sent >= DMA_THRSH) {
             cmd_sent = device->cnfg_regs->offl_ctrl;
+            if (time_after(jiffies, deadline)) {
+                pr_warn("vFPGA %d off-load queue made no progress for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
+                return;
+            }
             usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
         }
 
@@ -176,8 +181,13 @@ void trigger_dma_sync(struct vfpga_dev *device, uint64_t *host_address, uint64_t
     for (int i = 0; i < n_pages; i++) {
         
         // Sleep until some of the syncs have been marked as processed and the current number becomes smaller than the limit
+        unsigned long deadline = jiffies + msecs_to_jiffies(CYT_POLL_TIMEOUT_MS);
         while (cmd_sent >= DMA_THRSH) {
             cmd_sent = device->cnfg_regs->sync_ctrl;
+            if (time_after(jiffies, deadline)) {
+                pr_warn("vFPGA %d sync queue made no progress for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
+                return;
+            }
             usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
         }
 
@@ -202,60 +212,47 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
         return -EINVAL;
     }
 
+    struct memory_partition *blocks = huge ? bus_data->card_lblocks : bus_data->card_sblocks;
+    uint64_t card_offs = huge ? bus_data->card_huge_offs : bus_data->card_reg_offs;
+
+    // The block search and the allocation must happen under the same lock, otherwise
+    // concurrent allocations can pick the same block and then fail the space check
+    spin_lock(&bus_data->card_lock);
+
     // If mem_block = -1, find first block with free space to store the buffer
     // Otherwise, use user-requested memory block
     int32_t target_block = mem_block;
     if (target_block == -1) {
         for (int i = 0; i < N_MEM_BLOCKS; i++) {
-            if (huge && (bus_data->card_lblocks[i].free_chunks > n_pages)) {
+            if (blocks[i].free_chunks >= n_pages) {
                 target_block = i;
                 break;
             }
-
-            if (!huge && (bus_data->card_sblocks[i].free_chunks > n_pages)) {
-                target_block = i;
-                break;
-            }
-        }
-
-        // No block with sufficient space found, return
-        if (target_block == -1) {
-            pr_warn("insufficient memory on card to store buffer\n");
-            return -ENOMEM;
         }
     }
-    
-    spin_lock(&bus_data->card_lock);
-    if (huge) {
-        // Check sufficient space is available 
-        if (bus_data->card_lblocks[target_block].free_chunks < n_pages) {
-            pr_warn("insufficient memory on card to store buffer\n");
-            return -ENOMEM;
+
+    // Check sufficient space is available
+    if (target_block == -1 || blocks[target_block].free_chunks < n_pages) {
+        spin_unlock(&bus_data->card_lock);
+        pr_warn("insufficient memory on card to store buffer\n");
+        return -ENOMEM;
+    }
+
+    // Obtain the next available physical address, mark it as used and update the card_physical_address list with this page
+    struct memory_partition *partition = &blocks[target_block];
+    for (int i = 0; i < n_pages; i++) {
+        // The chunks form a ring and freed chunks become the next allocation candidate, so the
+        // chunks following it can still be in use; skip them. This terminates, since there are
+        // at least n_pages free chunks
+        while (partition->alloc->used) {
+            partition->alloc = partition->alloc->next;
         }
 
-        // Obtain the next available physical address, mark it as used and update the card_physical_address list with this page
-        for (int i = 0; i < n_pages; i++) {
-            card_physical_address[i] = (bus_data->card_lblocks[target_block].alloc->id << bus_data->stlb_meta->page_shift) + bus_data->card_huge_offs + (target_block * MEM_BLOCK_SIZE) + MEM_START;
+        card_physical_address[i] = (partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * MEM_BLOCK_SIZE) + MEM_START;
 
-            bus_data->card_lblocks[target_block].free_chunks--;
-            bus_data->card_lblocks[target_block].alloc->used = true;
-            bus_data->card_lblocks[target_block].alloc = bus_data->card_lblocks[target_block].alloc->next;
-        }
-    } else {
-        // Check sufficient space in card memory is available 
-        if (bus_data->card_sblocks[target_block].free_chunks < n_pages) {
-            pr_warn("insufficient memory on card to store buffer\n");
-            return -ENOMEM;
-        }
-
-        // Obtain the next available physical address, mark it as used and update the card_physical_address list with this page
-        for (int i = 0; i < n_pages; i++) {
-            card_physical_address[i] = (bus_data->card_sblocks[target_block].alloc->id << bus_data->stlb_meta->page_shift) + bus_data->card_reg_offs + (target_block * MEM_BLOCK_SIZE) + MEM_START;
-
-            bus_data->card_sblocks[target_block].free_chunks--;
-            bus_data->card_sblocks[target_block].alloc->used = true;
-            bus_data->card_sblocks[target_block].alloc = bus_data->card_sblocks[target_block].alloc->next;
-        }
+        partition->free_chunks--;
+        partition->alloc->used = true;
+        partition->alloc = partition->alloc->next;
     }
 
     dbg_info("user card buffer allocated @ %llx, n_pages %d, huge %d, device %d, block %d\n", card_physical_address[0], n_pages, huge, device->id, target_block);

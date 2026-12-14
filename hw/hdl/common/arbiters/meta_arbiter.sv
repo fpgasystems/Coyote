@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -81,7 +81,7 @@ assign m_meta.data = data_src;
 // --------------------------------------------------------------------------------
 always_ff @(posedge aclk) begin
 	if(aresetn == 1'b0) begin
-		rr_reg <= 'X;
+		rr_reg <= 0;
 	end else begin
         if(valid_src & ready_src) begin 
             rr_reg <= rr_reg + 1;

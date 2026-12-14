@@ -24,11 +24,17 @@ Generally, Coyote exposes the following interfaces to vFPGAs:
 
 * ``notify``: A stream interface which allows the vFPGA to send notifications to the software program running on the host, leading to an interrupt. Obviously, this is useful for exception handling and system control messages.
 
-Network specific interfaces: if the user specifies a network stack (TCP/IP or RDMA) in the build parameters, the corresponding AXI4 Stream interfaces will be exposed in the vFPGA. For RDMA, these interfaces are:
+Network specific interfaces: if the user specifies a network stack (TCP/IP or RDMA) in the build parameters, the corresponding interfaces will be exposed in the vFPGA (the network stacks are not available on Versal). Both stacks use ``rq_rd|wr``, a streaming interface for requests issued by the network stack (e.g., incoming remote operations or received TCP data). For RDMA, the data interfaces are:
 
 * ``axis_rreq_send|recv``: This interface is used for transporting locally requested data from/to the vFPGA to/from the RDMA stack as payload for outgoing RDMA_WRITE operations.
 
 * ``axis_rrsp_send|recv``: This interface is used for transporting remotely requested data from/to the vFPGA to/from the RDMA stack as payload for outgoing RDMA_READ_RESPONSE operations.
+
+For TCP/IP, the data interfaces are:
+
+* ``axis_tcp_send|recv``: This interface is used for sending/receiving TCP payload to/from the TCP/IP stack. Connections are managed from host software; see *Example 13: TCP/IP off-load and iperf benchmark*.
+
+With the packet sniffer enabled (``EN_SNIFFER``), one vFPGA additionally receives a copy of the incoming and outgoing network traffic via ``axis_rx|tx_sniffer``; see *Example 11: Packet sniffer*.
 
 Similar to the hardware interfaces, Coyote also provides a generic and unified software handle to users, allowing them to efficiently control the vFPGAs from host software. 
 The core concept here is the Coyote Thread (``cThread``), which maps to a single vFPGA. As shown in Example 1, data movements can be invoked from such a thread, and the completion of such operations be checked by polling the respective status registers associated with this thread.
@@ -72,7 +78,7 @@ Another benefit of Coyote compared to commercial platforms lies in the fact that
 GPU integration
 -----------------------------
 Recognising the importance of heteregenous computing in the era of big data and AI, Coyote aims simplify the integration of FPGAs with other accelerators and NICs. As stated above, Coyote's RDMA stack is fully RoCEv2-compliant, meaning it can interface directly with off-the-shelf commodity NICs.
-Additionally, Coyote includes support for DMA with AMD Instinct GPUs, by exporting GPU memory as a DMABuf. By doing so, data transfers between the GPU and FPGA can completely bypass CPU memory, minimising latency and reducing CPU utilization.
+Additionally, Coyote includes support for DMA with AMD Instinct GPUs (ROCm) and NVIDIA GPUs (CUDA), by exporting GPU memory as a DMABuf. By doing so, data transfers between the GPU and FPGA can completely bypass CPU memory, minimising latency and reducing CPU utilization.
 For more details on how to use Coyote with GPU support, check out *Example 6: GPU P2P* Below is a figure showcasing the throughput of data movement between a GPU and an FPGA.
 
 .. figure:: img/gpu_bw.png
@@ -100,7 +106,7 @@ Shell reconfiguration can be done at any time from the software, provided the tw
 
 On the other hand, partial reconfiguration (PR) refers to the reconfiguration of user applications (vFPGAs). 
 The services (networking stacks, memory controllers, TLBs) and the number of vFPGAs stays the same, but the application logic changes.
-For more details on the nuances of partial reconfiguration, see *Example 9: Partial reconfiguration*.
+For more details on the nuances of partial reconfiguration, see *Example 10: Application reconfiguration and background services*.
 
 
 Simulation environment

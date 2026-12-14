@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -27,6 +27,7 @@
 #include <string>
 #include <fstream>
 #include <iostream>
+#include <cstdlib>
 
 // External library, Boost, for easier parsing of CLI arguments
 #include <boost/program_options.hpp>
@@ -73,13 +74,16 @@ int main(int argc, char *argv[])  {
         // Allocate memory for each Coyote thread
         src_mems.emplace_back((char *) coyote_threads[i]->getMem({coyote::CoyoteAllocType::HPF, message_size}));
         dst_mems.emplace_back((char *) coyote_threads[i]->getMem({coyote::CoyoteAllocType::HPF, message_size}));
+        if (!src_mems[i] || !dst_mems[i]) { 
+            std::cerr << "Could not allocate memory for vectors, exiting..." << std::endl;
+            return EXIT_FAILURE; 
+        }
 
         // Init src to random values and dst to zeros
         for (int k = 0; k < message_size; k++) {
             src_mems[i][k] = 'A' + (random() % 26);
         }
         memset(dst_mems[i], 0, message_size);
-        if (!src_mems[i] || !dst_mems[i]) { throw std::runtime_error("Could not allocate memory; exiting..."); }
 
         // Allocate scatter-gather entry for this Coyote thread to do encryption
         // We are doing a LOCAL_TRANSFER: CPU MEM => vFPGA (encryption) => CPU MEM

@@ -20,7 +20,7 @@
 # -- Project information -----------------------------------------------------
 
 project = 'Coyote'
-copyright = '2025, System Group, ETH Zurich'
+copyright = '2025-2026, System Group, ETH Zurich'
 author = 'Systems Group, ETH Zurich'
 
 # The short X.Y version

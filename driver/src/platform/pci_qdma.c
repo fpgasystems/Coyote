@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -200,12 +200,22 @@ void unmap_bars(struct bus_driver_data *bd_data, struct pci_dev *pdev) {
     }
 }
 
-void wait_until_busy_cleared(struct bus_driver_data *bd_data) {
-    int busy;
-    do {
+int wait_until_busy_cleared(struct bus_driver_data *bd_data) {
+    for (int i = 0; i < DMA_CTX_BUSY_POLLS; i++) {
+        uint32_t val;
+
         usleep_range(DMA_MIN_SLEEP_CMD, DMA_MIN_SLEEP_CMD);
-        busy = ioread32(bd_data->dma_cnfg + QDMA_CTX_CMD_REG) & 0x1;
-    } while (busy);
+        val = ioread32(bd_data->dma_cnfg + QDMA_CTX_CMD_REG);
+        if (val == ~0U) {
+            pr_warn_ratelimited("QDMA context register reads all ones: the card is gone\n");
+            return -ENODEV;
+        }
+        if (!(val & 0x1)) {
+            return 0;
+        }
+    }
+    pr_warn_ratelimited("QDMA context command still busy after %d polls\n", DMA_CTX_BUSY_POLLS);
+    return -ETIMEDOUT;
 }
 
 void clear_ctx_reg(struct bus_driver_data *bd_data, int32_t qid, int32_t sel) {
@@ -325,7 +335,9 @@ int enable_queue(struct bus_driver_data *bd_data, int32_t qid, bool c2h, bool is
     }
     iowrite32(reg_val, bd_data->dma_cnfg + QDMA_CTX_CMD_REG);
     wmb();
-    wait_until_busy_cleared(bd_data);
+    if (wait_until_busy_cleared(bd_data)) {
+        goto fail;
+    }
 
     // Read the hardware register (idl_stp_b, Table 7 in spec) to check the queue is enabled
     // Fist, issue read command
@@ -342,7 +354,9 @@ int enable_queue(struct bus_driver_data *bd_data, int32_t qid, bool c2h, bool is
     }
     iowrite32(reg_val, bd_data->dma_cnfg + QDMA_CTX_CMD_REG);
     wmb();
-    wait_until_busy_cleared(bd_data);
+    if (wait_until_busy_cleared(bd_data)) {
+        goto fail;
+    }
     
     // Then, read bit 41, corresponding to idl_stp_b
     reg_val = ioread32(bd_data->dma_cnfg + QDMA_CTX_DATA_REG_START + 4);
@@ -377,7 +391,9 @@ int enable_queue(struct bus_driver_data *bd_data, int32_t qid, bool c2h, bool is
    
         iowrite32(reg_val, bd_data->dma_cnfg + QDMA_CTX_CMD_REG);
         wmb();
-        wait_until_busy_cleared(bd_data);
+        if (wait_until_busy_cleared(bd_data)) {
+            goto fail;
+        }
         
         // Verify prefetch contex is indeed set to valid; first issue read command
         reg_val = QDMA_CTX_BUSY_VAL_DEAULT |
@@ -458,7 +474,9 @@ int enable_queue(struct bus_driver_data *bd_data, int32_t qid, bool c2h, bool is
    
     iowrite32(reg_val, bd_data->dma_cnfg + QDMA_CTX_CMD_REG);
     wmb();
-    wait_until_busy_cleared(bd_data);
+    if (wait_until_busy_cleared(bd_data)) {
+        goto fail;
+    }
     dbg_info("enabled completion context for qid %d", qid);
 
     // Set-up complete, add to array of queues
@@ -746,6 +764,7 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
     struct bus_driver_data *bd_data = devm_kzalloc(&pdev->dev, sizeof(struct bus_driver_data), GFP_KERNEL);
     if (!bd_data) {
         dev_err(&pdev->dev, "device memory region not obtained\n");
+        ret_val = -ENOMEM;
         goto err_alloc;
     }
 
@@ -927,7 +946,6 @@ err_regions:
 err_irq_en:
     if (!bd_data->regions_in_use) { pci_disable_device(pdev); }
 err_enable:
-    kfree(bd_data);
 err_alloc:
 end:
     dbg_info("probe returning %d\n", ret_val);
@@ -937,33 +955,19 @@ end:
 void pci_remove(struct pci_dev *pdev) {
     struct bus_driver_data *bd_data = (struct bus_driver_data *) dev_get_drvdata(&pdev->dev);
 
-    // Free HMM chunks
-    #ifdef HMM_KERNEL    
-        free_mem_regions(bd_data);
-        dbg_info("freed svm private pages");
-    #endif
+    // A shell reconfiguration that timed out has already removed the shell
+    if (!bd_data->reconfig_dev->shell_removed) {
+        shell_pci_remove(bd_data);
+    }
 
-    // Disable and remove interrupts
-    irq_teardown(bd_data, true);
-    dbg_info("interrupts disabled\n");
-
-    // Clear and release vFPGA devices 
-    teardown_vfpga_devices(bd_data);
-    free_vfpga_devices(bd_data);
-    dbg_info("vfpga devices released\n");
+    // Remove the reconfiguration interrupt
+    free_irq(bd_data->irq_entry[FPGA_RECONFIG_IRQ_VECTOR].vector, bd_data->reconfig_dev);
+    dbg_info("reconfiguration interrupt disabled\n");
 
     // Clear and release reconfiguration device
     teardown_reconfig_device(bd_data);
     free_reconfig_device(bd_data);
     dbg_info("reconfig device released\n");
-
-    // Deallocate card resources
-    free_card_resources(bd_data);
-    dbg_info("card memory resources released\n");
-
-    // Remove sysfs entry
-    remove_sysfs_entry(bd_data);
-    dbg_info("sysfs remove\n");
 
     // Disable QDMA queues
     disable_queues(bd_data);

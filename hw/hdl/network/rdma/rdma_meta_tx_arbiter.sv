@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -65,7 +65,6 @@ metaIntf #(.STYPE(dreq_t)) meta_que [N_REGIONS] (.*);
 
 logic is_read;
 
-logic [N_REGIONS_BITS-1:0] vfid;
 logic [N_REGIONS_BITS-1:0] vfid_next;
 logic [LEN_BITS-1:0] len_next;
 
@@ -120,6 +119,7 @@ always_comb begin
     ready_snk = 0;
     valid_src = 1'b0;
     vfid = 0;
+    is_read = 1'b0;
     
     for(int i = 0; i < N_REGIONS; i++) begin
         if(i+rr_reg >= N_REGIONS) begin

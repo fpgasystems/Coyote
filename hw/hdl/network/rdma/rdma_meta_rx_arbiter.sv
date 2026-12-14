@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -60,7 +60,6 @@ logic [N_REGIONS-1:0] valid_src;
 ack_t [N_REGIONS-1:0] req_src;
 
 metaIntf #(.STYPE(ack_t)) meta_que [N_REGIONS] (.*);
-metaIntf #(.STYPE(ack_t)) meta_que_out [N_REGIONS] (.*);
 
 // --------------------------------------------------------------------------------
 // -- I/O !!! interface

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -421,12 +421,18 @@ int setup_vfpga_devices(struct bus_driver_data *data) {
         }
 
         // Variable housekeeping for Coyote threads; ID starts from 0, increments by 1
-        for (int j = 0; j < N_CTID_MAX - 1; j++) {
+        for (int j = 0; j < N_CTID_MAX; j++) {
             data->vfpga_dev[i].ctid_chunks[j].id = j;
             data->vfpga_dev[i].ctid_chunks[j].used = false;
-            data->vfpga_dev[i].ctid_chunks[j].next = &data->vfpga_dev[i].ctid_chunks[j + 1];
+            data->vfpga_dev[i].ctid_chunks[j].next = (j + 1 < N_CTID_MAX) ? &data->vfpga_dev[i].ctid_chunks[j + 1] : NULL;
         }
         data->vfpga_dev[i].pid_alloc = &data->vfpga_dev[i].ctid_chunks[0];
+
+        // Must be initialised before the first notification, whether or not an eventfd is registered
+        for (int j = 0; j < N_CTID_MAX; j++) {
+            sema_init(&user_notifier_lock[i][j], 1);
+            atomic_set(&notification_pending[i][j], 0);
+        }
 
         // Initialize device spinlocks and mutexes
         spin_lock_init(&data->vfpga_dev[i].irq_lock);
@@ -673,7 +679,7 @@ int setup_reconfig_device(struct bus_driver_data *data) {
     hash_init(reconfig_buffs_map);
     mutex_init(&data->reconfig_dev->rcnfg_lock);
     spin_lock_init(&data->reconfig_dev->irq_lock);
-    spin_lock_init(&data->reconfig_dev->mem_lock);
+    mutex_init(&data->reconfig_dev->mem_lock);
     init_waitqueue_head(&data->reconfig_dev->waitqueue_rcnfg);
     atomic_set(&data->reconfig_dev->wait_rcnfg, FLAG_CLR);
 
@@ -705,6 +711,11 @@ end:
 }
 
 void teardown_reconfig_device(struct bus_driver_data *data) {
+    // The reconfig IRQ is freed, so a timed-out reconfiguration can no longer complete
+    if (data->reconfig_dev->stalled_buff) {
+        reconfig_buff_put(data->reconfig_dev->stalled_buff);
+    }
+
     device_destroy(data->reconfig_class, MKDEV(data->reconfig_major, 0));
     cdev_del(&data->reconfig_dev->cdev);
     dbg_info("reconfig device deleted\n");

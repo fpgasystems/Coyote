@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -30,6 +30,7 @@
 #include "coyote_defs.h"
 #include "vfpga_hw.h"
 #include "vfpga_gup.h"
+#include "vfpga_uisr.h"
 
 #ifdef HMM_KERNEL
 #include "fpga_hmm.h"

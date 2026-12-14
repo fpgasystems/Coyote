@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -63,7 +63,12 @@ for {set i 0}  {$i < $cfg(n_config)} {incr i} {
     write_checkpoint -force "$dcp_dir/config_$i/shell_linked_c$i.dcp"
 
     # Compilation
-    if {$cfg(build_opt) eq 1} {
+    # On UltraScale+, the BUFG optimisation of Vivado 2025.2 can crash when it follows sweep in the same opt_design call (see docs/agents/known_issues.md, BLD-14)
+    # Hence, opt_design is split into two calls, which run the same phases as the Explore directive
+    if {$cfg(fpga_arch) eq "ultrascale_plus" && [string match "2025.2*" [version -short]]} {
+        opt_design -retarget -propconst -sweep
+        opt_design -bufg_opt -shift_register_opt
+    } elseif {$cfg(build_opt) eq 1} {
         opt_design -directive Explore
     } else {
         opt_design

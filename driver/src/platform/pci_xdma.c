@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -558,6 +558,7 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
     struct bus_driver_data *bd_data = devm_kzalloc(&pdev->dev, sizeof(struct bus_driver_data), GFP_KERNEL);
     if (!bd_data) {
         dev_err(&pdev->dev, "device memory region not obtained\n");
+        ret_val = -ENOMEM;
         goto err_alloc;
     }
 
@@ -744,7 +745,6 @@ err_regions:
 err_irq_en:
     if (!bd_data->regions_in_use) { pci_disable_device(pdev); }
 err_enable:
-    kfree(bd_data);
 err_alloc:
 end:
     dbg_info("probe returning %d\n", ret_val);
@@ -754,35 +754,20 @@ end:
 void pci_remove(struct pci_dev *pdev) {
     struct bus_driver_data *bd_data = (struct bus_driver_data *) dev_get_drvdata(&pdev->dev);
 
-    // Free HMM chunks
-    #ifdef HMM_KERNEL    
-        free_mem_regions(bd_data);
-        dbg_info("freed svm private pages");
-    #endif
+    // A shell reconfiguration that timed out has already removed the shell
+    if (!bd_data->reconfig_dev->shell_removed) {
+        shell_pci_remove(bd_data);
+    }
 
-    // Disable and remove interrupts
-    vfpga_interrupts_disable(bd_data);
+    // Disable and remove the reconfiguration interrupt
     reconfig_interrupt_disable(bd_data);
-    irq_teardown(bd_data, true);
-    dbg_info("interrupts disabled\n");
-
-    // Clear and release vFPGA devices 
-    teardown_vfpga_devices(bd_data);
-    free_vfpga_devices(bd_data);
-    dbg_info("vfpga devices released\n");
+    free_irq(bd_data->irq_entry[FPGA_RECONFIG_IRQ_VECTOR].vector, bd_data->reconfig_dev);
+    dbg_info("reconfiguration interrupt disabled\n");
 
     // Clear and release reconfiguration device
     teardown_reconfig_device(bd_data);
     free_reconfig_device(bd_data);
     dbg_info("reconfig device released\n");
-
-    // Deallocate card resources
-    free_card_resources(bd_data);
-    dbg_info("card memory resources released\n");
-
-    // Remove sysfs entry
-    remove_sysfs_entry(bd_data);
-    dbg_info("sysfs remove\n");
 
     // Remove XDMA engines
     remove_engines(bd_data);

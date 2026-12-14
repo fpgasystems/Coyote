@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -30,10 +30,12 @@
 #include <thread>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <unistd.h>
 
 #include <boost/interprocess/sync/named_mutex.hpp>
+#include <boost/interprocess/sync/scoped_lock.hpp>
 
 #ifdef EN_AVX
 #include <x86intrin.h>
@@ -84,8 +86,8 @@ protected:
 	/// RDMA queue pair
     std::unique_ptr<ibvQp> qpair; 
 
-	/// Number data transfer commands sent to the vFPGA
-	uint32_t cmd_cnt = { 0 };
+	/// Number of data transfer commands sent to each command queue of the vFPGA, see CMD_QUEUE_*
+	uint32_t cmd_cnt[N_CMD_QUEUES] = { 0 };
 
 	/// User interrupt file descriptor
 	int32_t efd = { -1 };
@@ -97,9 +99,7 @@ protected:
 	std::thread event_thread;
 
 	/// vFPGA config registers, if AVX is enabled, as implemented in cnfg_slave_avx.sv; used mainly for starting DMA commands
-	#ifdef EN_AVX
-	volatile __m256i *cnfg_reg_avx = { 0 };
-	#endif
+	volatile void *cnfg_reg_avx = { 0 };
 
 	/// vFPGA config registers, if AVX is disabled, as implemented in cnfg_slave.sv; used mainly for starting DMA commands
 	volatile uint64_t *cnfg_reg = { 0 };
@@ -116,6 +116,12 @@ protected:
 	/// Tracks dmabuf file descriptors for GPU allocations registered via userMap
 	std::unordered_map<void*, int32_t> gpu_dmabuf_fds;
 
+	/// TCP session IDs opened by this thread via openConnTcp and not yet closed; closed in the destructor
+	std::unordered_set<uint16_t> tcp_sessions;
+
+	/// TCP ports this thread listens on via listenTcp; listening is stopped in the destructor
+	std::unordered_set<uint16_t> tcp_ports;
+
 	/** 
 	 * Out-of-band connection file descriptor to a remote node
 	 * This connection is primarily used for exchanging of QPs and syncing (barriers) between operations
@@ -130,7 +136,7 @@ protected:
 	int sockfd = { -1 };
 
 	/// Set to true if there is an active out-of-band connection to a remote node for this cThread
-	bool is_connected;
+	bool is_connected = { false };
 
 	/// Inter-process vFPGA lock, see lock() and unlock() functions for more details
 	boost::interprocess::named_mutex vlock;
@@ -138,16 +144,26 @@ protected:
 	/// Set to true if the vFPGA lock is acquired by this cThread; used to release the lock in the destructor
 	bool lock_acquired = { false };
 	
+	#ifdef EN_AVX
+	/// Typed accessor for cnfg_reg_avx (stored as an opaque pointer so EN_AVX does not affect the layout of cThread)
+	inline volatile __m256i* avxRegs() const { return reinterpret_cast<volatile __m256i*>(cnfg_reg_avx); }
+	#endif
+
 	/// Utility function, memory mapping all the vFPGA control registers and writeback regions
 	void mmapFpga();
 
 	/// Utility function, unmapping all the vFPGA control registers and writeback regions
-	void munmapFpga();
+	void munmapFpga() noexcept;
+
+	/// Utility function, closing the out-of-band connection and socket (if open) and marking the cThread as disconnected
+	void releaseConn();
 
 	/**
 	 * @brief Posts a DMA command to the vFPGA
 	 *
 	 * This function triggers a DMA command by writing the provided offsets to the appropriate control registers.
+	 * The shell queues the commands per stream (host, card, remote), so the outstanding commands are throttled
+	 * per command queue: a full queue of one stream does not stop commands of the other streams.
 	 * @param offs_3 Destination address
 	 * @param offs_2 Destination control signals (e.g., size, offset, stream etc.)
 	 * @param offs_1 Source address
@@ -155,6 +171,12 @@ protected:
 
 	 */
 	void postCmd(uint64_t offs_3, uint64_t offs_2, uint64_t offs_1, uint64_t offs_0);
+
+	/// Returns the command queue (CMD_QUEUE_HOST or CMD_QUEUE_CARD) of a local command on the given stream, as selected by the shell
+	int localCmdQueue(uint64_t strm) const;
+
+	/// Reads the occupancy of all command queues of the vFPGA into cmd_cnt
+	void readCmdQueuesUsed();
 
 	/**
 	 * @brief Sends an ack to the connected remote node via the out-of-band channel
@@ -185,6 +207,31 @@ protected:
 	 * @param ip_addr IP address to be looked up
 	 */
 	void writeQpContext(uint32_t port);
+
+	/**
+	 * @brief Sends a listen request (port, or port with TCP_STOP_LISTEN_BIT set) and waits for the answer
+	 * @param req Value written to TCP_OPEN_PORT_REG
+	 * @param timeout_ms Time to wait for the answer
+	 * @return 1 if the TCP stack accepted the request, 0 if it rejected it, -1 on timeout
+	 */
+	int tcpPortReq(uint16_t req, uint32_t timeout_ms);
+
+	/**
+	 * @brief Polls a TCP register until its busy bit is clear
+	 * @param reg_leg Register (legacy mapping)
+	 * @param reg_avx Register (AVX mapping)
+	 * @param busy Busy bit of the register
+	 * @param timeout_ms Time to wait
+	 * @param stat Value of the register
+	 * @return false on timeout
+	 */
+	bool pollTcpStat(CnfgLegRegs reg_leg, CnfgAvxRegs reg_avx, uint64_t busy, uint32_t timeout_ms, uint64_t &stat);
+
+	/// Writes a TCP request register
+	void writeTcpReg(CnfgLegRegs reg_leg, CnfgAvxRegs reg_avx, uint64_t val);
+
+	/// Closes a TCP session once the previous close was accepted; the management lock must be held
+	void closeTcpSession(uint16_t session_id);
 	
 
 	/**
@@ -209,12 +256,21 @@ protected:
 	 * query APIs. GPU memory is registered via IOCTL_MAP_DMABUF (the dmabuf is exported internally);
 	 * all other memory uses IOCTL_MAP_USER_MEM. The dmabuf fd is stored internally and released by userUnmap.
 	 *
+	 * If the shell has card memory, the corresponding card memory is allocated when the buffer is mapped and
+	 * this function throws if there is not enough card memory left. With lazy_card_alloc, host memory only
+	 * gets card memory once it is migrated to the card, i.e., on a LOCAL_OFFLOAD or on a page fault from a
+	 * card stream. This allows mapping more host memory than there is card memory. However, only LOCAL_OFFLOAD
+	 * reports running out of card memory (by throwing). On a page fault, the request is dropped and the
+	 * corresponding invoke never completes, with only an error in dmesg. Therefore, lazily allocated buffers
+	 * should be off-loaded with LOCAL_OFFLOAD before they are accessed from a card stream.
+	 *
 	 * @param vaddr Virtual address of the buffer
 	 * @param len Length of the buffer, in bytes
 	 * @param mem_block What memory block to store this memory in; only applicable to Versal devices
 	 *		When -1, the driver picks the first PC with sufficient space
+	 * @param lazy_card_alloc Only allocate the card memory once the buffer is migrated to the card, ignored for GPU memory
 	 */
-	void userMap(void *vaddr, uint64_t len, int32_t mem_block = -1);
+	void userMap(void *vaddr, uint64_t len, int32_t mem_block = -1, bool lazy_card_alloc = false);
 
 	/**
 	 * @brief Unmaps a buffer from the vFPGA's TLB.
@@ -228,6 +284,9 @@ protected:
 
 	/**
 	 * @brief Allocates memory for this cThread and maps it into the vFPGA's TLB
+	 *
+	 * Card memory is allocated as described in userMap. When alloc.lazy_card_alloc is set, running out of
+	 * card memory is only reported by LOCAL_OFFLOAD, so use it to reserve card memory before card accesses.
 	 *
 	 * @param alloc CoyoteAlloc object containing the allocation parameters, including size, type (e.g., hugepage, GPU) etc.
 	 * @return Pointer to the alocated memory
@@ -267,6 +326,7 @@ protected:
 	 * @param sg Scatter-gather entry, specifying the memory address and length for the operation
 	 *
 	 * @note Syncs and off-loads are blocking (synchronous) by design
+	 * @note LOCAL_SYNC skips buffers that are not on the card (never off-loaded or already migrated back to the host)
 	 */
 	void invoke(CoyoteOper oper, syncSg sg);
 
@@ -306,17 +366,6 @@ protected:
 	 * @note Whenever last is passed as true, the completion counter for the operation is incremented by 1 and an acknowledgement is sent on the hardware-side cq_* interface of the vFPGA with ack_t.host = 1; otherwise it is not
 	 */
 	void invoke(CoyoteOper oper, rdmaSg sg, bool last = true);
-
-	/**
-	 * @brief Invokes a TCP operation with the specified scatter-gather list (sg)
-	 *
-	 * @param oper Operation be invoked, in this case must be CoyoteOper::TCP_SEND
-	 * @param sg Scatter-gather entry, specifying the TCP operation parameters 
-	 * @param last Indicates whether this is the last operation in a sequence (default: true)
-	 *
-	 * @note TCP operations aren't fully stable in Coyote 0.2.1, to be updated in the future
-	 */
-	void invoke(CoyoteOper oper, tcpSg sg, bool last = true);
 
 	/**
 	 * @brief Returns the number of completed operations for a given Coyote operation type
@@ -359,6 +408,59 @@ protected:
 	void closeConn();
 
 	/**
+	 * @brief Tell the TCP stack to listen on a port.
+	 *
+	 * Under the vFPGA's management lock, waits until no earlier listen request is outstanding, writes the port to
+	 * TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG until the TCP stack answers. Throws if the port is
+	 * rejected or on timeout.
+	 *
+	 * @param port TCP port number to listen on
+	 * @param timeout_ms Time to wait for the TCP stack's answer; on timeout an error is printed and an exception thrown
+	 */
+	void listenTcp(uint16_t port, uint32_t timeout_ms = TCP_MGMT_TIMEOUT_MS);
+
+	/**
+	 * @brief Tell the TCP stack to stop listening on a port.
+	 *
+	 * Writes the port with bit 15 set to TCP_OPEN_PORT_REG and polls TCP_OPEN_PORT_STAT_REG, like listenTcp.
+	 * Connections already accepted on the port are not affected. Listening ports belong to the vFPGA, so this
+	 * also stops listening for other threads of the same vFPGA that listen on the port.
+	 *
+	 * @param port TCP port number passed to a prior listenTcp call
+	 * @param timeout_ms Time to wait for the TCP stack's answer; on timeout an error is printed and an exception thrown
+	 */
+	void stopListenTcp(uint16_t port, uint32_t timeout_ms = TCP_MGMT_TIMEOUT_MS);
+
+	/**
+	 * @brief Open an outbound TCP connection and return the session ID.
+	 *
+	 * Under the vFPGA's management lock, writes {port[15:0], ip_addr[31:0]} to TCP_OPEN_CONN_REG, then polls
+	 * TCP_OPEN_CONN_STAT_REG until the TCP stack returns a session ID. If an open of an earlier call that
+	 * timed out is still outstanding, it first waits for its answer and closes that session.
+	 * Throws if the shell has no TCP.
+	 * The caller passes the returned session ID to the vFPGA user logic
+	 * (e.g. via a CSR register), which uses it as req_t.sid in its sq_wr requests.
+	 *
+	 * @param ip_addr    Destination IP address (host byte order)
+	 * @param port       Destination port number
+	 * @param timeout_ms Time to wait for the TCP stack's answer
+	 * @return           TCP session ID assigned by the stack, or -1 if the connection was not established
+	 *                   (refused, timed out in the TCP stack, or no answer within timeout_ms; an error is printed)
+	 */
+	int32_t openConnTcp(uint32_t ip_addr, uint16_t port, uint32_t timeout_ms = TCP_MGMT_TIMEOUT_MS);
+
+	/**
+	 * @brief Close an open TCP connection.
+	 *
+	 * Under the vFPGA's management lock, waits until the previous close was accepted (busy bit of
+	 * TCP_CLOSE_CONN_REG), then writes the session ID to TCP_CLOSE_CONN_REG. Does not wait for the teardown itself.
+	 * Throws if the shell has no TCP or if the previous close is not accepted.
+	 *
+	 * @param session_id Session ID returned by a prior openConnTcp call
+	 */
+	void closeConnTcp(uint16_t session_id);
+
+	/**
 	 * @brief Locks the vFPGA for exclusive access by this cThread
 	 *
 	 * Locking ensures no other operation (even from other processes) is performed on the vFPGA concurrently.
@@ -397,6 +499,9 @@ private:
     // header.
     class AdditionalState;
     std::unique_ptr<AdditionalState> additional_state;
+
+	/// Utility function to clean up cThread (construction and destruction)
+	void releaseResources() noexcept;
 };
 
 }

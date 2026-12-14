@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -123,7 +123,7 @@ always_comb begin
 end
 
 assign n_tr = (request_snk[dest].len - 1) >> BEAT_LOG_BITS;
-assign user_seq_in.valid = valid_src & ready_src;
+assign user_seq_in.valid = valid_src & ready_src & (request_snk[dest].len != 0); // len = 0: no data
 assign user_seq_in.data.pid = request_snk[dest].pid;
 assign user_seq_in.data.len = n_tr;
 assign user_seq_in.data.dest = dest;
