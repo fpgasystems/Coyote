@@ -861,6 +861,18 @@ macro(validation_checks_hw)
         message(FATAL_ERROR "At least one of COMPRESSED_BITSTREAM and UNCOMPRESSED_BITSTREAM must be enabled.")
     endif()
 
+    # bitgen.tcl compares with 1, so convert any CMake boolean (ON, TRUE, ...) to 1 or 0
+    if(COMPRESSED_BITSTREAM)
+        set(COMPRESSED_BITSTREAM 1)
+    else()
+        set(COMPRESSED_BITSTREAM 0)
+    endif()
+    if(UNCOMPRESSED_BITSTREAM)
+        set(UNCOMPRESSED_BITSTREAM 1)
+    else()
+        set(UNCOMPRESSED_BITSTREAM 0)
+    endif()
+
 endmacro()
 
 # Load applications
