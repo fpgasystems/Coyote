@@ -115,6 +115,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `FPLAN_PATH` | `0` | path to `.xdc` or `0` | vFPGA floorplan (PR). Added with `PROCESSING_ORDER LATE` | US+ nested `EN_PR` with `0`: `make shell` exits 1 with a "floorplan now" message; the US+ static flow (`EN_SHELL_PBLOCK=0`) does not check it. Versal `EN_PR`: `0` fatal in `flow_dyn`. See [constraints.md](constraints.md) |
 | `EN_SHELL_PBLOCK` | 1 | 0/1 | Floorplan the shell (needed for run-time shell reconfiguration + locked static checkpoint). `0` can give better timing | May be 0 only if `BUILD_STATIC=1`, or Versal with `EN_PR=1`. In shell flow (US+) must be 1 (checkpoint already contains pblock). With `EN_PR=1`, 0 selects the non-nested PR flow |
 | `EOS_TIME` | 1000000 | clock cycles | PR "end of startup" timeout (ICAP done lost across SLRs on U55C); reset value of the static `reconfig_eost` register (`RECONFIG_EOS_TIME`), which the driver overwrites with its own `eost` (default 1000000) when `en_pr` | PR only |
+| `COMPRESSED_BITSTREAM` / `UNCOMPRESSED_BITSTREAM` | 1 / 0 | 0/1; at least one 1 (fatal otherwise) | Image variants written by `bitgen.tcl` for `cyt_top`, `shell_top` and the vFPGA partials (§8). Compressed images keep the default names (`BITSTREAM.GENERAL.COMPRESS TRUE` from `<dev>_static_base.xdc`); uncompressed ones (`COMPRESS FALSE`) get the suffix `_uncompressed` | Exported (app flow uses the shell's values) |
 | `EN_STRM` | 1 | 0/1 | Host streams (host <-> vFPGA) | |
 | `N_STRM_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
 | `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | u200/u250: DDR; u55c/u280/v80: HBM |
@@ -178,7 +179,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 ### 4.3 Validation rules (all `FATAL_ERROR` unless noted)
 
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
-- `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`.
+- `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
@@ -245,7 +246,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `flow_dyn_ultrascale_plus.tcl` | `app` (PR, shell/static flow) | `EN_SHELL_PBLOCK=1`: `pr_subdivide` shell into vFPGA cells -> PnR config 0 with `fplan` + `FPLAN_PATH` -> `update_design -black_box` + `lock_design` (`shell_routed_locked.dcp`) -> PnR configs 1.. -> `pr_recombine` (`shell_recombined.dcp`). `EN_SHELL_PBLOCK=0` (static flow): config 0 links `static_synthed.dcp` (+ `static/impl` xdc), `shell_synthed.dcp` and the user dcps, no `fplan` xdc, saved also as `shell_routed.dcp`; no subdivide/recombine |
 | `flow_dyn_versal.tcl` | `app` (PR, Versal) | No subdivide/recombine: loads `static_synthed_<dev>_gen<N>.dcp` (scoped `inst_static`; static flow: this build's `static_synthed.dcp`, unscoped as in `link.tcl`), `shell_synthed.dcp`, user dcps + `FPLAN_PATH`; PnR each config; config 0 also saved as `shell_{linked,opted,placed,phys_opted,routed}.dcp`. Requires `FPLAN_PATH`, `EN_SHELL_PBLOCK=0` |
 | `flow_app.tcl` | `app` (app flow) | Per config: link user dcps against `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` and PnR |
-| `bitgen.tcl` | `bitgen` | Non-PR: open `shell_routed.dcp`; PR: open each `config_<i>/shell_routed_c<i>.dcp` for the vFPGA partials, then (shell/static flow) US+ nested: open `shell_recombined.dcp` -> `shell_top.bin` + `cyt_top.bit`; US+ `EN_SHELL_PBLOCK=0` and Versal: reopen `shell_routed.dcp` (saved from config 0 by `flow_dyn`) -> `cyt_top.*` only; writes `.ltx` probes |
+| `bitgen.tcl` | `bitgen` | Non-PR: open `shell_routed.dcp`; PR: open each `config_<i>/shell_routed_c<i>.dcp` for the vFPGA partials, then (shell/static flow) US+ nested: open `shell_recombined.dcp` -> `shell_top.bin` + `cyt_top.bit`; US+ `EN_SHELL_PBLOCK=0` and Versal: reopen `shell_routed.dcp` (saved from config 0 by `flow_dyn`) -> `cyt_top.*` only; writes `.ltx` probes. Every image is written once per enabled variant (`variants`, see `COMPRESSED_BITSTREAM`) |
 | `fix_bif.py` | `bitgen` (Versal) | Inserts `boot_device { pcie }` into the `.bif` after `bitstream_master:` `id =`; then `bootgen -arch versal` regenerates `cyt_top.pdi` so it can be loaded through PCIe |
 | `comp_hls.tcl` | `project` | For each `hls/<kernel>/` dir: copies sources, `csynth_design`, `export_design -ipname <kernel>_hls_ip -vendor user.org -version 1.0`, copies to `iprepo/<kernel>_hls_ip`. Clock = `UCLK_P` if `EN_UCLK` else `ACLK_P`, uncertainty `HLS_CLOCK_UNCERTAINTY`%. Top function name must equal directory/file name `<kernel>` |
 | `comp_spinal.tcl` | `project` | For each `spinal/<kernel>/*.scala`: copies [build.sbt](../../../scripts/apps/build.sbt) (SpinalHDL 1.14.2, Scala 2.13.18), `sbt "runMain <kernel>Verilog"`, expects `gen/*.v`; needs `sbt` + JDK >= 11; exits silently if no spinal kernels |
@@ -282,6 +283,7 @@ Build dir layout (`<build>` = cmake binary dir):
 | `EN_PR` | `bitstreams/config_<i>/vfpga_c<i>_<j>.bin` (US+) / `.pdi` (Versal) + `.ltx` | `cRcnfg::reconfigureApp(path, vfid)` |
 | Static flow (`EN_PR=0`; with `EN_PR` see §3) | **only** `bitstreams/cyt_top.{bit,pdi}` + `.ltx` (no `shell_top.*`: the `build_static` branch of `bitgen.tcl` writes just the full image; declared bitgen output `checkpoints/cyt_top.{bit,pdi}`); routed static netlist at `checkpoints/static_routed_locked.dcp` | To publish as a new provided checkpoint copy/rename to `hw/checkpoints/static_routed_locked_<dev>.dcp` (Versal: `..._<dev>_gen<N>.dcp`, `static_synthed_..`) |
 | App flow | only `bitstreams/config_<i>/vfpga_*` | Must match the running shell (same `SHELL_PATH` build) |
+| `UNCOMPRESSED_BITSTREAM=1` | every image above written with the suffix `_uncompressed` (the default names only with `COMPRESSED_BITSTREAM=1`; e.g. `config_<i>/vfpga_c<i>_<j>_uncompressed.bin`, `cyt_top_uncompressed.pdi`) | DFX benchmarks (image sizes, reconfiguration time) |
 
 Loading: [../static/reconfig.md](../static/reconfig.md). Bitstream `.bin` for dynamic loading; `.bit` for JTAG ([quick-start.rst](../../source/intro/quick-start.rst)). Reconfiguration with mismatched static checkpoints hangs the card (needs reboot).
 

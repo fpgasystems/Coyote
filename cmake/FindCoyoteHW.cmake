@@ -183,6 +183,11 @@ set(EOS_TIME 1000000 CACHE STRING "End of startup time.")
 # Additionally, on Versal devices, which do not support nested DFX, shell reconfiguration must be disabled if application-level reconfiguration (EN_PR=1) is enabled
 set(EN_SHELL_PBLOCK 1 CACHE STRING "Enable shell pblock (floorplanning and reconfiguration)")
 
+# Bitstream variants written by bitgen (full image, shell and vFPGA partials); at least one must be enabled
+# Compressed images keep the default names; uncompressed ones get the suffix _uncompressed
+set(COMPRESSED_BITSTREAM 1 CACHE STRING "Write compressed bitstreams/PDIs")
+set(UNCOMPRESSED_BITSTREAM 0 CACHE STRING "Write uncompressed bitstreams/PDIs (suffix _uncompressed)")
+
 ##
 ## CLOCKS
 ##
@@ -850,6 +855,10 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "PR not enabled in the shell.")
         endif()
 
+    endif()
+
+    if(NOT COMPRESSED_BITSTREAM AND NOT UNCOMPRESSED_BITSTREAM)
+        message(FATAL_ERROR "At least one of COMPRESSED_BITSTREAM and UNCOMPRESSED_BITSTREAM must be enabled.")
     endif()
 
 endmacro()

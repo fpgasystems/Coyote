@@ -135,6 +135,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 | Shell partial | `shell_top.bin` (`write_bitstream -bin_file -no_binary_bitfile -cell inst_shell`); `.bin` raw words for ICAP, **not** `.bit` | `shell_top.pdi` (`write_device_image -cell inst_shell`); not produced when `EN_PR=1` |
 | vFPGA partial | `config_<i>/vfpga_c<i>_<j>.bin` (`-cell inst_shell/inst_dynamic/inst_user_wrapper_<j>`) | `config_<i>/vfpga_c<i>_<j>.pdi` |
 | Debug probes | `.ltx` per image (`write_debug_probes -cell ...`) | same |
+| Compression | `UNCOMPRESSED_BITSTREAM=1` writes each image with the suffix `_uncompressed`; the names above (compressed) only with `COMPRESSED_BITSTREAM=1`, the default (`COMPRESSED_BITSTREAM`/`UNCOMPRESSED_BITSTREAM` in [build_top.md](../build/build_top.md)) | same |
 
 [bitgen.tcl.in](../../../scripts/impl/bitgen.tcl.in) (arch branches in `if/elseif` on `$cfg(fpga_arch)`; `en_pr` selects the per-config loop over `shell_routed_c<i>.dcp`).
 
