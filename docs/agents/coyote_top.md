@@ -39,7 +39,7 @@ FPGA
 | Static | [hw/hdl/static/](../../hw/hdl/static/), `hw/bd/*/cr_pci.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_pci.tcl), [Versal](../../hw/bd/versal/cr_pci.tcl)), `static_top_tmplt.txt` ([US+](../../hw/templates/ultrascale_plus/static_top_tmplt.txt), [Versal](../../hw/templates/versal/static_top_tmplt.txt)) | [static/static_top.md](static/static_top.md) → [host_dma.md](static/host_dma.md), [reconfig.md](static/reconfig.md) |
 | Shell / dynamic | [hw/templates/common/](../../hw/templates/common/) (`shell_top`, `shell_ctrl`, `dynamic_top`, `cyt_top`, `lynx_pkg`), [hw/hdl/shell/](../../hw/hdl/shell/), `cr_ctrl.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_ctrl.tcl), [Versal](../../hw/bd/versal/cr_ctrl.tcl)) | [shell/shell_top.md](shell/shell_top.md) |
 | Service: memory virtualization | [hw/hdl/mmu/](../../hw/hdl/mmu/) | [services/mmu.md](services/mmu.md) |
-| Service: card memory | `cr_hbm.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_hbm.tcl), [Versal](../../hw/bd/versal/cr_hbm.tcl)), [cr_ddr.tcl](../../hw/bd/ultrascale_plus/cr_ddr.tcl), [hw/hdl/stripe/](../../hw/hdl/stripe/), [hw/hdl/cdma/](../../hw/hdl/cdma/) | [services/memory.md](services/memory.md) |
+| Service: card memory | `cr_hbm.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_hbm.tcl), [Versal](../../hw/bd/versal/cr_hbm.tcl)), `cr_ddr.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_ddr.tcl), [Versal](../../hw/bd/versal/cr_ddr.tcl)), [hw/hdl/stripe/](../../hw/hdl/stripe/), [hw/hdl/cdma/](../../hw/hdl/cdma/) | [services/memory.md](services/memory.md) |
 | Service: networking | [hw/hdl/network/](../../hw/hdl/network/), [hw/services/network/](../../hw/services/network/) (HLS; git submodule, `git submodule update --init`) | [services/network.md](services/network.md) |
 | Application (vFPGA) | [user_wrapper_tmplt.txt](../../hw/templates/common/user_wrapper_tmplt.txt), [user_logic_tmplt.txt](../../hw/templates/common/user_logic_tmplt.txt), [hw/hdl/user/](../../hw/hdl/user/) | [user/user_top.md](user/user_top.md) |
 | Driver | [driver/](../../driver/) | [driver.md](driver.md) |
@@ -72,7 +72,7 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
-| Card memory | u55c/u280: HBM IP (u280 DDR needs CMake edit); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); DDR unsupported |
+| Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only) |
 | Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`) |

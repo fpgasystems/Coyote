@@ -116,7 +116,8 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EOS_TIME` | 1000000 | clock cycles | PR "end of startup" timeout (ICAP done lost across SLRs on U55C); reset value of the static `reconfig_eost` register (`RECONFIG_EOS_TIME`), which the driver overwrites with its own `eost` (default 1000000) when `en_pr` | PR only |
 | `EN_STRM` | 1 | 0/1 | Host streams (host <-> vFPGA) | |
 | `N_STRM_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
-| `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | u200/u250: DDR; u55c/u280/v80: HBM |
+| `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
+| `CARD_MEM` | `auto` | `auto`/`hbm`/`ddr` | Card-memory type; `auto` = HBM if the board has it (u55c/u280/v80), else DDR (u200/u250) ([memory.md](../services/memory.md) section 1) | type must exist on the board (u280, v80: both); V80 DDR needs `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0` |
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
@@ -166,11 +167,12 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 |---|---|
 | `FPGA_ARCH` | `ultrascale_plus` (u55c/u250/u280/u200) or `versal` (v80); selects `hw/templates/<arch>`, `hw/bd/<arch>`, `flow_dyn_<arch>` |
 | `FPGA_PART` (cache, FORCE) | u55c `xcu55c-fsvh2892-2L-e`; u250 `xcu250-figd2104-2L-e`; u200 `xcu200-fsgd2104-2-e`; u280 `xcu280-fsvh2892-2L-e`; v80 `xcv80-lsva4737-2MHP-e-S` |
-| `DDR_SIZE`/`HBM_SIZE` (log2 bytes) | u55c: 0/34 (16 GiB HBM); u250, u200: 34/0 (1 DDR chan); u280: 34/33 (HBM used, `AV_DDR=0`); v80: 0/35 (32 GiB HBM) |
-| `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944) |
-| `AV_DDR`/`AV_HBM` | `DDR_DEV`={u200,u250}; `HBM_DEV`={u55c,u280,v80} |
-| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; DDR device -> `EN_DCARD`, HBM device -> `EN_HCARD` |
-| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal with `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
+| `DDR_SIZE`/`HBM_SIZE` (log2 bytes) | u55c: 0/34 (16 GiB HBM); u250, u200: 34/0 (1 DDR chan); u280: 34/33; v80: 32/35 (4 GiB DDR, 32 GiB HBM). A non-zero size means the board has that memory type |
+| `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944), with `CARD_MEM=ddr` 32/1/`0x50000000000` |
+| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 256 MiB (268435456)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
+| `AV_DDR`/`AV_HBM` | from `CARD_MEM`: `hbm` (or `auto`) needs `HBM_SIZE > 0`, `ddr` (or `auto` without HBM) needs `DDR_SIZE > 0`; exactly one is 1 |
+| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
+| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal without DDR card memory and `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
 | `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_STRM + EN_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
 | `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
@@ -187,7 +189,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
-- DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
+- DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1), not a user parameter.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
@@ -264,7 +266,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `cr_user.tcl` | `project` | project per (cfg, region) `<prj>_config_<i>/user_c<i>_<j>`, top `design_user_wrapper_<j>`; `write_hdl 2`; with `load_apps`: copies `hdl/` (raw), creates `<kernel>_hls_ip` instances, adds Spinal Verilog, copies `vfpga_top.svh`, sources `init_ip.tcl`. Versal: synthesised **out-of-context** (ILA/DebugHub reasons) |
 | `cr_sim.tcl` | `sim` | single project `<build>/sim`, top `tb_user`, config 0 region 0 only |
 | `synth_*.tcl` | `synth` | `launch_runs -jobs COMP_CORES synth_1`, write `*_synthed.dcp` + utilization report. `synth_user` loops serially over configs/regions |
-| `link.tcl` | `link` | In-memory project; adds static (static flow: `static_synthed.dcp` + `static/impl` xdc + `fplan` xdc if pblock; else checkpoint from `STATIC_PATH`, Versal needs Vivado >= 2024.2), shell dcp `SCOPED_TO_CELLS inst_shell`, config-0 user dcps scoped to `inst_shell/inst_dynamic/inst_user_wrapper_<j>`; constraints `shell/impl`, `dynamic/impl`; `link_design [-reconfig_partitions inst_shell] -top cyt_top` |
+| `link.tcl` | `link` | In-memory project; adds static (static flow: `static_synthed.dcp` + `static/impl` xdc + `fplan` xdc if pblock; else checkpoint from `STATIC_PATH`, Versal needs Vivado >= 2024.2), shell dcp `SCOPED_TO_CELLS inst_shell`, config-0 user dcps scoped to `inst_shell/inst_dynamic/inst_user_wrapper_<j>`; constraints `shell/impl`, `dynamic/impl` (+ `dynamic/ddr` for Versal `en_dcard`); `link_design [-reconfig_partitions inst_shell] -top cyt_top` |
 | `pnr_shell.tcl` | `shell` | `opt_design`->`place_design`->`phys_opt_design`->`route_design`->(`phys_opt_design`), directives per §4.4; reports (utilization, route status, timing, DRC `bitstream_checks`) |
 | `flow_dyn_ultrascale_plus.tcl` | `app` (PR, shell flow) | `pr_subdivide` shell into vFPGA cells -> PnR config 0 with `fplan` + `FPLAN_PATH` -> `update_design -black_box` + `lock_design` (`shell_routed_locked.dcp`) -> PnR configs 1.. -> `pr_recombine` (`shell_recombined.dcp`) |
 | `flow_dyn_versal.tcl` | `app` (PR, Versal) | No subdivide/recombine: loads `static_synthed_<dev>_gen<N>.dcp` (scoped `inst_static`), `shell_synthed.dcp`, user dcps + `FPLAN_PATH`; PnR each config; config 0 also saved as `shell_{linked,opted,placed,phys_opted,routed}.dcp`. Requires `FPLAN_PATH`, `EN_SHELL_PBLOCK=0`, not static flow |
@@ -281,7 +283,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `pci_infrastructure.tcl` | `cr_static` | `axi_register_slice` 2.1, `axis_register_slice` 1.1 (static 512/32/req 96), PR path (`pr_clock_converter`, `pr_dwidth_converter`, `pr_reg_slice`), data FIFOs (WB, slave); US+: `debug_bridge_static`, `debug_hub_static`, VIOs; Versal: QDMA register slices, `ecc` (`qdma_ecc`). XDMA/QDMA/CIPS themselves come from the BD `hw/bd/<arch>/cr_pci.tcl` |
 | `shell_infrastructure.tcl` | `cr_shell` | `proc_sys_reset` x3 (a/n/u), HBM/stripe `axis_data_fifo`s, TLB/cch FIFOs; US+: `debug_bridge_dynamic`, VIOs, `axi_crossbar` `dyn_crossbar_<i>` per region (Versal uses SmartConnect BD `cr_xbar.tcl` instead) |
 | `common_infrastructure.tcl` | `cr_shell`, `cr_user`, `cr_sim` | register slices, clock converters (`axil_clock_converter`; Versal: SmartConnect BD), `axis_clock_converter`s, `axis_data_fifo`s for meta/req queues; data FIFOs sized by `PMTU_BYTES` x `N_OUTSTANDING` |
-| `memory_infrastructure.tcl` | `cr_shell` if `EN_CARD` | Versal: `clk_wizard` `clk_gen_hbm`; DDR4 IPs for u200/u250/u280 |
+| `memory_infrastructure.tcl` | `cr_shell` if `EN_CARD` | Versal HBM: `clk_wizard` `clk_gen_hbm`; DDR4 IPs for u200/u250/u280 |
 | `network_infrastructure.tcl` | `cr_shell` if `EN_NET` | VIOs, `cmac_usplus_axis_0` (per device/QSFP; needs CMAC license), CC/FIFO/slices for RDMA/TCP, HLS IPs `rocev2_ip` 0.82 (RDMA), `toe_ip` 1.6 + `hash_table_ip` 1.0 (TCP), `ethernet_frame_padding_512_ip` |
 | `user_infrastructure.tcl` | `cr_user` | US+: `debug_bridge_user` 3.0; Versal: BD `debug_hub_user` (`axi_dbg_hub`) |
 
@@ -332,11 +334,12 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 | `STATIC_PROBE` | `STAT_PROBE` | static cfg reg 0 ([static_slave.sv](../../../hw/hdl/static/static_slave.sv)) -> `probe_stat` |
 | `SHELL_PROBE`, `N_CHAN`, `N_REGIONS` | `SHELL_PROBE`, `N_CHAN`, `N_REGIONS` | shell cfg regs 0-2 ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)) -> `probe_shell`, `n_fpga_chan`, `n_fpga_reg` |
 | `EN_AVX`, `EN_WB`, `TLBS_*`, `TLBL_*` | `AVX_FLOW`, `WB_FLOW`, TLB orders/assoc/page shift | `ctrl_cnfg` -> `en_avx`, `en_wb`, `stlb_meta`, `ltlb_meta` |
-| `EN_STRM`, `EN_MEM`, `N_STRM_AXI`, `N_CARD_AXI`, `HBM_IMPL=block` | `STRM_FLOW`, `MEM_FLOW`, ..., `BLOCK_MEM_IMPL_EN` | `mem_cnfg` -> `en_strm`, `en_mem`, `n_host_axi`, `n_card_axi`, `en_block_mem` |
+| `EN_STRM`, `EN_MEM`, `CARD_MEM`, `N_STRM_AXI`, `N_CARD_AXI`, `HBM_IMPL=block`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `STRM_FLOW`, `HBM_FLOW`, `DDR_FLOW`, ..., `BLOCK_MEM_IMPL_EN`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `mem_cnfg` -> `en_strm`, `en_mem` (HBM or DDR bit), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` (+ chunk counts) |
+| `MEM_START` | `MEM_START` | shell cfg reg 11 `MEM_START_REG` -> `mem_start` |
 | `EN_PR`, `EN_SHELL_PBLOCK`, `EOS_TIME` | `PR_FLOW`, `SHELL_PBLOCK_EN`, `RECONFIG_EOS_TIME` | `pr_cnfg`, `shell_pblock_cnfg` -> `en_pr`, `en_shell_pblock` (driver writes `reconfig_eost` from its `eost` module param) |
 | `EN_RDMA`/`EN_TCP`, `QSFP` | `RDMA_FLOW`, `TCP_FLOW`, `QSFP` | `rdma_cnfg`/`tcp_cnfg` -> `en_rdma`, `en_tcp`, `qsfp` (IP/MAC come from driver module params) |
 
-- `N_STRM_AXI` and `N_CARD_AXI` are each 6-bit fields (`N_STRM_AXI_MASK` 0xfc, `N_CARD_AXI_MASK` 0x3f00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
+- `N_STRM_AXI` and `N_CARD_AXI` are each 6-bit fields (`N_STRM_AXI_MASK` 0x1f8, `N_CARD_AXI_MASK` 0x7e00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
 - Not discoverable (compile-time only): `PMTU_BYTES`, `N_OUTSTANDING`, `STRIPE_FRAG_SIZE`, clocks. Driver-side limits to keep in sync: `QDMA_N_ACTIVE_QUEUES >= 3*N_OUTSTANDING` and `MAX_N_REGIONS` in [coyote_defs.h](../../../driver/include/coyote_defs.h).
 - Everything is visible through sysfs (`/sys/kernel/coyote_sysfs_0/cyt_attr_cnfg`); `dmesg` prints the parsed values and `probe returning 0` on success.
 - **Driver build** ([driver/Makefile](../../../driver/Makefile)): `make TARGET_PLATFORM=ultrascale_plus|versal` (default `ultrascale_plus`) -> `build/coyote_driver.ko`; selects `pci_xdma.o` + `-DPLATFORM_ULTRASCALE_PLUS` or `pci_qdma.o` + `-DPLATFORM_VERSAL`. Must be built on the target host (kernel headers via `KERNELDIR`). Insert: `insmod coyote_driver.ko [ip_addr=.. mac_addr=.. eost=<cycles> en_hmm=<bool>]` (`eost` default 1000000; `en_hmm` legacy/deprecated, see [driver/src/coyote_driver.c](../../../driver/src/coyote_driver.c)).

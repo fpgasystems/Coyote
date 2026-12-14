@@ -146,13 +146,14 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 1 (0x08) | `N_CHAN_REG` | R | `N_CHAN` | `n_chan` -> `n_fpga_chan` |
 | 2 (0x10) | `N_REGIONS_REG` | R | `N_REGIONS` | `n_regions` -> `n_fpga_reg` |
 | 3 (0x18) | `CTRL_CNFG_REG` | R | [0] `AVX_FLOW`, [1] BPSS(=1), [2] TLBF(=0), [3] `WB_FLOW`, [7:4] `TLB_S_ORDER`, [11:8] `N_S_ASSOC`, [15:12] `TLB_L_ORDER`, [19:16] `N_L_ASSOC`, [25:20] `PG_S_BITS`, [31:26] `PG_L_BITS` | `ctrl_cnfg`; masks `EN_AVX_MASK`, `TLB_*_MASK` -> `stlb_meta/ltlb_meta`, `en_avx`, `en_wb`. Also forwarded to SW (`IOCTL_READ_SHELL_CONFIG` `tmp[1]`) |
-| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `MEM_FLOW`, [7:2] `N_STRM_AXI`, [13:8] `N_CARD_AXI`, [14] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl) | `mem_cnfg` -> `en_strm`, `en_mem`, `n_host_axi`, `n_card_axi`, `en_block_mem` |
+| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_STRM_AXI`, [14:9] `N_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_strm`, `en_mem` (bit 1 or 2), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
 | 5 (0x28) | `PR_CNFG_REG` | R | `PR_FLOW` | `pr_cnfg` -> `en_pr` |
 | 6 (0x30) | `SHELL_PBLOCK_CNFG_REG` | R | `SHELL_PBLOCK_EN` | `shell_pblock_cnfg` -> `en_shell_pblock` |
 | 7 (0x38) | `RDMA_CNFG_REG` | R | [0] `RDMA_FLOW`, [1] `QSFP` | `rdma_cnfg` -> `en_rdma`, `qsfp` |
 | 8 (0x40) | `TCP_CNFG_REG` | R | [0] `TCP_FLOW`, [1] `QSFP` | `tcp_cnfg` -> `en_tcp` |
 | 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (per-vFPGA reset, to `dynamic_top.s_reset_sw`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid` and `1ULL << (32 + vfid)`) |
 | 10 (0x50) | `CTRL_DP_REG_CLR` | W1C | clears bits of reg 9 | `reconfig_dcpl_app_clr` (`reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`) |
+| 11 (0x58) | `MEM_START_REG` | R | `MEM_START`: first card-memory address the driver hands out (64 bit) | `mem_start` -> `bd_data->mem_start` |
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
 | 34 (0x110) | `TCP_OFFS_REG` | RW | DDR/HBM offset for TCP buffers -> `m_ddr_offset_addr_tcp` | `tcp_offs` |
@@ -297,8 +298,8 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | Per-region crossbar | `dyn_crossbar_<i>` `axi_crossbar` IP; `M0k_A00_ADDR_WIDTH=16` only sizes the decoded region, it does **not** remap or mask: [template](../../../hw/templates/ultrascale_plus/dynamic_xbar_tmplt.txt) passes `araddr/awaddr` through unmasked, so slaves see the full BAR offset (e.g. `0x12_0000+offs` for region 0 user CSRs) and must decode only low bits | SmartConnect BD `dyn_crossbar_<i>`; template masks every output address with `& 64'hFFFF`, so slaves see offsets from 0 |
 | `axi_main` source | XDMA bypass AXI | CPM bridge; interrupts via `qdma_interrupt_wrapper`; QDMA queues > `3*N_OUTSTANDING` constraint |
 | Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead |
-| HBM | `design_hbm` BD (+RAMA IP striping); `hclk` from the HBM reference pins via `IBUFDS`, `hresetn = lckresetn`, `hclk`/`hresetn`/`dclk` into `design_hbm` | `clk_gen_hbm` + per-channel `hbm_cc_dwc` (dwc 512->256 + CDC) + `design_hbm` NoC; `BLOCK_MEM_IMPL_EN` in `MEM_CNFG_REG[14]` |
-| Driver constants | `N_MEM_BLOCKS=1`, `MEM_START=256 MB` | `N_MEM_BLOCKS=64`, `MEM_START=256 GB` (`PLATFORM_VERSAL` in `coyote_defs.h`) |
+| HBM | `design_hbm` BD (+RAMA IP striping); `hclk` from the HBM reference pins via `IBUFDS`, `hresetn = lckresetn`, `hclk`/`hresetn`/`dclk` into `design_hbm` | `clk_gen_hbm` + per-channel `hbm_cc_dwc` (dwc 512->256 + CDC) + `design_hbm` NoC; `BLOCK_MEM_IMPL_EN` in `MEM_CNFG_REG[15]` |
+| Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 4 GiB from 5 TiB (CMake device block, [memory.md](../services/memory.md) section 8) |
 
 ---
 

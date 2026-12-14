@@ -307,8 +307,8 @@ BRAM cost: per TLB `N_ASSOC * 2^ORDER * 104 b` plus 2 x 1-bit RAMs per way.
 Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#ultrascale-vs-versal-summary). MMU-specific:
 
 - **`hw/hdl/mmu/*` has no platform ifdefs**; the MMU is identical. Differences are around it (host DMA behind `m_{rd,wr}_HDMA_*`, [host_dma.md](../static/host_dma.md)).
-- Card memory: US+ DDR/HBM presented as one space (`N_MEM_BLOCKS=1`, `MEM_START=256 MiB`); Versal `BLOCK_MEM_IMPL_EN` is exposed in `MEM_CNFG_REG` bit 14 (`CTRL_CNFG[15:12]` is `TLB_L_ORDER`) -> `bd_data->en_block_mem`; driver `N_MEM_BLOCKS=64`, `MEM_BLOCK_SIZE=512 MiB`, `MEM_START=256 GiB` ([memory.md](memory.md)).
-- Driver `#ifdef PLATFORM_ULTRASCALE_PLUS` / `PLATFORM_VERSAL` in [vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) (`tlb_get_user_pages`, `p2p_attach_dma_buf`): on Versal block-HBM `mem_block == -1` -> `-EINVAL`; user `mem_block` is first made vFPGA-relative (`blk = id*n_card_axi + mem_block`) and then mapped with `DIV_ROUND_CLOSEST(N_MEM_BLOCKS*(blk+1), n_regions*n_card_axi+1)-1`; on US+ `mem_block` ignored. `free_card_memory` derives block from the physical address only on Versal.
+- Card memory: US+ DDR/HBM presented as one space (`N_MEM_BLOCKS=1`, `MEM_START=256 MiB`); Versal `BLOCK_MEM_IMPL_EN` is exposed in `MEM_CNFG_REG` bit 15 (`CTRL_CNFG[15:12]` is `TLB_L_ORDER`) -> `bd_data->en_block_mem`; V80 HBM `N_MEM_BLOCKS=64` blocks of 512 MiB from `MEM_START=256 GiB`. The shell reports the layout (`MEM_START_REG`, `MEM_CNFG_REG`; [memory.md](memory.md) section 8).
+- Driver `#ifdef PLATFORM_ULTRASCALE_PLUS` / `PLATFORM_VERSAL` in [vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) (`tlb_get_user_pages`, `p2p_attach_dma_buf`): on Versal block-HBM `mem_block == -1` -> `-EINVAL`; user `mem_block` is first made vFPGA-relative (`blk = id*n_card_axi + mem_block`) and then mapped with `DIV_ROUND_CLOSEST(n_mem_blocks*(blk+1), n_regions*n_card_axi+1)-1`; on US+ `mem_block` ignored. `free_card_memory` derives the block from the physical address (always 0 on US+).
 
 ## Gotchas / invariants
 
