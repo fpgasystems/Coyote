@@ -76,6 +76,9 @@ set cfg(n_reg)                  ${N_REGIONS}
 set cfg(en_strm)                ${EN_STRM}
 set cfg(en_mem)                 ${EN_MEM}
 set cfg(mem_offset)             ${MEM_OFFSET}
+set cfg(mem_start)              ${MEM_START}
+set cfg(n_mem_blocks)           ${N_MEM_BLOCKS}
+set cfg(mem_block_bits)         ${MEM_BLOCK_BITS}
 set cfg(ddr_size)               ${DDR_SIZE}
 set cfg(hbm_size)               ${HBM_SIZE}
 set cfg(mc_size)                ${MC_SIZE}

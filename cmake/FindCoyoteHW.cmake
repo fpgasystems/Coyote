@@ -408,6 +408,8 @@ macro(validation_checks_hw)
         ## the addresses start from 0x4000000000, so keep track of the variable using MEM_OFFSET
         ## When using Coyote's stripe module (axi_stripe), it's necessary to know the memory size
         ## per channel (memory controller), stored in the variable MC_SIZE
+        ## The driver allocates card memory in N_MEM_BLOCKS blocks of 2^MEM_BLOCK_BITS bytes from MEM_START;
+        ## the shell reports these values in MEM_START_REG and MEM_CNFG_REG (shell_slave.sv)
         ##
         
         # u55c
@@ -428,6 +430,11 @@ macro(validation_checks_hw)
             set(MC_SIZE 29)
             set(N_STRIPE_CHAN 32)
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # u200
         elseif(FDEV_NAME STREQUAL "u200")
@@ -447,6 +454,11 @@ macro(validation_checks_hw)
             set(MC_SIZE ${DDR_SIZE}) 
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # u250
         elseif(FDEV_NAME STREQUAL "u250")
@@ -466,6 +478,11 @@ macro(validation_checks_hw)
             set(MC_SIZE ${DDR_SIZE}) 
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # u280
         elseif(FDEV_NAME STREQUAL "u280")
@@ -485,6 +502,11 @@ macro(validation_checks_hw)
             set(MC_SIZE ${DDR_SIZE}) 
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # v80
         elseif(FDEV_NAME STREQUAL "v80")
@@ -505,10 +527,16 @@ macro(validation_checks_hw)
                 set(MC_SIZE ${DDR_SIZE})
                 set(N_STRIPE_CHAN ${N_DDR_CHAN})
                 set(MEM_OFFSET 5497558138880) # 0x50000000000
+                set(MEM_START ${MEM_OFFSET})
+                set(N_MEM_BLOCKS ${N_DDR_CHAN})
+                set(MEM_BLOCK_BITS ${DDR_SIZE})
             else()
                 set(MC_SIZE 30)
                 set(N_STRIPE_CHAN 32)
                 set(MEM_OFFSET 274877906944) # 0x4000000000 ~ 256 GiB
+                set(MEM_START ${MEM_OFFSET})
+                set(N_MEM_BLOCKS 64) # 32 PCs x 2 ports
+                set(MEM_BLOCK_BITS 29) # 512 MiB per port
             endif()
 
             if (BUILD_SHELL OR BUILD_APP) 

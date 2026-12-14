@@ -264,6 +264,10 @@ extern bool en_hmm;
 #define N_CARD_AXI_SHIFT 0x9
 #define EN_BLOCK_MEM_MASK 0x8000
 #define EN_BLOCK_MEM_SHIFT 0xf
+#define N_MEM_BLOCKS_MASK 0xff00000000
+#define N_MEM_BLOCKS_SHIFT 0x20
+#define MEM_BLOCK_BITS_MASK 0x3f0000000000
+#define MEM_BLOCK_BITS_SHIFT 0x28
 #define EN_PR_MASK 0x1
 #define EN_PR_SHIFT 0x0
 #define EN_SHELL_PBLOCK_MASK 0x1
@@ -334,33 +338,6 @@ extern bool en_hmm;
 #define MAX_N_MAP_HUGE_PAGES 256
 #define MAX_N_REGIONS 16
 #define BUFF_NEEDS_EXP_SYNC_RET_CODE 99
-
-// Card memory constants
-// On UltraScale+ devices, support up to 1024 * 1024 chunks of 4 KB
-// accross the entire memory; i.e. 4 GB for regular and 4 GB for huge pages
-// If more needed, change value and recompile driver. On UltraScale+ devices,
-// there is no fine-grained control over the memory bank to which a buffer is
-// allocated; that is N_MEM_BLOCKS is equal to 1
-#ifdef PLATFORM_ULTRASCALE_PLUS
-    #define N_MEM_BLOCKS 1
-    #define MEM_BLOCK_SIZE 0    // doesn't matter; effectively unused in this case but needed to compile
-    #define MEM_START (256UL * 1024UL * 1024UL)
-    #define N_SMALL_CHUNKS (1024UL * 1024UL)
-    #define N_LARGE_CHUNKS (1024UL * 1024UL)
-#endif
-
-// On Versal devices, users have fine-grained control over the HBM bank 
-// to which a buffer is allocated; therefore N_SMALL_CHUNKS and N_LARGE_CHUNKS
-// is per HBM pseudo-channel (PC). Currently, half of one PC port (256 MB) is allocated to
-// regular pages and the other half of the PC port is allocated to huge pages.
-// However, N_SMALL_CHUNKS and N_LARGE_CHUNKS can be changed as needed.
-#ifdef PLATFORM_VERSAL
-    #define N_MEM_BLOCKS 64                                 // 32 PCs with 2 ports each
-    #define MEM_BLOCK_SIZE (512UL * 1024UL * 1024UL)        // 512 MB per port per PC
-    #define MEM_START (256UL * 1024UL * 1024UL * 1024UL)
-    #define N_SMALL_CHUNKS (64UL * 1024UL)
-    #define N_LARGE_CHUNKS (64UL * 1024UL)
-#endif
 
 // Reconfiguration constants
 #define RECONFIG_THRESHOLD 32
@@ -560,7 +537,8 @@ struct cyt_shell_cnfg_regs {
     uint64_t tcp_cnfg; 
     uint64_t reconfig_dcpl_app_set;
     uint64_t reconfig_dcpl_app_clr;
-    uint64_t reserved_0[21];
+    uint64_t mem_start;
+    uint64_t reserved_0[20];
     uint64_t net_ip;
     uint64_t net_mac; 
     uint64_t tcp_offs; 
@@ -1171,6 +1149,11 @@ struct bus_driver_data {
     int n_host_axi;                         /* Number of host AXI interfaces */
     int n_card_axi;                         /* Number of card AXI interfaces */
     int en_block_mem;                       /* Versal only: HBM block implementation enabled */
+    int n_mem_blocks;                       /* Card memory: number of blocks */
+    uint64_t mem_block_size;                /* Card memory: block size [B] */
+    uint64_t mem_start;                     /* Card memory: first physical address handed out */
+    uint64_t n_small_chunks;                /* Card memory: 4 KiB chunks for regular pages, per block */
+    uint64_t n_large_chunks;                /* Card memory: 4 KiB chunks for huge pages, per block */
     int en_pr;                              /* vFPGA partial reconfiguration is enabled */
     int en_shell_pblock;                    /* Shell dynamic reconfiguration is enabled */
     int en_rdma;                            /* Shell is built with RDMA support */

@@ -123,6 +123,8 @@ localparam integer TCP_CNFG_REG           = 8;
 // 9, 10 (W1S|W1C|R) : Datapath control set/clear
 localparam integer CTRL_DP_REG_SET        = 9;
 localparam integer CTRL_DP_REG_CLR        = 10;
+// 11 (RO) : Card memory start address
+localparam integer MEM_START_REG          = 11;
 // NETWORK 
 // 32 (RW) : IP address
 localparam integer NET_IPADDR_REG         = 32;
@@ -278,6 +280,8 @@ always_ff @(posedge aclk) begin
           axi_rdata[8:3] <= N_STRM_AXI;
           axi_rdata[14:9] <= N_CARD_AXI;
           axi_rdata[15] <= BLOCK_MEM_IMPL_EN;
+          axi_rdata[39:32] <= N_MEM_BLOCKS;
+          axi_rdata[45:40] <= MEM_BLOCK_BITS;
         end
         PR_CNFG_REG: // PR config
           axi_rdata <= PR_FLOW;
@@ -291,6 +295,8 @@ always_ff @(posedge aclk) begin
           axi_rdata[0] <= TCP_FLOW;
           axi_rdata[1] <= QSFP;
         end
+        MEM_START_REG: // Card memory start address
+          axi_rdata <= MEM_START;
 
 `ifdef EN_RDMA
         RDMA_OFFS_REG: // Offset

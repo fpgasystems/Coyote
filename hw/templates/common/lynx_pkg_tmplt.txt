@@ -372,6 +372,9 @@ package lynxTypes;
     localparam integer PMTU_TCP = {{ cnfg.pmtu_tcp }};
     
     localparam longint MEM_OFFSET = 64'd{{ cnfg.mem_offset }};
+    localparam longint MEM_START = 64'd{{ cnfg.mem_start }};
+    localparam integer N_MEM_BLOCKS = {{ cnfg.n_mem_blocks }};
+    localparam integer MEM_BLOCK_BITS = {{ cnfg.mem_block_bits }};
     localparam integer DDR_SIZE = {{ cnfg.ddr_size }};
     localparam integer HBM_SIZE = {{ cnfg.hbm_size }};
     localparam integer MC_SIZE = {{ cnfg.mc_size }};
