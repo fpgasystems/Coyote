@@ -177,6 +177,8 @@ identfied by the `mem_block` paramter, which can take a value between 0 and N_CA
     // NOTE: In "block" mode, the .dest MUST match the mem_block where the buffer is allocated. If it does not match, the transfer will stall.
     coyote::localSg sg = { .addr = mem, .len = 4096, .stream = coyote::STRM_CARD, .dest = 2 };
 
+Independently of the HBM implementation (which sets how HBM_NMUs connect to the HBM channels through the NoC), `HBM_ADDR_MAP` sets the address map of the HBM memory controller, i.e. how an address within a pseudo-channel is split into row, bank, stack ID (SID) and column. By default (`auto`), "unified" uses Vivado's predefined `ROW_BANK_COLUMN_BGO` map and "block" uses Coyote's user-defined map (`1BG-15RA-1SID-2BA-5CA-1BG`). `-DHBM_ADDR_MAP=row_bank_column_bgo` or `-DHBM_ADDR_MAP=coyote_block` selects one of the two maps for either implementation; this changes the stride at which small strided accesses conflict.
+
 .. tip:: The "unified" implementation matches the `Uniform Random` and the block implementation matches the `Point-to-Point` memory mapping. More details can be found in `AMD docs on NoC tuning. <https://docs.amd.com/r/en-US/pg313-network-on-chip/Routing-Use-Cases-and-HBM-Subsystems>`_
 
 
@@ -194,6 +196,7 @@ data is delivered to the vFPGA at the correct clock frequency, increasing design
 On the V80, Coyote has been tested up to 32 HBM_NMUs. More channels can be used by reducing the 
 clock frequencies (`SCLK_F`, `ACLK_F`, `HCLK_F`), tuning number of outstanding transaction (`N_OUTSTANDING`) and packetization size (`PMTU_CARD`), which affect data FIFO depths, 
 and/or disabling the shell floorplan (see section on tuning clock frequency and timing closure below).
+Designs with many HBM_NMUs can also try other implementation directives per step (see the note on `BUILD_OPT` below).
 
 Dynamic reconfiguration
 ------------------------------------------
@@ -244,7 +247,7 @@ Specifically, on the V80, one can configure:
     cmake -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DSCLK_F=350 -DACLK_F=350 -DBUILD_OPT=1 ../
     make project && make bitgen
 
-.. attention::  When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. `Auto_*` directives) are no longer supported. Instead Coyote defaults to `AggressiveExplore` for placement. In case of timing closure issues, please refer to Vivado documentation for other placement directives to try and modify `scripts/impl/pnr_shell.tcl.in` accordingly. If `AggressiveExplore` fails with an internal placer error (Place 30-8497, seen on Vivado 2025.1), the flow automatically retries with `Explore`.
+.. attention::  When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. `Auto_*` directives) are no longer supported. Instead Coyote defaults to `AggressiveExplore` for placement. If `AggressiveExplore` fails with an internal placer error (Place 30-8497, seen on Vivado 2025.1), the flow automatically retries with `Explore`. In case of timing closure issues, other directives can be set per step without editing the scripts, e.g. `-DPLACE_DIRECTIVE=Explore` (also `OPT_DIRECTIVE`, `PLACE_PHYS_OPT_DIRECTIVE`, `ROUTE_DIRECTIVE`, `ROUTE_PHYS_OPT_DIRECTIVE`); see the Vivado documentation for valid directives. Placer subdirectives (e.g. `GPlace.ForceSpreading.high` to spread logic) can be passed as a `;`-separated list with `PLACE_SUBDIRECTIVE`, which requires `PLACE_DIRECTIVE`. For example, the placement used for congested many-NMU designs: `-DBUILD_OPT=1 -DPLACE_DIRECTIVE=AggressiveExplore -DPLACE_SUBDIRECTIVE="Floorplan.ExtraTimingUpdate;GPlace.ForceSpreading.high;GPlace.ExtraTimingUpdate;DPlace.ReducePinDensity.high;DPlace.ExtraTimingOpt.high;DPlace.ExtraTimingUpdate"`.
     
 .. tip:: In most cases, the shell and static layers should use the same clock frequency, as the bottleneck is typically on the lowest frequency path (unless there is data compression). As such, there is rarely advantages in setting one clock frequency higher than the other; in fact, it can lead to timing closure issues. 
 

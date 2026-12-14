@@ -82,7 +82,7 @@ Exactly one of `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` must be 1 (`NN != 1`
 
 Notes:
 - Static checkpoint rule: shell reconfiguration only works if current and new shell were linked against the **same** static checkpoint (PnR is non-deterministic). A static-flow build is therefore only interchangeable with itself ([examples/05_reconfigure_shell/README.md](../../../examples/05_reconfigure_shell/README.md)). See [../static/static_top.md](../static/static_top.md).
-- **App flow** (`validation_checks_hw()` else-branch): `include("${SHELL_PATH}/export.cmake")` re-imports most shell parameters (FDEV_NAME, FPGA_PART/ARCH, N_REGIONS, clocks, EN_*, COMP_CORES, BUILD_OPT, FPLAN_PATH, STATIC_PATH, HLS_CLOCK_UNCERTAINTY, ...) with plain `set()`, which **silently overrides** any `-D` or CMakeLists value for those variables in the app build (including `COMP_CORES`, `BUILD_OPT`, `FPLAN_PATH`). Not exported (so they take the app build's own value/cache default): `N_CONFIG` (chosen by the app build), `DATA_DEST_BITS`, `VADDR_BITS`, `N_RDMA_CHAN`, `TCP_STACK_EN`/`ROCE_STACK_EN`, `NR_CC`, `SIM_*`, `EN_XTERM` - keep the first two at their shell values or the app's `lynx_pkg` will not match the shell. Consumes `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` (written by `flow_dyn` of the original shell build when `EN_PR=1`). Coyote v2 paper (arXiv:2504.21538, Fig. 7b): app flow cuts build time by ~15-20% vs shell flow on a U250.
+- **App flow** (`validation_checks_hw()` else-branch): `include("${SHELL_PATH}/export.cmake")` re-imports most shell parameters (FDEV_NAME, FPGA_PART/ARCH, N_REGIONS, clocks, EN_*, COMP_CORES, BUILD_OPT, FPLAN_PATH, STATIC_PATH, HLS_CLOCK_UNCERTAINTY, ...) with plain `set()`, which **silently overrides** any `-D` or CMakeLists value for those variables in the app build (including `COMP_CORES`, `BUILD_OPT`, `FPLAN_PATH`). Exception: the `*_DIRECTIVE` variables and `PLACE_SUBDIRECTIVE`, where a non-empty app value wins (§4.4). Not exported (so they take the app build's own value/cache default): `N_CONFIG` (chosen by the app build), `DATA_DEST_BITS`, `VADDR_BITS`, `N_RDMA_CHAN`, `TCP_STACK_EN`/`ROCE_STACK_EN`, `NR_CC`, `SIM_*`, `EN_XTERM` - keep the first two at their shell values or the app's `lynx_pkg` will not match the shell. Consumes `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` (written by `flow_dyn` of the original shell build when `EN_PR=1`). Coyote v2 paper (arXiv:2504.21538, Fig. 7b): app flow cuts build time by ~15-20% vs shell flow on a U250.
 - **Multiple configs (`N_CONFIG` > 1, needs `EN_PR=1`):** config 0 is placed/routed with the shell and then the shell is locked (`lock_design -level routing`); configs 1..N-1 are PnR'd on the locked shell (fast). Put the most complex app in config 0 (thesis §3.3.5).
 
 ### Flow per target (what each stage runs)
@@ -122,6 +122,8 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
+| `HBM_ADDR_MAP` | `auto` (`unified` → `row_bank_column_bgo`, `block` → `coyote_block`) | `auto` / `coyote_block` (Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG`) / `row_bank_column_bgo` (Vivado's `ROW_BANK_COLUMN_BGO`) | The HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology), for both implementations (`cr_hbm.tcl`); the positions of `SID` and `RA0` set the stride at which small strided accesses start to conflict ([memory.md](../services/memory.md#52-versal-hbm-v80---cr_hbmtcl)) | Versal only; a non-`auto` value elsewhere is fatal |
+| `EN_MEM_STRIPE` | *derived* (§4.2) | unset, or `0`; `1` only where the derived value is already 1 (fatal otherwise) | Coyote striping (`axi_stripe`); a user value overrides the derived one, e.g. `0` for Versal `unified` HBM without striping. Stays in the CMake cache: clear with `-UEN_MEM_STRIPE` | Forcing `1` elsewhere (one memory channel, `block` HBM, US+ HBM) would send fragments outside the reachable memory |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
 | `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
@@ -148,7 +150,9 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `HLS_CLOCK_UNCERTAINTY` | 27 | % | HLS clock uncertainty for user HLS kernels | |
 | `STATIC_PROBE`, `SHELL_PROBE` | 1044942 | 32-bit ID | Magic values read by driver (`probe`) | Use a unique `SHELL_PROBE` to tell shells apart (validation prints a hint if equal) |
 | `COMP_CORES` | 8 | | `launch_runs -jobs N` for synthesis only (PnR is mostly single-threaded) | |
-| `BUILD_OPT` | 0 | 0/1 | PnR directives: `opt_design Explore`, `place_design Auto_1` (Versal >= 2024.2: `AggressiveExplore`), `phys_opt AggressiveExplore`, `route AggressiveExplore`, post-route phys_opt. Much longer | |
+| `BUILD_OPT` | 0 | 0/1 | PnR directives: `opt_design Explore`, `place_design Auto_1` (Versal >= 2024.2: `AggressiveExplore`), `phys_opt AggressiveExplore`, `route AggressiveExplore`, post-route phys_opt. Much longer | Per-step overrides: §4.4 |
+| `OPT_DIRECTIVE`, `PLACE_DIRECTIVE`, `PLACE_PHYS_OPT_DIRECTIVE`, `ROUTE_DIRECTIVE`, `ROUTE_PHYS_OPT_DIRECTIVE` | `""` (unset) | any Vivado directive name, passed through unchecked | `-directive <value>` for one P&R step, overriding `BUILD_OPT` for that step (§4.4) | |
+| `PLACE_SUBDIRECTIVE` | `""` (unset) | CMake list of `<Floorplan\|GPlace\|DPlace>.<name>[.<low\|med\|high>]` (`;`-separated), passed through unchecked | `place_design -directive $PLACE_DIRECTIVE -subdirective {<list>}`; rendered as a space-separated Tcl list in `cfg(place_subdirective)` (§4.4) | Versal only; requires `PLACE_DIRECTIVE` |
 | `STATIC_PATH` | `<CYT_DIR>/hw/checkpoints` | dir | Where `static_routed_locked_*.dcp` (shell flow) / `static_synthed_*` (Versal PR) live | |
 | `SHELL_PATH` | `"0"` | build dir of a finished shell | App flow input (`export.cmake`, `checkpoints/shell_routed_locked.dcp`) | App flow only |
 | `TLBS_S/A/BITS` | 10 / 4 / 12 | | Small-page TLB: 2^S sets, associativity, page order (4 KiB) | Driver asserts page_shift == `PAGE_SHIFT` |
@@ -168,7 +172,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944) |
 | `AV_DDR`/`AV_HBM` | `DDR_DEV`={u200,u250}; `HBM_DEV`={u55c,u280,v80} |
 | `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; DDR device -> `EN_DCARD`, HBM device -> `EN_HCARD` |
-| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal with `HBM_IMPL=unified` |
+| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal with `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
 | `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_STRM + EN_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
 | `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
@@ -182,10 +186,31 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
+- User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
+- `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
+
+### 4.4 Implementation directives
+
+Every P&R script ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in), [flow_dyn_ultrascale_plus.tcl.in](../../../scripts/dyn/flow_dyn_ultrascale_plus.tcl.in), [flow_dyn_versal.tcl.in](../../../scripts/dyn/flow_dyn_versal.tcl.in), [flow_app.tcl.in](../../../scripts/dyn/flow_app.tcl.in)) wraps each of its five steps in an `if`/`elseif`/`else` on `cfg(<step>_directive)` and `cfg(build_opt)`. Per step, the first branch that applies wins:
+
+| # | Rule | Arguments |
+|---|---|---|
+| 1 | The step's variable is set (`OPT_DIRECTIVE`, `PLACE_DIRECTIVE`, `PLACE_PHYS_OPT_DIRECTIVE`, `ROUTE_DIRECTIVE`, `ROUTE_PHYS_OPT_DIRECTIVE`) | `-directive <value>`; place: plus `-subdirective <list>` if `PLACE_SUBDIRECTIVE` is set |
+| 2 | `BUILD_OPT=1` | the script's `BUILD_OPT` branch (`opt_design Explore`; place `Auto_1`, Versal >= 2024.2 (`pnr_shell`, `flow_dyn_versal`, `flow_app`) `AggressiveExplore` (retried with `Explore` on failure); both `phys_opt_design` and `route_design` `AggressiveExplore`) |
+| 3 | otherwise | the plain command; the post-route `phys_opt_design` is skipped |
+
+- So `BUILD_OPT=1` can be mixed with one custom step, and a set `ROUTE_PHYS_OPT_DIRECTIVE` enables the post-route `phys_opt_design` with `BUILD_OPT=0` (`-DROUTE_PHYS_OPT_DIRECTIVE=Default` gives a plain one).
+- Values are not validated in CMake (valid names differ per Vivado version and architecture); a wrong name fails in Vivado at that step.
+- Congested designs (e.g. many HBM channels): e.g. US+ `-DBUILD_OPT=1 -DPLACE_DIRECTIVE=SSI_SpreadLogic_high -DROUTE_DIRECTIVE=AlternateCLBRouting`.
+- One `-directive` per variable. Versal `place_design` has no spreading directive; spreading is a placer subdirective, set with `PLACE_SUBDIRECTIVE` (a CMake list, so quote it on the command line). Spreading place step for congested V80 designs (many HBM NMUs): `-DBUILD_OPT=1 -DPLACE_DIRECTIVE=AggressiveExplore -DPLACE_SUBDIRECTIVE="Floorplan.ExtraTimingUpdate;GPlace.ForceSpreading.high;GPlace.ExtraTimingUpdate;DPlace.ReducePinDensity.high;DPlace.ExtraTimingOpt.high;DPlace.ExtraTimingUpdate"`.
+- `-subdirective` is Versal-only (US+ parts fail with `Vivado_Tcl 4-2310`). Vivado accepts it without `-directive`; CMake still requires `PLACE_DIRECTIVE` (`Default` = the plain placer) so each script needs one extra branch only. `flow_dyn_ultrascale_plus` has no subdirective branch.
+- Vivado-version workarounds ([known_issues.md](../known_issues.md)): a set `OPT_DIRECTIVE` replaces the split `opt_design` of BLD-14; a set `PLACE_DIRECTIVE` keeps the `-psip_options` of BLD-13 but has no `Explore` retry.
+- App flow: `export.cmake` sets a directive from the shell only if the app build left it empty, so `-D<STEP>_DIRECTIVE=...` (and `-DPLACE_SUBDIRECTIVE=...`) on the app build wins (unlike other exported parameters); an app build cannot clear a directive the shell set.
 
 ## 5. Code generation (templates)
 

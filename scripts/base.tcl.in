@@ -82,6 +82,7 @@ set cfg(mc_size)                ${MC_SIZE}
 set cfg(n_mem_chan)             ${N_MEM_CHAN}
 set cfg(hbm_split)              ${HBM_SPLIT}
 set cfg(hbm_impl)               ${HBM_IMPL}
+set cfg(hbm_addr_map)           ${HBM_ADDR_MAP}
 set cfg(en_mem_stripe)          ${EN_MEM_STRIPE}
 set cfg(n_ddr_chan)             ${N_DDR_CHAN}
 set cfg(n_stripe_chan)          ${N_STRIPE_CHAN}
@@ -111,6 +112,12 @@ set cfg(pmtu_tcp)               ${PMTU_TCP}
 set cfg(tcp_rx_queue_bytes)     ${TCP_RX_QUEUE_BYTES}
 set cfg(cores)                  ${COMP_CORES}
 set cfg(build_opt)              ${BUILD_OPT}
+set cfg(opt_directive)          "${OPT_DIRECTIVE}"
+set cfg(place_directive)        "${PLACE_DIRECTIVE}"
+set cfg(place_subdirective)     "${PLACE_SUBDIRECTIVE_TCL}"
+set cfg(place_phys_opt_directive) "${PLACE_PHYS_OPT_DIRECTIVE}"
+set cfg(route_directive)        "${ROUTE_DIRECTIVE}"
+set cfg(route_phys_opt_directive) "${ROUTE_PHYS_OPT_DIRECTIVE}"
 set cfg(stat_probe)             ${STATIC_PROBE}
 set cfg(shell_probe)            ${SHELL_PROBE}
 set cfg(en_nclk)                ${EN_NCLK}

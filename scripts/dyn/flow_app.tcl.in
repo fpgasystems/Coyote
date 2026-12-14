@@ -64,8 +64,10 @@ for {set i 0}  {$i < $cfg(n_config)} {incr i} {
 
     # Compilation
     # On UltraScale+, the BUFG optimisation of Vivado 2025.2 can crash when it follows sweep in the same opt_design call (see docs/agents/known_issues.md, BLD-14)
-    # Hence, opt_design is split into two calls, which run the same phases as the Explore directive
-    if {$cfg(fpga_arch) eq "ultrascale_plus" && [string match "2025.2*" [version -short]]} {
+    # Hence, unless OPT_DIRECTIVE is set, opt_design is split into two calls, which run the same phases as the Explore directive
+    if {$cfg(opt_directive) ne ""} {
+        opt_design -directive $cfg(opt_directive)
+    } elseif {$cfg(fpga_arch) eq "ultrascale_plus" && [string match "2025.2*" [version -short]]} {
         opt_design -retarget -propconst -sweep
         opt_design -bufg_opt -shift_register_opt
     } elseif {$cfg(build_opt) eq 1} {
@@ -75,27 +77,47 @@ for {set i 0}  {$i < $cfg(n_config)} {incr i} {
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
-        place_design -directive Auto_1
+    if {$cfg(place_directive) ne "" && $cfg(place_subdirective) ne ""} {
+        place_design -directive $cfg(place_directive) -subdirective $cfg(place_subdirective)
+    } elseif {$cfg(place_directive) ne ""} {
+        place_design -directive $cfg(place_directive)
+    } elseif {$cfg(build_opt) eq 1} {
+        # Auto_1 is not available on Versal devices starting with Vivado 2024.2; Coyote replaces it with AggressiveExplore (as in pnr_shell)
+        if {$cfg(fpga_arch) eq "versal" && [package vcompare [version -short] "2024.2"] >= 0} {
+            # AggressiveExplore can fail with an internal placer error (Place 30-8497, e.g. Example 1 on V80, Vivado 2025.1); retry with Explore
+            if {[catch {place_design -directive AggressiveExplore} err]} {
+                puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+                place_design -unplace
+                place_design -directive Explore
+            }
+        } else {
+            place_design -directive Auto_1
+        }
     } else {
         place_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_placed_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(place_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(place_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     } else {
         phys_opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_phys_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_directive) ne ""} {
+        route_design -directive $cfg(route_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         route_design -directive AggressiveExplore
     } else {
         route_design
     }
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(route_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     }
 
