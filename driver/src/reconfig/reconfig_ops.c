@@ -124,6 +124,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
 
                 // Reconfigure and wait until completion
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
+                uint64_t hw_start_time = ktime_get_ns();
                 ret_val = reconfigure_start(device, buff, tmp[1]);
 
                 if (ret_val || !wait_event_timeout(device->waitqueue_rcnfg, atomic_read(&device->wait_rcnfg) == FLAG_SET,
@@ -136,6 +137,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                     mutex_unlock(&device->rcnfg_lock);
                     return -ETIMEDOUT;
                 }
+                dbg_info("shell reconfiguration hardware time %llu us\n", (ktime_get_ns() - hw_start_time) / 1000);
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
 
                 // Reset end-of-start up time (active-low)
@@ -150,7 +152,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                 reconfig_buff_put(buff);
 
                 uint64_t stop_time = ktime_get_ns();
-                dbg_info("shell reconfiguration time %llu ms\n", (stop_time - start_time) / (1000 * 1000));
+                dbg_info("shell reconfiguration kernel time %llu ms\n", (stop_time - start_time) / (1000 * 1000));
                 
             }
             break;
@@ -202,6 +204,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
 
                 // Reconfigure and wait until completion
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
+                uint64_t hw_start_time = ktime_get_ns();
                 ret_val = reconfigure_start(device, buff, tmp[1]);
 
                 if (ret_val || !wait_event_timeout(device->waitqueue_rcnfg, atomic_read(&device->wait_rcnfg) == FLAG_SET,
@@ -213,6 +216,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                     mutex_unlock(&device->rcnfg_lock);
                     return -ETIMEDOUT;
                 }
+                dbg_info("app reconfiguration hardware time %llu us\n", (ktime_get_ns() - hw_start_time) / 1000);
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
 
                 // Couple and unlock mutex
@@ -222,7 +226,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                 reconfig_buff_put(buff);
 
                 uint64_t stop_time = ktime_get_ns();
-                dbg_info("app reconfiguration time %llu ms\n", (stop_time - start_time) / (1000 * 1000));
+                dbg_info("app reconfiguration kernel time %llu ms\n", (stop_time - start_time) / (1000 * 1000));
             }
             break;
 

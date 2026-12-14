@@ -45,7 +45,7 @@
 | Static layer | untouched (same routed-locked checkpoint required) | untouched |
 | Both on same build | US+: yes (nested DFX via `pr_subdivide`/`pr_recombine`); Versal: no, CMake `FATAL_ERROR` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `FPGA_ARCH STREQUAL "versal" AND EN_PR AND EN_SHELL_PBLOCK`; see [summary](../coyote_top.md#ultrascale-vs-versal-summary)) |
 
-Shell and app reconfiguration use the **same** hardware PR channel and the same host DMA path; only the bitstream content and decoupling differ. Typical times: ~50 ms (shell; the `dmesg` "shell reconfiguration time" spans the whole ioctl body: `shell_pci_remove`, PR, reset, `shell_pci_init`, [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c), `case IOCTL_RECONFIGURE_SHELL`, not just the PR transfer), ~850 ms end-to-end including reading the bitstream and kernel buffer setup (example 5).
+Shell and app reconfiguration use the **same** hardware PR channel and the same host DMA path; only the bitstream content and decoupling differ. Typical times: ~50 ms (shell; the `dmesg` "shell reconfiguration kernel time" spans the whole ioctl body: `shell_pci_remove`, PR, reset, `shell_pci_init`, [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c), `case IOCTL_RECONFIGURE_SHELL`, not just the PR transfer), ~850 ms end-to-end including reading the bitstream and kernel buffer setup (example 5). The `dmesg` "shell/app reconfiguration hardware time" (µs) covers only the PR transfer, from `reconfigure_start` to the EOS IRQ; on US+ it includes the `eos_time` wait (section 2.1).
 
 ## 2. Hardware data path
 
