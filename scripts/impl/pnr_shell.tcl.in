@@ -43,8 +43,10 @@ puts "[color $clr_flow "**"]"
 open_checkpoint "$dcp_dir/shell_linked.dcp"
 
 # On UltraScale+, the BUFG optimisation of Vivado 2025.2 can crash when it follows sweep in the same opt_design call (see docs/agents/known_issues.md, BLD-14)
-# Hence, opt_design is split into two calls, which run the same phases as the Explore directive
-if {$cfg(fpga_arch) eq "ultrascale_plus" && [string match "2025.2*" [version -short]]} {
+# Hence, unless OPT_DIRECTIVE is set, opt_design is split into two calls, which run the same phases as the Explore directive
+if {$cfg(opt_directive) ne ""} {
+    opt_design -directive $cfg(opt_directive)
+} elseif {$cfg(fpga_arch) eq "ultrascale_plus" && [string match "2025.2*" [version -short]]} {
     opt_design -retarget -propconst -sweep
     opt_design -bufg_opt -shift_register_opt
 } elseif {$cfg(build_opt) eq 1} {
@@ -63,7 +65,11 @@ if {$cfg(fpga_arch) eq "versal" && [string match "2025.1*" [version -short]]} {
     set place_args [list -psip_options {critical_cell_opt fanout_opt very_high_fanout_opt equ_drivers_opt dsp_register_opt bram_register_opt uram_register_opt shift_register_opt retime per_slr_replication_opt shift_register_to_pipeline auto_pipeline_insertion}]
 }
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_directive) ne "" && $cfg(place_subdirective) ne ""} {
+    place_design {*}$place_args -directive $cfg(place_directive) -subdirective $cfg(place_subdirective)
+} elseif {$cfg(place_directive) ne ""} {
+    place_design {*}$place_args -directive $cfg(place_directive)
+} elseif {$cfg(build_opt) eq 1} {
     # Auto_1 is not available on Versal devices starting with Vivado 2024.2; Coyote replaces it with AggressiveExplore
     # However, AggressiveExplore may not always achieve comparable results to Auto_1.
     # Users experiencing timing issues should refer to the available subdirectives for place_design on Versal devices
@@ -89,7 +95,9 @@ write_checkpoint -force "$dcp_dir/shell_placed.dcp"
 puts "[color $clr_flow "** Shell place_design completed"]"
 puts "[color $clr_flow "**"]"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(place_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 } else {
     phys_opt_design
@@ -98,7 +106,9 @@ write_checkpoint -force "$dcp_dir/shell_phys_opted.dcp"
 puts "[color $clr_flow "** Shell phys_opt_design completed"]"
 puts "[color $clr_flow "**"]"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_directive) ne ""} {
+    route_design -directive $cfg(route_directive)
+} elseif {$cfg(build_opt) eq 1} {
     route_design -directive AggressiveExplore
 } else {
     route_design
@@ -106,7 +116,9 @@ if {$cfg(build_opt) eq 1} {
 puts "[color $clr_flow "** Shell route_design completed"]"
 puts "[color $clr_flow "**"]"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(route_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 }
 puts "[color $clr_flow "** Shell post route phys_opt_design completed"]"

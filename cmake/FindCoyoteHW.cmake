@@ -245,6 +245,15 @@ set(COMP_CORES 8 CACHE STRING "Number of compilation cores")
 # Run implementation with optimization, can help close timing but significantly longer compilation time
 set(BUILD_OPT 0 CACHE STRING "Build optimizations (significantly longer compilation times)")
 
+# Per-step Vivado directives, passed as -directive <value>; empty keeps the BUILD_OPT behaviour of the step
+# A set ROUTE_PHYS_OPT_DIRECTIVE also enables post-route phys_opt_design when BUILD_OPT=0
+set(OPT_DIRECTIVE "" CACHE STRING "opt_design directive")
+set(PLACE_DIRECTIVE "" CACHE STRING "place_design directive")
+set(PLACE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-place phys_opt_design directive")
+set(ROUTE_DIRECTIVE "" CACHE STRING "route_design directive")
+set(ROUTE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-route phys_opt_design directive")
+# place_design -subdirective list (Versal only, needs PLACE_DIRECTIVE), e.g. "GPlace.ForceSpreading.high;DPlace.ReducePinDensity.high"
+set(PLACE_SUBDIRECTIVE "" CACHE STRING "place_design subdirectives (Versal), separated by ';'")
 
 ##
 ## DESIGN CHECKPOINTS
@@ -878,6 +887,17 @@ macro(validation_checks_hw)
         endif()
 
     endif()
+
+    # place_design -subdirective is rejected on non-Versal parts (Vivado_Tcl 4-2310); rendered as a Tcl list in base.tcl
+    if(NOT PLACE_SUBDIRECTIVE STREQUAL "")
+        if(NOT FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "PLACE_SUBDIRECTIVE is only supported on Versal devices.")
+        endif()
+        if(PLACE_DIRECTIVE STREQUAL "")
+            message(FATAL_ERROR "PLACE_SUBDIRECTIVE requires PLACE_DIRECTIVE (e.g. AggressiveExplore, or Default for the plain placer).")
+        endif()
+    endif()
+    list(JOIN PLACE_SUBDIRECTIVE " " PLACE_SUBDIRECTIVE_TCL)
 
 endmacro()
 

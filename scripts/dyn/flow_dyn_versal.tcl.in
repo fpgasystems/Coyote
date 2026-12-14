@@ -112,7 +112,9 @@ write_checkpoint -force "$dcp_dir/config_0/shell_linked_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_linked.dcp"
 
 # Compilation
-if {$cfg(build_opt) eq 1} {
+if {$cfg(opt_directive) ne ""} {
+    opt_design -directive $cfg(opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     opt_design -directive Explore
 } else {
     opt_design
@@ -120,7 +122,11 @@ if {$cfg(build_opt) eq 1} {
 write_checkpoint -force "$dcp_dir/config_0/shell_opted_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_opted.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_directive) ne "" && $cfg(place_subdirective) ne ""} {
+    place_design {*}$place_args -directive $cfg(place_directive) -subdirective $cfg(place_subdirective)
+} elseif {$cfg(place_directive) ne ""} {
+    place_design {*}$place_args -directive $cfg(place_directive)
+} elseif {$cfg(build_opt) eq 1} {
     # From Vivado 2024.2, Auto_1 doesn't exist on Versal devices; instead Coyote defaults to AggressiveExplore
     # AggressiveExplore can fail with an internal placer error (Place 30-8497, e.g. Example 1 on V80, Vivado 2025.1); retry with Explore
     if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
@@ -134,7 +140,9 @@ if {$cfg(build_opt) eq 1} {
 write_checkpoint -force "$dcp_dir/config_0/shell_placed_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_placed.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(place_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 } else {
     phys_opt_design
@@ -142,13 +150,17 @@ if {$cfg(build_opt) eq 1} {
 write_checkpoint -force "$dcp_dir/config_0/shell_phys_opted_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_phys_opted.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_directive) ne ""} {
+    route_design -directive $cfg(route_directive)
+} elseif {$cfg(build_opt) eq 1} {
     route_design -directive AggressiveExplore
 } else {
     route_design
 }
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(route_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 }
 
@@ -206,14 +218,20 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     write_checkpoint -force "$dcp_dir/config_$i/shell_linked_c$i.dcp"
 
     # Compilation
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(opt_directive) ne ""} {
+        opt_design -directive $cfg(opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         opt_design -directive Explore
     } else {
         opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(place_directive) ne "" && $cfg(place_subdirective) ne ""} {
+        place_design {*}$place_args -directive $cfg(place_directive) -subdirective $cfg(place_subdirective)
+    } elseif {$cfg(place_directive) ne ""} {
+        place_design {*}$place_args -directive $cfg(place_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
             puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
             place_design -unplace
@@ -224,20 +242,26 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_placed_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(place_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(place_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     } else {
         phys_opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_phys_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_directive) ne ""} {
+        route_design -directive $cfg(route_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         route_design -directive AggressiveExplore
     } else {
         route_design
     }
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(route_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     }
 
