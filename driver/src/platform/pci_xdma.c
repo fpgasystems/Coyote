@@ -624,12 +624,8 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
         goto err_mask;
     }
 
-    // Map DMA engine registers via ioremap 
-    bd_data->dma_cnfg = ioremap(bd_data->bar_phys_addr[BAR_DMA_CONFIG], bd_data->bar_len[BAR_DMA_CONFIG]);
-    if (!bd_data->dma_cnfg) {
-        dev_err(&pdev->dev, "failed to map DMA config registers\n");
-        goto err_dma_map;
-    }
+    // DMA engine registers; the BAR is already mapped by map_bars and unmapped by unmap_bars
+    bd_data->dma_cnfg = bd_data->bar[BAR_DMA_CONFIG];
 
     // Probe and initialize XDMA engines
     ret_val = probe_engines(bd_data);
@@ -732,10 +728,8 @@ err_sysfs:
 err_read_shell_cnfg:
     remove_engines(bd_data);
 err_engines:
-    if (bd_data->dma_cnfg) { iounmap(bd_data->dma_cnfg); }
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
-err_dma_map:
 err_mask:
     unmap_bars(bd_data, pdev);
 err_map:
@@ -774,7 +768,6 @@ void pci_remove(struct pci_dev *pdev) {
     dbg_info("engines removed\n");
 
     // Unmap ioremap'd register windows
-    if (bd_data->dma_cnfg) { iounmap(bd_data->dma_cnfg); }
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
 

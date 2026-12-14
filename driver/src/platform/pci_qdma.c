@@ -833,7 +833,9 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
     // Memory map registers into the kernel space
     bd_data->stat_cnfg = ioremap(bd_data->bar_phys_addr[BAR_STAT_CONFIG] + FPGA_STAT_CNFG_OFFS, FPGA_STAT_CNFG_SIZE);
     bd_data->shell_cnfg = ioremap(bd_data->bar_phys_addr[BAR_SHELL_CONFIG] + FPGA_SHELL_CNFG_OFFS, FPGA_SHELL_CNFG_SIZE);
-    bd_data->dma_cnfg = ioremap(bd_data->bar_phys_addr[BAR_DMA_CONFIG], bd_data->bar_len[BAR_DMA_CONFIG]);
+
+    // DMA engine registers; the BAR is already mapped by map_bars and unmapped by unmap_bars
+    bd_data->dma_cnfg = bd_data->bar[BAR_DMA_CONFIG];
 
     // Set-up the QDMA queues
     ret_val = enable_queues(bd_data);
@@ -934,7 +936,6 @@ err_read_shell_cnfg:
     // iowrite32(0, bd_data->dma_cnfg + QDMA_C2H_MM_CTRL_REG);
 
 err_queues:
-    if (bd_data->dma_cnfg) { iounmap(bd_data->dma_cnfg); }
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
 err_mask:
@@ -978,7 +979,6 @@ void pci_remove(struct pci_dev *pdev) {
     // iowrite32(0, bd_data->dma_cnfg + QDMA_C2H_MM_CTRL_REG);
 
     // Unmap ioremap'd register windows
-    if (bd_data->dma_cnfg) { iounmap(bd_data->dma_cnfg); }
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
 
