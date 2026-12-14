@@ -150,24 +150,39 @@ module shell_top (
     {% endif %}
     {% endif %}
 
-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fdev == 'v80' and cnfg.en_dcard) %}
     // DDR4 0
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_act_n,
     (* io_buffer_type = "none" *) output logic[16:0]                        c0_ddr4_adr,
     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_ba,
+    {% if cnfg.fdev == 'v80' %}
+    (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_bg,
+    {% else %}
     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_bg,
+    {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_c,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_t,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cke,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cs_n,
     (* io_buffer_type = "none" *) inout  logic[71:0]                        c0_ddr4_dq,
+    {% if cnfg.fdev == 'v80' %}
+    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dqs_c,
+    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dqs_t,
+    {% else %}
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_c,
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_t,
+    {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_odt,
+    {% if cnfg.fdev == 'v80' %}
+    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dm_n,
+    {% else %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_par,
+    {% endif %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_reset_n,
     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_p,
     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_n,
+    {% endif %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
     
     // DDR4 1
     (* io_buffer_type = "none" *) output logic                              c1_ddr4_act_n,
@@ -899,7 +914,7 @@ module shell_top (
     axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_rdma), .m_axi(axi_mem[0]));
 
 {% endif %}
-{% if cnfg.en_dcard %}
+{% if cnfg.en_dcard and cnfg.fpga_arch == 'ultrascale_plus' %}
     // ================-----------------------------------------------------------------
     // DDR
     // ================-----------------------------------------------------------------
@@ -1271,6 +1286,75 @@ module shell_top (
         .aresetn(aresetn)
 	);
 {% endif %}	
+{% if cnfg.en_dcard and cnfg.fpga_arch == 'versal' %}
+    // ================-----------------------------------------------------------------
+    // DDR
+    // ================-----------------------------------------------------------------
+
+    // Each channel has its own NoC port (cr_ddr.tcl)
+    design_ddr inst_int_ddr (
+    {% for i in range(0, cnfg.n_mem_chan ) %}
+        .axi_ddr_in_{{ i }}_araddr(axi_mem[{{ i }}].araddr),
+        .axi_ddr_in_{{ i }}_arburst(axi_mem[{{ i }}].arburst),
+        .axi_ddr_in_{{ i }}_arcache(axi_mem[{{ i }}].arcache),
+        .axi_ddr_in_{{ i }}_arid(axi_mem[{{ i }}].arid),
+        .axi_ddr_in_{{ i }}_arlen(axi_mem[{{ i }}].arlen),
+        .axi_ddr_in_{{ i }}_arlock(axi_mem[{{ i }}].arlock),
+        .axi_ddr_in_{{ i }}_arprot(axi_mem[{{ i }}].arprot),
+        .axi_ddr_in_{{ i }}_arqos(axi_mem[{{ i }}].arqos),
+        .axi_ddr_in_{{ i }}_arready(axi_mem[{{ i }}].arready),
+        .axi_ddr_in_{{ i }}_arregion(axi_mem[{{ i }}].arregion),
+        .axi_ddr_in_{{ i }}_arsize(axi_mem[{{ i }}].arsize),
+        .axi_ddr_in_{{ i }}_arvalid(axi_mem[{{ i }}].arvalid),
+        .axi_ddr_in_{{ i }}_awaddr(axi_mem[{{ i }}].awaddr),
+        .axi_ddr_in_{{ i }}_awburst(axi_mem[{{ i }}].awburst),
+        .axi_ddr_in_{{ i }}_awcache(axi_mem[{{ i }}].awcache),
+        .axi_ddr_in_{{ i }}_awid(axi_mem[{{ i }}].awid),
+        .axi_ddr_in_{{ i }}_awlen(axi_mem[{{ i }}].awlen),
+        .axi_ddr_in_{{ i }}_awlock(axi_mem[{{ i }}].awlock),
+        .axi_ddr_in_{{ i }}_awprot(axi_mem[{{ i }}].awprot),
+        .axi_ddr_in_{{ i }}_awqos(axi_mem[{{ i }}].awqos),
+        .axi_ddr_in_{{ i }}_awready(axi_mem[{{ i }}].awready),
+        .axi_ddr_in_{{ i }}_awregion(axi_mem[{{ i }}].awregion),
+        .axi_ddr_in_{{ i }}_awsize(axi_mem[{{ i }}].awsize),
+        .axi_ddr_in_{{ i }}_awvalid(axi_mem[{{ i }}].awvalid),
+        .axi_ddr_in_{{ i }}_bid(axi_mem[{{ i }}].bid),
+        .axi_ddr_in_{{ i }}_bready(axi_mem[{{ i }}].bready),
+        .axi_ddr_in_{{ i }}_bresp(axi_mem[{{ i }}].bresp),
+        .axi_ddr_in_{{ i }}_bvalid(axi_mem[{{ i }}].bvalid),
+        .axi_ddr_in_{{ i }}_rdata(axi_mem[{{ i }}].rdata),
+        .axi_ddr_in_{{ i }}_rid(axi_mem[{{ i }}].rid),
+        .axi_ddr_in_{{ i }}_rlast(axi_mem[{{ i }}].rlast),
+        .axi_ddr_in_{{ i }}_rready(axi_mem[{{ i }}].rready),
+        .axi_ddr_in_{{ i }}_rresp(axi_mem[{{ i }}].rresp),
+        .axi_ddr_in_{{ i }}_rvalid(axi_mem[{{ i }}].rvalid),
+        .axi_ddr_in_{{ i }}_wdata(axi_mem[{{ i }}].wdata),
+        .axi_ddr_in_{{ i }}_wlast(axi_mem[{{ i }}].wlast),
+        .axi_ddr_in_{{ i }}_wready(axi_mem[{{ i }}].wready),
+        .axi_ddr_in_{{ i }}_wstrb(axi_mem[{{ i }}].wstrb),
+        .axi_ddr_in_{{ i }}_wvalid(axi_mem[{{ i }}].wvalid),
+    {% endfor %}
+
+        .c0_ddr4_act_n(c0_ddr4_act_n),
+        .c0_ddr4_adr(c0_ddr4_adr),
+        .c0_ddr4_ba(c0_ddr4_ba),
+        .c0_ddr4_bg(c0_ddr4_bg),
+        .c0_ddr4_ck_c(c0_ddr4_ck_c),
+        .c0_ddr4_ck_t(c0_ddr4_ck_t),
+        .c0_ddr4_cke(c0_ddr4_cke),
+        .c0_ddr4_cs_n(c0_ddr4_cs_n),
+        .c0_ddr4_dm_n(c0_ddr4_dm_n),
+        .c0_ddr4_dq(c0_ddr4_dq),
+        .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
+        .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+        .c0_ddr4_odt(c0_ddr4_odt),
+        .c0_ddr4_reset_n(c0_ddr4_reset_n),
+        .c0_sys_clk_0_clk_n(c0_sys_clk_n),
+        .c0_sys_clk_0_clk_p(c0_sys_clk_p),
+
+        .aclk(aclk)
+    );
+{% endif %}
 {% if cnfg.en_hcard and cnfg.fpga_arch == 'ultrascale_plus' %}
     // ================-----------------------------------------------------------------
     // HBM

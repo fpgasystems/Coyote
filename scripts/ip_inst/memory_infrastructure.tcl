@@ -3,7 +3,7 @@
 ## 
 
 # HBM clock generators
-if {$cfg(fpga_arch) eq "versal"} {
+if {$cfg(fpga_arch) eq "versal" && $cfg(en_hcard) eq 1} {
     create_ip -name clk_wizard -vendor xilinx.com -library ip -version 1.0 -module_name clk_gen_hbm
     set cmd "set_property -dict \[list \
         CONFIG.CLKOUT_DRIVES {BUFG} \

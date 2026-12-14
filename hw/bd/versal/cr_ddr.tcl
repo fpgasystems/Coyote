@@ -28,8 +28,8 @@
 
 # Please note that Versal devices may contain multiple DDR components.
 # Here, we assume V80 and the on-board 4GB module. The constraint file
-# is stored at hw/bd/constraints/v80/dynamic/impl/v80_shell_ddr_0.xdc.
-# The AXI_NOC MC settings might need to be changed accrodingly for other
+# is stored at hw/constraints/v80/dynamic/ddr/v80_shell_ddr_0.xdc.
+# The AXI_NOC MC settings might need to be changed accordingly for other
 # Versal devices and different DDR modules.
 proc cr_bd_design_ddr { parentCell } {
    upvar #0 cfg cnfg
@@ -47,7 +47,7 @@ proc cr_bd_design_ddr { parentCell } {
    set bCheckIPsPassed 1
 
    if { $bCheckIPs == 1 } {
-      set list_check_ips "\ 
+      set list_check_ips "\
          xilinx.com:ip:axi_noc:1.1\
       "
 
@@ -105,10 +105,10 @@ proc cr_bd_design_ddr { parentCell } {
 ########################################################################################################
 # Create interface ports
 ########################################################################################################
-   set n_outsanding [expr {$cnfg(n_outs)}] 
+   set n_outstanding [expr {$cnfg(n_outs)}]
 
    # AXI-MM ports
-   for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {   
+   for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
       set cmd "set axi_ddr_in_$i \[ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_in_$i ]
                set_property -dict \[ list \
                   CONFIG.ADDR_WIDTH {64} \
@@ -127,9 +127,9 @@ proc cr_bd_design_ddr { parentCell } {
                   CONFIG.HAS_WSTRB {1} \
                   CONFIG.ID_WIDTH {6} \
                   CONFIG.MAX_BURST_LENGTH {64} \
-                  CONFIG.NUM_READ_OUTSTANDING {$n_outsanding} \
+                  CONFIG.NUM_READ_OUTSTANDING {$n_outstanding} \
                   CONFIG.NUM_READ_THREADS {8} \
-                  CONFIG.NUM_WRITE_OUTSTANDING {$n_outsanding} \
+                  CONFIG.NUM_WRITE_OUTSTANDING {$n_outstanding} \
                   CONFIG.NUM_WRITE_THREADS {8} \
                   CONFIG.PROTOCOL {AXI4} \
                   CONFIG.READ_WRITE_MODE {READ_WRITE} \
@@ -142,14 +142,14 @@ proc cr_bd_design_ddr { parentCell } {
       eval $cmd
    }
 
-   # DDR Interface
-   set CH0_DDR4_0_0 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 CH0_DDR4_0_0 ]
+   # DDR Interface (same names as the UltraScale+ DDR BD)
+   set c0_ddr4 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 c0_ddr4 ]
 
    # DDR Diff Clock
-   set sys_clk0_0 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 sys_clk0_0 ]
+   set c0_sys_clk_0 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 c0_sys_clk_0 ]
    set_property -dict [ list \
        CONFIG.FREQ_HZ {200000000} \
-   ] $sys_clk0_0
+   ] $c0_sys_clk_0
 
 ########################################################################################################
 # Create ports
@@ -157,7 +157,7 @@ proc cr_bd_design_ddr { parentCell } {
    # Clock associated with the AXI-MM interfaces
    set cmd "set aclk \[ create_bd_port -dir I -type clk aclk ]
          set_property -dict \[ list \
-            CONFIG.ASSOCIATED_BUSIF {" 
+            CONFIG.ASSOCIATED_BUSIF {"
             for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
                append cmd "axi_ddr_in_$i"
                if {$i != $cnfg(n_mem_chan) - 1} {
@@ -173,8 +173,8 @@ proc cr_bd_design_ddr { parentCell } {
 # Create components
 ########################################################################################################
 
-   set avg_burst [expr {$cnfg(pmtu) / 512 * 8}] 
-   # Check cr_hbm.tcl for explanation
+   # Average burst length in 512-bit beats; the CDMA splits requests into bursts of at most 64 beats
+   set avg_burst [expr {min($cnfg(pmtu_card), 4096) * 8 / 512}]
 
    if {$cnfg(fdev) eq "v80"} {
 
@@ -226,7 +226,7 @@ proc cr_bd_design_ddr { parentCell } {
             CONFIG.ASSOCIATED_BUSIF {"
             for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
                 append cmd [format "S%02d_AXI" $i]
-                if {$i != $cnfg(n_mem_chan) - 2} {
+                if {$i != $cnfg(n_mem_chan) - 1} {
                     append cmd ":"
                 }
             }
@@ -244,14 +244,14 @@ proc cr_bd_design_ddr { parentCell } {
 # Create interface connections
 ########################################################################################################
    # Connect mem channels to NoC
-   for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {       
+   for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
       set cmd "[format "connect_bd_intf_net \[get_bd_intf_port axi_ddr_in_%d] \[get_bd_intf_pins inst_ddrmc_noc/S%02d_AXI]" $i $i ]"
       eval $cmd
    }
 
    # Connect DDR interface
-   connect_bd_intf_net [get_bd_intf_ports CH0_DDR4_0_0] [get_bd_intf_pins inst_ddrmc_noc/CH0_DDR4_0] 
-   connect_bd_intf_net [get_bd_intf_ports sys_clk0_0] [get_bd_intf_pins inst_ddrmc_noc/sys_clk0]
+   connect_bd_intf_net [get_bd_intf_ports c0_ddr4] [get_bd_intf_pins inst_ddrmc_noc/CH0_DDR4_0]
+   connect_bd_intf_net [get_bd_intf_ports c0_sys_clk_0] [get_bd_intf_pins inst_ddrmc_noc/sys_clk0]
 
 ########################################################################################################
 # Create port connections
@@ -269,7 +269,7 @@ proc cr_bd_design_ddr { parentCell } {
    # Validate and save
    validate_bd_design
    save_bd_design
-   close_bd_design $design_name 
+   close_bd_design $design_name
 
    return 0
 }
