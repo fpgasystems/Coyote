@@ -102,6 +102,11 @@ set(HBM_SPLIT 0 CACHE STRING "Concatenate HBM ports to achieve higher throughput
 # See hw/bd/versal/cr_hbm.tcl for more details
 set(HBM_IMPL "unified" CACHE STRING "HBM implementation on Versal devices, available: unified or block")
 
+# Address map of the HBM memory controller on Versal devices (row/bank/SID/column within a pseudo-channel), independent of HBM_IMPL
+# auto: row_bank_column_bgo for 'unified', coyote_block for 'block'; coyote_block is Coyote's user-defined map (1BG-15RA-1SID-2BA-5CA-1BG),
+# row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; both apply to either HBM_IMPL; see hw/bd/versal/cr_hbm.tcl
+set(HBM_ADDR_MAP "auto" CACHE STRING "Versal HBM address map, available: auto, coyote_block or row_bank_column_bgo")
+
 set(DATA_DEST_BITS 4 CACHE STRING "Number of bits used to address the coyote stream index.")
 set(VADDR_BITS 48 CACHE STRING "Bits of a virtual address used e.g. in the MMU.")
 
@@ -239,6 +244,16 @@ set(COMP_CORES 8 CACHE STRING "Number of compilation cores")
 
 # Run implementation with optimization, can help close timing but significantly longer compilation time
 set(BUILD_OPT 0 CACHE STRING "Build optimizations (significantly longer compilation times)")
+
+# Per-step Vivado directives, passed as -directive <value>; empty keeps the BUILD_OPT behaviour of the step
+# A set ROUTE_PHYS_OPT_DIRECTIVE also enables post-route phys_opt_design when BUILD_OPT=0
+set(OPT_DIRECTIVE "" CACHE STRING "opt_design directive")
+set(PLACE_DIRECTIVE "" CACHE STRING "place_design directive")
+set(PLACE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-place phys_opt_design directive")
+set(ROUTE_DIRECTIVE "" CACHE STRING "route_design directive")
+set(ROUTE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-route phys_opt_design directive")
+# place_design -subdirective list (Versal only, needs PLACE_DIRECTIVE), e.g. "GPlace.ForceSpreading.high;DPlace.ReducePinDensity.high"
+set(PLACE_SUBDIRECTIVE "" CACHE STRING "place_design subdirectives (Versal), separated by ';'")
 
 ##
 ## DESIGN CHECKPOINTS
@@ -699,6 +714,13 @@ macro(validation_checks_hw)
             set(HBM_SPLIT 0)
         endif()
 
+        if(NOT HBM_ADDR_MAP MATCHES "^(auto|coyote_block|row_bank_column_bgo)$")
+            message(FATAL_ERROR "Unsupported HBM_ADDR_MAP=${HBM_ADDR_MAP}; available: auto, coyote_block, row_bank_column_bgo.")
+        endif()
+        if(NOT HBM_ADDR_MAP STREQUAL "auto" AND NOT FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "HBM_ADDR_MAP only applies to Versal devices.")
+        endif()
+
         # Total memory AXI channels
         set(N_MEM_CHAN 0)
         set(N_NET_CHAN 0)
@@ -737,6 +759,10 @@ macro(validation_checks_hw)
             endif()
         endif()
 
+        if(DEFINED EN_MEM_STRIPE)
+            set(EN_MEM_STRIPE_USER ${EN_MEM_STRIPE})
+        endif()
+
         # On UltraScale+ HBM devices, striping is done through the RAMA IP in the design_hbm BD, so bypass Coyote's striping module
         # On UltraScale+ DDR devices, striping is enabled when more than one DDR channel is enabled
         set(EN_MEM_STRIPE 0)
@@ -747,6 +773,16 @@ macro(validation_checks_hw)
         # To reduce PC collisions, striping is enabled on Versal devices with 'unified' HBM implementation
         if(FPGA_ARCH STREQUAL "versal" AND HBM_IMPL STREQUAL "unified")
             set(EN_MEM_STRIPE 1)
+        endif()
+
+        # A user-given EN_MEM_STRIPE (-D, or set() before validation_checks_hw()) can disable the striping chosen above,
+        # but not enable it elsewhere (e.g. one memory channel or 'block' HBM, where fragments would leave the reachable memory)
+        if(DEFINED EN_MEM_STRIPE_USER)
+            if(NOT EN_MEM_STRIPE_USER MATCHES "^[01]$" OR EN_MEM_STRIPE_USER GREATER EN_MEM_STRIPE)
+                message(FATAL_ERROR "EN_MEM_STRIPE=${EN_MEM_STRIPE_USER} not supported; it can be 0, or 1 where striping is enabled by default (Versal HBM_IMPL=unified, UltraScale+ DDR with more than one channel).")
+            endif()
+            set(EN_MEM_STRIPE ${EN_MEM_STRIPE_USER})
+            unset(EN_MEM_STRIPE_USER)
         endif()
 
         # Compare for mismatch
@@ -851,6 +887,17 @@ macro(validation_checks_hw)
         endif()
 
     endif()
+
+    # place_design -subdirective is rejected on non-Versal parts (Vivado_Tcl 4-2310); rendered as a Tcl list in base.tcl
+    if(NOT PLACE_SUBDIRECTIVE STREQUAL "")
+        if(NOT FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "PLACE_SUBDIRECTIVE is only supported on Versal devices.")
+        endif()
+        if(PLACE_DIRECTIVE STREQUAL "")
+            message(FATAL_ERROR "PLACE_SUBDIRECTIVE requires PLACE_DIRECTIVE (e.g. AggressiveExplore, or Default for the plain placer).")
+        endif()
+    endif()
+    list(JOIN PLACE_SUBDIRECTIVE " " PLACE_SUBDIRECTIVE_TCL)
 
 endmacro()
 
