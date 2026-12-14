@@ -159,7 +159,7 @@ AXI4-Lite, 32-bit, base = BAR0 (`bar_phys_addr[BAR_STAT_CONFIG]`). 32 word slots
 | 17 | `0x44` | `QDMA_PFCH_TAG_REG` (`qdma_pfch_tag`) | RW | Versal only. `[6:0]` prefetch tag, `[19:8]` queue index relative to `QDMA_WR_QUEUE_START_IDX`, `[31]` valid (level; the driver writes the tag, waits, then writes 0 to drop valid, [pci_qdma.c](../../../driver/src/platform/pci_qdma.c), `stat_cnfg->qdma_pfch_tag`). Tied to hardware only by `qdma_wr_wrapper`; unused on US+ (outputs left unconnected) |
 
 Behaviour details:
-- `pr_req` descriptor = `{paddr, len, last}` pushed into `axis_data_fifo_static_slave` (12-byte entries, depth 32, [pci_infrastructure.tcl](../../../scripts/ip_inst/pci_infrastructure.tcl)). `pr_req.valid` is a one-cycle pulse; **if the FIFO is full the pulse is lost** (no back-pressure to AXI-Lite).
+- `pr_req` descriptor = `{paddr, len, last}` pushed into `axis_data_fifo_static_slave` (12-byte entries, depth 64, 32 in the prebuilt checkpoints, [pci_infrastructure.tcl](../../../scripts/ip_inst/pci_infrastructure.tcl)). `pr_req.valid` is a one-cycle pulse; **if the FIFO is full the pulse is lost** (no back-pressure to AXI-Lite).
 - `pr_irq` = registered `PR_DONE` (level) -> `usr_irq[15]`.
 - `eos_resetn` default 1; `decouple` default 0 (reset). `decouple` comes from SW (`PR_DCPL_REG_SET/CLR`) or, on US+, from the VIO when `pr_slct`=1 (never OR'd).
 - `eos`/`eos_resetn`/`eos_time`: US+ from `pr_cmplt` / to `design_static`; Versal `eos` is `eos_ctrl` from `pr_ctrl_versal`, `eos_time` unconnected.

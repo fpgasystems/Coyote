@@ -45,7 +45,8 @@ int reconfig_check_len(struct reconfig_buff_metadata *buff, uint64_t len);
  * @param device reconfig_device to be reconfigured (corresponding to the actual physical FPGA we want to reconfigure)
  * @param buff bitstream buffer, obtained from reconfig_buff_get
  * @param len bitstream length in bytes, checked with reconfig_check_len
+ * @return 0 once all descriptors are queued, -ETIMEDOUT if the PR descriptor queue stopped draining
  */
-void reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadata *buff, uint64_t len);
+int reconfigure_start(struct reconfig_dev *device, struct reconfig_buff_metadata *buff, uint64_t len);
 
 #endif // _RECONFIG_HW_H_

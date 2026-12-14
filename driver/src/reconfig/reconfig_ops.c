@@ -124,10 +124,10 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
 
                 // Reconfigure and wait until completion
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
-                reconfigure_start(device, buff, tmp[1]);
+                ret_val = reconfigure_start(device, buff, tmp[1]);
 
-                if (!wait_event_timeout(device->waitqueue_rcnfg, atomic_read(&device->wait_rcnfg) == FLAG_SET,
-                                        msecs_to_jiffies(CYT_RCNFG_TIMEOUT_MS))) {
+                if (ret_val || !wait_event_timeout(device->waitqueue_rcnfg, atomic_read(&device->wait_rcnfg) == FLAG_SET,
+                                                   msecs_to_jiffies(CYT_RCNFG_TIMEOUT_MS))) {
                     pr_warn("shell reconfiguration not completed within %d ms, shell stays removed\n", CYT_RCNFG_TIMEOUT_MS);
                     device->shell_removed = true;
                     device->rcnfg_timed_out = true;
@@ -202,10 +202,10 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
 
                 // Reconfigure and wait until completion
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
-                reconfigure_start(device, buff, tmp[1]);
+                ret_val = reconfigure_start(device, buff, tmp[1]);
 
-                if (!wait_event_timeout(device->waitqueue_rcnfg, atomic_read(&device->wait_rcnfg) == FLAG_SET,
-                                        msecs_to_jiffies(CYT_RCNFG_TIMEOUT_MS))) {
+                if (ret_val || !wait_event_timeout(device->waitqueue_rcnfg, atomic_read(&device->wait_rcnfg) == FLAG_SET,
+                                                   msecs_to_jiffies(CYT_RCNFG_TIMEOUT_MS))) {
                     pr_warn("app reconfiguration not completed within %d ms, vFPGA %lu stays decoupled\n", CYT_RCNFG_TIMEOUT_MS, tmp[4]);
                     device->rcnfg_timed_out = true;
                     // No reconfig_buff_put: the FPGA may still read the buffer

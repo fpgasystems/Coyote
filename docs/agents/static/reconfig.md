@@ -51,7 +51,7 @@ Shell and app reconfiguration use the **same** hardware PR channel and the same 
 
 ICAP vs PMC mechanism: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-versal-summary).
 
-Common start: the driver programs `{paddr, len, last}` into `static_slave` (`PR_ADDR_LOW/HIGH`, `PR_LEN`, then `PR_CTRL`), which pushes the descriptor into a 32-deep FIFO (`axis_data_fifo_static_slave`) that feeds `dma_rd_req_int[N_SCHAN]`. Each descriptor is one host-memory chunk (driver uses 2 MB buffer pages; last chunk may be shorter). `last` is set only on the final descriptor of the bitstream.
+Common start: the driver programs `{paddr, len, last}` into `static_slave` (`PR_ADDR_LOW/HIGH`, `PR_LEN`, then `PR_CTRL`), which pushes the descriptor into a 64-deep FIFO (`axis_data_fifo_static_slave`; 32 in the prebuilt checkpoints) that feeds `dma_rd_req_int[N_SCHAN]`. Each descriptor is one host-memory chunk (driver uses 2 MB buffer pages; last chunk may be shorter). `last` is set only on the final descriptor of the bitstream.
 
 ### 2.1 UltraScale+ (XDMA + ICAPE3)
 
@@ -109,7 +109,7 @@ Registers: static `PR_DCPL_REG_SET/CLR` (0x24/0x28), `PR_EOST_RESET_REG` (0x20);
 2. `shell_pci_remove()`: disable vFPGA IRQs (US+), free vFPGA char devices, card memory, sysfs, HMM chunks.
 3. `stat_cnfg->reconfig_dcpl_set = 1` (static decouple).
 4. `reconfigure_start()` pushes descriptors; PR data flows.
-5. `wait_event_timeout(waitqueue_rcnfg, wait_rcnfg == FLAG_SET, CYT_RCNFG_TIMEOUT_MS)` (woken by `reconfig_isr`); clear flag. On a timeout the ioctl returns `-ETIMEDOUT` and skips steps 6-8: see [driver.md#reconfiguration](../driver.md#reconfiguration).
+5. `wait_event_timeout(waitqueue_rcnfg, wait_rcnfg == FLAG_SET, CYT_RCNFG_TIMEOUT_MS)` (woken by `reconfig_isr`); clear flag. On a timeout (or a stalled descriptor queue in step 4) the ioctl returns `-ETIMEDOUT` and skips steps 6-8: see [driver.md#reconfiguration](../driver.md#reconfiguration).
 6. `reconfig_eost_reset = 0; = 1` (resets `xresetn`: new shell comes out of reset).
 7. `reconfig_dcpl_clr = 1` (couple).
 8. `shell_pci_init()`: `read_shell_config()` (new `N_REGIONS`, features, TLB geometry), sysfs, card memory, new vFPGA devices, IRQs (`irq_setup(.., false)`; reconfig IRQ stays), US+ `vfpga_interrupts_enable`.
@@ -161,7 +161,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 | `NR_PR` (`N_REG_PR`) | `pr_reg_slice` stages before ICAP (US+) |
 | `NR_SD` / `NR_ST_S0/S1` | Static decouple/slice depth |
 | `PCIE_GEN`, `FDEV_NAME` | Selects checkpoint name for Versal |
-| Driver constants | `RECONFIG_THRESHOLD=32`, `RECONFIG_CTRL_START_MIDDLE=0x1`, `START_LAST=0x7`, `IRQ_CLR_PENDING=0x4`, `RECONFIG_BUFF_PAGE_SHIFT=21` (2 MB), `MAX_RECONFIG_BUFF_NUM=128` (256 MB max bitstream) |
+| Driver constants | `RECONFIG_THRESHOLD=31` (below the 32-deep FIFO of the prebuilt checkpoints and the 64-deep one of rebuilt static layers), `RECONFIG_CTRL_START_MIDDLE=0x1`, `START_LAST=0x7`, `IRQ_CLR_PENDING=0x4`, `RECONFIG_BUFF_PAGE_SHIFT=21` (2 MB), `MAX_RECONFIG_BUFF_NUM=128` (256 MB max bitstream) |
 
 ## Driver & software interaction
 
@@ -173,7 +173,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
    - The file is read **byte by byte** into the mapped buffer (`readByte`); a named inter-process mutex `reconfig_mtx` guards alloc+mmap.
 2. **Trigger.** `reconfigureBase(bitstream, vfid)`: `ioctl(fd, IOCTL_RECONFIGURE_APP|SHELL, {vaddr, len, pid, crid[, vfid]})` (`vfid = -1` selects shell).
 3. **Driver.** Before `rcnfg_lock`, the ioctl finds the buffer by `(vaddr, pid, crid)` (`reconfig_buff_get`, else `-ENOENT`) and checks `len` against it (`reconfig_check_len`, else `-EINVAL`). [`reconfigure_start(device, buff, len)`](../../../driver/src/reconfig/reconfig_hw.c) then, for each full 2 MB page writes `reconfig_addr_low/high`, `reconfig_len = 2MB`, then `reconfig_ctrl = 0x1` (`0x7` for the final chunk); a trailing partial page uses `len % 2MB` and `0x7`.
-   - Throttle: polls `reconfig_ctrl` (FIFO occupancy) while `cmd_sent >= 32`; effectively unthrottled (STA-01).
+   - Throttle: counts descriptors in `cmd_sent` and, at `RECONFIG_THRESHOLD`=31, polls `reconfig_ctrl` (FIFO occupancy) until it drops below; if it makes no progress for `CYT_POLL_TIMEOUT_MS`, the ioctl fails like a completion timeout.
 4. **HW.** `static_slave` -> FIFO -> `dma_rd_req_int[N_SCHAN]` -> [US+: `xdma_wrapper` -> XDMA H2C channel `N_SCHAN` (= `N_HCHAN-1`, the third channel) -> ICAP] / [Versal: `pr_ctrl_versal` -> QDMA MM q0 -> PMC] (section 2).
 5. **Cleanup.** `cRcnfg::~cRcnfg()` / `freeMem()`: `munmap` -> `reconfig_vma_close` -> [`reconfig_buff_put`](../../../driver/src/reconfig/reconfig_mem.c). The last reference frees the buffer (`hash_del`, `dma_unmap_single`, `__free_pages`, `vfree`, `kfree`). Process exit unmaps too, so a killed process frees its buffers. `cRcnfg` issues: SW-07, SW-08.
 
@@ -217,11 +217,11 @@ See [../driver.md](../driver.md#reconfiguration) and [../software.md](../softwar
 - Shell PR changes `N_REGIONS`/features: the driver re-reads shell config, and stale user-space `cThread` handles on old vFPGAs are invalid after `reconfigureShell`.
 - `reconfigureShell` on a build with `en_shell_pblock=0` fails in the driver (`-1`); on Versal builds with `EN_PR=1` the PDI for the shell is not generated (examples/10 README).
 - Both `cRcnfg` instances and `cSched` open `/dev/coyote_fpga_<n>_reconfig`; only one reconfiguration is processed at a time per device (`rcnfg_lock`).
-- Known defects in this area: [known_issues.md](../known_issues.md) (`REC-*`, `STA-01`, `DRV-15`, `SW-07`, `SW-08`).
+- Known defects in this area: [known_issues.md](../known_issues.md) (`REC-*`, `DRV-15`, `SW-07`, `SW-08`).
 
 ## How to modify / extend
 
-- **Change PR throughput/robustness (driver):** see STA-01 (throttle) in [reconfig_hw.c](../../../driver/src/reconfig/reconfig_hw.c) / [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c).
+- **Change PR throughput/robustness (driver):** throttle in [reconfig_hw.c](../../../driver/src/reconfig/reconfig_hw.c) (`RECONFIG_THRESHOLD` must stay below the smallest FIFO depth in use, [pci_infrastructure.tcl](../../../scripts/ip_inst/pci_infrastructure.tcl) and the prebuilt checkpoints); timing in [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c).
 - **Add a timeout/error status for Versal PR:** extend `pr_ctrl_versal` to consume `s_qdma_h2c_sts` error bits and expose them in a new `static_slave` status bit (and `PR_STAT_REG`), then read in `reconfig_dev_ioctl`.
 - **Change ICAP clock/width:** edit `clk_wiz_0` outputs in [cr_pci.tcl](../../../hw/bd/ultrascale_plus/cr_pci.tcl) (`pclk` 200 MHz), the `pr_*` IPs in [pci_infrastructure.tcl](../../../scripts/ip_inst/pci_infrastructure.tcl); `EOS_TIME` scales with `pclk`. Requires a static rebuild.
 - **Add a vFPGA reconfiguration config:** raise `N_CONFIG`, add `VFPGA_C<i>_<j>` entries in `load_apps(...)` ([examples/10_app_reconfiguration/hw/CMakeLists.txt](../../../examples/10_app_reconfiguration/hw/CMakeLists.txt)), ensure `FPLAN_PATH` has pblocks for all `N_REGIONS`.
