@@ -70,7 +70,7 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv` |
 | Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x208_0000_0000` (shell); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
-| PR nesting | shell PR + nested vFPGA PR | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
+| PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
 | Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only) |
 | Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set |

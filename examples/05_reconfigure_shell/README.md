@@ -46,7 +46,7 @@ cd sw/build
 ```
 The shell reconfiguration should take around ~850ms, as reported from the example code. Further inspecting the output from `dmesg`, you should also find a line:
 ```bash
-reconfig_dev_ioctl():shell reconfiguration time 49 ms
+reconfig_dev_ioctl():shell reconfiguration kernel time 49 ms
 ```
 
 **NOTE:** On Versal devices, the command would look like:

@@ -340,7 +340,7 @@ extern bool en_hmm;
 #define BUFF_NEEDS_EXP_SYNC_RET_CODE 99
 
 // Reconfiguration constants
-#define RECONFIG_THRESHOLD 32
+#define RECONFIG_THRESHOLD 31
 #define RECONFIG_MIN_SLEEP_CMD 10
 #define RECONFIG_MAX_SLEEP_CMD 50
 

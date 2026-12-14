@@ -47,7 +47,7 @@ cd <coyote_root>/driver && make TARGET_PLATFORM=ultrascale_plus   # or: versal (
 cd <coyote_root>/examples/01_hello_world/sw && mkdir build_sw && cd build_sw && cmake ../ && make
 ```
 
-Step-by-step equivalent of `make bitgen`: `make synth` -> `make link` -> `make shell` -> (`make app` if `EN_PR`) -> `make bitgen` (`link`/`shell` do not exist in the app flow or Versal+`EN_PR`; there `app` follows `synth` directly). Each Vivado invocation is `vivado -mode tcl -source <build>/<script>.tcl -notrace` run from the build directory (relative file names such as `write_hdl.py`, `fix_bif.py` rely on that cwd).
+Step-by-step equivalent of `make bitgen`: `make synth` -> `make link` -> `make shell` -> (`make app` if `EN_PR`) -> `make bitgen` (`link`/`shell` do not exist in the app flow or with `EN_PR=1` and `EN_SHELL_PBLOCK=0` (always on Versal); there `app` follows `synth` directly). Each Vivado invocation is `vivado -mode tcl -source <build>/<script>.tcl -notrace` run from the build directory (relative file names such as `write_hdl.py`, `fix_bif.py` rely on that cwd).
 
 ## 2. CMake entry point (what a user `CMakeLists.txt` looks like)
 
@@ -77,7 +77,7 @@ Exactly one of `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` must be 1 (`NN != 1`
 | Flow | Flags | What is synthesized | Static layer | Result |
 |---|---|---|---|---|
 | **Shell flow** (default) | `BUILD_SHELL=1` | shell (dynamic layer + services) + every user app (`N_CONFIG x N_REGIONS`) | linked from `STATIC_PATH` (`static_routed_locked_<dev>.dcp`, or `..._v80_gen<PCIE_GEN>.dcp`) | full image `cyt_top.*`, partial shell `shell_top.*`, (PR) vFPGA partials |
-| **Static flow** | `BUILD_STATIC=1 BUILD_SHELL=0` | static layer + shell + user apps; all routed from scratch | built here (`static_synthed.dcp`) | `cyt_top.*` (+ `static_routed_locked.dcp` in `checkpoints/`). Not compatible with `EN_PR` (fatal) |
+| **Static flow** | `BUILD_STATIC=1 BUILD_SHELL=0` | static layer + shell + user apps; all routed from scratch | built here (`static_synthed.dcp`) | `cyt_top.*` (+ `static_routed_locked.dcp` in `checkpoints/`). With `EN_PR=1` (requires `EN_SHELL_PBLOCK=0`): non-nested app PR on both architectures, `cyt_top.*` + vFPGA partials, no `static_routed_locked.dcp` |
 | **App flow** | `BUILD_APP=1 BUILD_SHELL=0` | only user apps (all configs) | everything else taken from an already-built shell dir `SHELL_PATH` | partial vFPGA bitstreams only. Requires `EN_PR=1` in that shell (fatal otherwise). `SHELL_PATH` must be set (default `"0"` -> fatal) |
 
 Notes:
@@ -92,7 +92,8 @@ make project   [services?] [comp_hls.tcl] [comp_spinal.tcl] [cr_static.tcl] cr_s
 make synth     [synth_static] -> [synth_shell] -> synth_user      (app flow: synth_user only)
 make link      link.tcl        -> checkpoints/shell_linked.dcp
 make shell     pnr_shell.tcl   -> shell_opted/placed/phys_opted/routed.dcp (+ static_routed_locked.dcp if static flow)
-make app       (EN_PR only) US+: flow_dyn.tcl (subdivide -> cfg0 PnR -> lock -> cfg1.. PnR -> recombine)
+make app       (EN_PR only) US+: flow_dyn.tcl (subdivide -> cfg0 PnR -> lock -> cfg1.. PnR -> recombine;
+                                  EN_SHELL_PBLOCK=0 (static flow): no subdivide/recombine, as on Versal)
                             Versal: flow_dyn.tcl (links static_synthed+shell_synthed+user dcps per config)
                             app flow: flow_app.tcl
 make bitgen    bitgen.tcl (+ fix_bif.py + bootgen on Versal)
@@ -107,13 +108,14 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | Name | Default | Allowed / notes | Effect | Device constraints |
 |---|---|---|---|---|
 | `FDEV_NAME` | `"0"` | `u55c`, `u250`, `u280`, `u200`, `v80` | Selects part, arch, memory, constraints dir `hw/constraints/<dev>/`, checkpoint name | `"0"` fatals ("Target device not supported") in shell/static flows. Unused in app flow (from export.cmake) |
-| `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` | 0 / 1 / 0 | exactly one = 1 | Flow selection (§3) | `BUILD_STATIC` + `EN_PR` fatal |
+| `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` | 0 / 1 / 0 | exactly one = 1 | Flow selection (§3) | `BUILD_STATIC` + `EN_PR` requires `EN_SHELL_PBLOCK=0` (fatal otherwise) |
 | `N_REGIONS` | 1 | 1..15 (fatal if >15; driver `MAX_N_REGIONS`=16) | Number of vFPGAs; `MULT_REGIONS` derived | |
 | `N_CONFIG` | 1 | >=1; >1 requires `EN_PR=1` (fatal) | PR configurations per vFPGA; `load_apps` needs `N_REGIONS*N_CONFIG` entries | |
-| `EN_PR` | 0 | 0/1 | vFPGA partial reconfiguration; per-vFPGA `.bin/.pdi` | Versal: requires `EN_SHELL_PBLOCK=0` (no nested DFX) |
-| `FPLAN_PATH` | `0` | path to `.xdc` or `0` | vFPGA floorplan (PR). Added with `PROCESSING_ORDER LATE` | US+ `EN_PR` with `0`: `make shell` exits 1 with a "floorplan now" message. Versal `EN_PR`: `0` fatal in `flow_dyn`. See [constraints.md](constraints.md) |
-| `EN_SHELL_PBLOCK` | 1 | 0/1 | Floorplan the shell (needed for run-time shell reconfiguration + locked static checkpoint). `0` can give better timing | May be 0 only if `BUILD_STATIC=1`, or Versal with `EN_PR=1`. In shell flow (US+) must be 1 (checkpoint already contains pblock) |
+| `EN_PR` | 0 | 0/1 | vFPGA partial reconfiguration; per-vFPGA `.bin/.pdi` | Versal and static flow: requires `EN_SHELL_PBLOCK=0` (no nested DFX) |
+| `FPLAN_PATH` | `0` | path to `.xdc` or `0` | vFPGA floorplan (PR). Added with `PROCESSING_ORDER LATE` | Static flow `EN_PR` with `0`: fatal at configure. Shell flow `EN_PR` with `0`: US+ `make shell` exits 1 with a "floorplan now" message; Versal: fatal in `flow_dyn`. See [constraints.md](constraints.md) |
+| `EN_SHELL_PBLOCK` | 1 | 0/1 | Floorplan the shell (needed for run-time shell reconfiguration + locked static checkpoint). `0` can give better timing | May be 0 only if `BUILD_STATIC=1`, or Versal with `EN_PR=1`. In shell flow (US+) must be 1 (checkpoint already contains pblock). With `EN_PR=1`, 0 selects the non-nested PR flow |
 | `EOS_TIME` | 1000000 | clock cycles | PR "end of startup" timeout (ICAP done lost across SLRs on U55C); reset value of the static `reconfig_eost` register (`RECONFIG_EOS_TIME`), which the driver overwrites with its own `eost` (default 1000000) when `en_pr` | PR only |
+| `COMPRESSED_BITSTREAM` / `UNCOMPRESSED_BITSTREAM` | 1 / 0 | any CMake boolean, converted to 0/1; at least one enabled (fatal otherwise) | Image variants written by `bitgen.tcl` for `cyt_top`, `shell_top` and the vFPGA partials (§8). Compressed images keep the default names (`BITSTREAM.GENERAL.COMPRESS TRUE` from `<dev>_static_base.xdc`); uncompressed ones (`COMPRESS FALSE`) get the suffix `_uncompressed` | Exported (app flow uses the shell's values) |
 | `EN_STRM` | 1 | 0/1 | Host streams (host <-> vFPGA) | |
 | `N_STRM_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
 | `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
@@ -183,7 +185,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 ### 4.3 Validation rules (all `FATAL_ERROR` unless noted)
 
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
-- `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR`.
+- `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
@@ -248,9 +250,9 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `project` | always (content per flow) | `make services` (if `EN_NET`, not app flow) -> (`LOAD_APPS` only) `vitis_hls -f comp_hls.tcl` (or `vitis-run --tcl comp_hls.tcl --mode hls`) -> (`LOAD_APPS` only) `vivado -source comp_spinal.tcl` -> `cr_static` (static flow) -> `cr_shell` (static/shell) -> `cr_user` | Vivado projects in `<build>/<prj>_static`, `<prj>_shell`, `<prj>_config_<i>/user_c<i>_<j>`; HLS IPs in `iprepo/` |
 | `services`, `services.<ip>` | `EN_TCP`/`EN_RDMA` (via `add_subdirectory(hw/services/network)`, which is a **git submodule**: `git submodule update --init`; HLS clock fixed at `CLOCK_PERIOD 4` ns / `25%` uncertainty in its CMakeLists, independent of `NCLK_F`) | HLS synth + export of ARP, ICMP, IP handler, IPv4, MAC-IP encode, eth padding (+ `toe`, `hash_table` if TCP; `rocev2` if RDMA) | `iprepo/` |
 | `synth` | always | `synth_user.tcl` (all configs x regions; app flow stops here); shell/static flows first run `synth_shell.tcl` (and `synth_static.tcl` for static flow) | `checkpoints/{static,shell,config_<i>}/*_synthed*.dcp`, `reports/.../*.rpt` |
-| `link` | static/shell flows only (inside `if(BUILD_SHELL OR BUILD_STATIC)`), and not (`EN_PR` && Versal) | `link.tcl` | `checkpoints/shell_linked.dcp` |
-| `shell` | static/shell flows only, and not (`EN_PR` && Versal) | `pnr_shell.tcl` (opt/place/phys_opt/route; reports; static flow also `update_design -black_box` + `lock_design` -> `static_routed_locked.dcp`) | `checkpoints/shell_routed.dcp` (non-PR); with `EN_PR` the declared output is `shell_subdivided.dcp` (actually produced by `flow_dyn`) |
-| `app` | `EN_PR` | shell flow US+: `flow_dyn_ultrascale_plus.tcl`; Versal: `flow_dyn_versal.tcl`; app flow: `flow_app.tcl` | `checkpoints/config_<i>/shell_routed_c<i>.dcp`, `shell_routed_locked.dcp`, (US+) `shell_recombined.dcp` |
+| `link` | static/shell flows only (inside `if(BUILD_SHELL OR BUILD_STATIC)`), and only without `EN_PR` or with `EN_SHELL_PBLOCK` | `link.tcl` | `checkpoints/shell_linked.dcp` |
+| `shell` | static/shell flows only, and only without `EN_PR` or with `EN_SHELL_PBLOCK` | `pnr_shell.tcl` (opt/place/phys_opt/route; reports; static flow also `update_design -black_box` + `lock_design` -> `static_routed_locked.dcp`) | `checkpoints/shell_routed.dcp` (non-PR); with `EN_PR` the declared output is `shell_subdivided.dcp` (actually produced by `flow_dyn`) |
+| `app` | `EN_PR` | shell/static flow US+: `flow_dyn_ultrascale_plus.tcl`; Versal: `flow_dyn_versal.tcl`; app flow: `flow_app.tcl`. Depends on `shell` (nested) or directly on `synth` (`EN_SHELL_PBLOCK=0`) | `checkpoints/config_<i>/shell_routed_c<i>.dcp`, `shell_routed_locked.dcp`, (US+ nested) `shell_recombined.dcp` |
 | `bitgen` | always | `bitgen.tcl` (depends on `app` if `EN_PR`, else on `shell`) | `bitstreams/` (§8) |
 | `sim` | always | `cr_sim.tcl` (+ `comp_hls`, `comp_spinal`) and `sim_dpi_c` (xsc DPI lib in `<build>/sim`) | see [../simulation.md](../simulation.md) |
 
@@ -268,10 +270,10 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `synth_*.tcl` | `synth` | `launch_runs -jobs COMP_CORES synth_1`, write `*_synthed.dcp` + utilization report. `synth_user` loops serially over configs/regions |
 | `link.tcl` | `link` | In-memory project; adds static (static flow: `static_synthed.dcp` + `static/impl` xdc + `fplan` xdc if pblock; else checkpoint from `STATIC_PATH`, Versal needs Vivado >= 2024.2), shell dcp `SCOPED_TO_CELLS inst_shell`, config-0 user dcps scoped to `inst_shell/inst_dynamic/inst_user_wrapper_<j>`; constraints `shell/impl`, `dynamic/impl` (+ `dynamic/ddr` for Versal `en_dcard`); `link_design [-reconfig_partitions inst_shell] -top cyt_top` |
 | `pnr_shell.tcl` | `shell` | `opt_design`->`place_design`->`phys_opt_design`->`route_design`->(`phys_opt_design`), directives per §4.4; reports (utilization, route status, timing, DRC `bitstream_checks`) |
-| `flow_dyn_ultrascale_plus.tcl` | `app` (PR, shell flow) | `pr_subdivide` shell into vFPGA cells -> PnR config 0 with `fplan` + `FPLAN_PATH` -> `update_design -black_box` + `lock_design` (`shell_routed_locked.dcp`) -> PnR configs 1.. -> `pr_recombine` (`shell_recombined.dcp`) |
-| `flow_dyn_versal.tcl` | `app` (PR, Versal) | No subdivide/recombine: loads `static_synthed_<dev>_gen<N>.dcp` (scoped `inst_static`), `shell_synthed.dcp`, user dcps + `FPLAN_PATH`; PnR each config; config 0 also saved as `shell_{linked,opted,placed,phys_opted,routed}.dcp`. Requires `FPLAN_PATH`, `EN_SHELL_PBLOCK=0`, not static flow |
+| `flow_dyn_ultrascale_plus.tcl` | `app` (PR, shell/static flow) | `EN_SHELL_PBLOCK=1`: `pr_subdivide` shell into vFPGA cells -> PnR config 0 with `fplan` + `FPLAN_PATH` -> `update_design -black_box` + `lock_design` (`shell_routed_locked.dcp`) -> PnR configs 1.. -> `pr_recombine` (`shell_recombined.dcp`). `EN_SHELL_PBLOCK=0` (static flow): config 0 links `static_synthed.dcp` (+ `static/impl` xdc), `shell_synthed.dcp` and the user dcps, no `fplan` xdc, saved also as `shell_routed.dcp`; no subdivide/recombine |
+| `flow_dyn_versal.tcl` | `app` (PR, Versal) | No subdivide/recombine: loads `static_synthed_<dev>_gen<N>.dcp` (scoped `inst_static`; static flow: this build's `static_synthed.dcp`, unscoped as in `link.tcl`), `shell_synthed.dcp`, user dcps + `FPLAN_PATH`; PnR each config; config 0 also saved as `shell_{linked,opted,placed,phys_opted,routed}.dcp`. Requires `FPLAN_PATH`, `EN_SHELL_PBLOCK=0` |
 | `flow_app.tcl` | `app` (app flow) | Per config: link user dcps against `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` and PnR |
-| `bitgen.tcl` | `bitgen` | Non-PR: open `shell_routed.dcp`; PR: open each `config_<i>/shell_routed_c<i>.dcp` for the vFPGA partials, then (shell flow) US+: open `shell_recombined.dcp` -> `shell_top.bin` + `cyt_top.bit`; Versal: reopen `shell_routed.dcp` (saved from config 0 by `flow_dyn_versal`) -> `cyt_top.pdi` only; writes `.ltx` probes |
+| `bitgen.tcl` | `bitgen` | Non-PR: open `shell_routed.dcp`; PR: open each `config_<i>/shell_routed_c<i>.dcp` for the vFPGA partials, then (shell/static flow) US+ nested: open `shell_recombined.dcp` -> `shell_top.bin` + `cyt_top.bit`; US+ `EN_SHELL_PBLOCK=0` and Versal: reopen `shell_routed.dcp` (saved from config 0 by `flow_dyn`) -> `cyt_top.*` only; writes `.ltx` probes. Every image is written once per enabled variant (`variants`, see `COMPRESSED_BITSTREAM`) |
 | `fix_bif.py` | `bitgen` (Versal) | Inserts `boot_device { pcie }` into the `.bif` after `bitstream_master:` `id =`; then `bootgen -arch versal` regenerates `cyt_top.pdi` so it can be loaded through PCIe |
 | `comp_hls.tcl` | `project` | For each `hls/<kernel>/` dir: copies sources, `csynth_design`, `export_design -ipname <kernel>_hls_ip -vendor user.org -version 1.0`, copies to `iprepo/<kernel>_hls_ip`. Clock = `UCLK_P` if `EN_UCLK` else `ACLK_P`, uncertainty `HLS_CLOCK_UNCERTAINTY`%. Top function name must equal directory/file name `<kernel>` |
 | `comp_spinal.tcl` | `project` | For each `spinal/<kernel>/*.scala`: copies [build.sbt](../../../scripts/apps/build.sbt) (SpinalHDL 1.14.2, Scala 2.13.18), `sbt "runMain <kernel>Verilog"`, expects `gen/*.v`; needs `sbt` + JDK >= 11; exits silently if no spinal kernels |
@@ -306,8 +308,9 @@ Build dir layout (`<build>` = cmake binary dir):
 | Any (full image) | `bitstreams/cyt_top.bit` (US+) / `cyt_top.pdi` (Versal) + `cyt_top.ltx` | Initial programming (Vivado HW manager, [util/program_hacc_local.sh](../../../util/program_hacc_local.sh)). Versal `.pdi` is re-bootgen'd with `boot_device {pcie}` |
 | Shell flow (`BUILD_SHELL=1`; only if `EN_SHELL_PBLOCK=1`, or `EN_PR` on US+) | `bitstreams/shell_top.bin` (US+, partial, `-bin_file -no_binary_bitfile`; no `.bit` is produced) / `shell_top.pdi` + `shell_top.ltx` (Versal non-PR only) | Run-time shell reconfiguration through the driver (`cRcnfg::reconfigureShell`) |
 | `EN_PR` | `bitstreams/config_<i>/vfpga_c<i>_<j>.bin` (US+) / `.pdi` (Versal) + `.ltx` | `cRcnfg::reconfigureApp(path, vfid)` |
-| Static flow | **only** `bitstreams/cyt_top.{bit,pdi}` + `.ltx` (no `shell_top.*`: the `build_static` branch of `bitgen.tcl` writes just the full image; declared bitgen output `checkpoints/cyt_top.{bit,pdi}`); routed static netlist at `checkpoints/static_routed_locked.dcp` | To publish as a new provided checkpoint copy/rename to `hw/checkpoints/static_routed_locked_<dev>.dcp` (Versal: `..._<dev>_gen<N>.dcp`, `static_synthed_..`) |
+| Static flow (`EN_PR=0`; with `EN_PR` see §3) | **only** `bitstreams/cyt_top.{bit,pdi}` + `.ltx` (no `shell_top.*`: the `build_static` branch of `bitgen.tcl` writes just the full image; declared bitgen output `checkpoints/cyt_top.{bit,pdi}`); routed static netlist at `checkpoints/static_routed_locked.dcp` | To publish as a new provided checkpoint copy/rename to `hw/checkpoints/static_routed_locked_<dev>.dcp` (Versal: `..._<dev>_gen<N>.dcp`, `static_synthed_..`) |
 | App flow | only `bitstreams/config_<i>/vfpga_*` | Must match the running shell (same `SHELL_PATH` build) |
+| `UNCOMPRESSED_BITSTREAM=1` | every image above written with the suffix `_uncompressed` (the default names only with `COMPRESSED_BITSTREAM=1`; e.g. `config_<i>/vfpga_c<i>_<j>_uncompressed.bin`, `cyt_top_uncompressed.pdi`) | DFX benchmarks (image sizes, reconfiguration time) |
 
 Loading: [../static/reconfig.md](../static/reconfig.md). Bitstream `.bin` for dynamic loading; `.bit` for JTAG ([quick-start.rst](../../source/intro/quick-start.rst)). Reconfiguration with mismatched static checkpoints hangs the card (needs reboot).
 
@@ -318,7 +321,7 @@ Cross-layer summary: [coyote_top.md](../coyote_top.md#ultrascale-vs-versal-summa
 | Aspect | UltraScale+ | Versal (v80) |
 |---|---|---|
 | Templates / BDs / flow script | `hw/templates/ultrascale_plus`, `hw/bd/ultrascale_plus`, `flow_dyn_ultrascale_plus` | `.../versal`, `flow_dyn_versal`, + `shell_clk_tmplt` xdc |
-| Targets with `EN_PR=1` | `link`, `shell`, `app` | no `link`/`shell` targets; each config linked from synthesized dcps (`flow_dyn_versal`) -> `shell_top.pdi` not generated |
+| Targets with `EN_PR=1` | `link`, `shell`, `app` (static flow with `EN_SHELL_PBLOCK=0`: `app` only, as on Versal) | no `link`/`shell` targets; each config linked from synthesized dcps (`flow_dyn_versal`) -> `shell_top.pdi` not generated |
 | User synthesis | in-context | out-of-context (`-mode out_of_context`), resource numbers only valid after PnR |
 | `BUILD_OPT` place directive | `Auto_1` | `Auto_1` (< 2024.2) / `AggressiveExplore` (>= 2024.2), retried with `Explore` if it fails (2025.1 internal placer error `Place 30-8497`) |
 | Placer physical synthesis (PSIP) | Vivado default | Vivado default; on 2025.1 all `-psip_options` except `control_set_opt` ([BLD-13](../known_issues.md)) |
