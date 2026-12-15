@@ -27,10 +27,10 @@
 always_comb notify.tie_off_m();
 
 // I/O
-AXI4SR axis_sink_int[N_CARD_AXI]();
-AXI4SR axis_src_int[N_CARD_AXI]();
+AXI4SR axis_sink_int[N_VIRT_CARD_AXI]();
+AXI4SR axis_src_int[N_VIRT_CARD_AXI]();
 
-for (genvar i = 0; i < N_CARD_AXI; i++) begin
+for (genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
     axisr_reg inst_reg_sink_0 (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_card_recv[i]), .m_axis(axis_sink_int[i]));
     axisr_reg inst_reg_src_0 (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_src_int[i]), .m_axis(axis_card_send[i]));
 end

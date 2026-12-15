@@ -1574,16 +1574,16 @@ module shell_top (
 {% if cnfg.en_avx %}
         .s_axim_ctrl(axim_ctrl[0+:{{ cnfg.n_reg }}]),
 {% endif %}
-{% if cnfg.en_mem %}
-        .m_axi_ddr(axi_mem[{{ cnfg.n_net_chan }}+:{{ (1+cnfg.n_reg*cnfg.n_card_axi) }}]),
+{% if cnfg.en_virt_card_mem %}
+        .m_axi_ddr(axi_mem[{{ cnfg.n_net_chan }}+:{{ (1+cnfg.n_reg*cnfg.n_virt_card_axi) }}]),
 {% endif %}
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
         .m_host_dma_rd_req(dma_rd_req[{{ cnfg.strm_chan }}]),
         .m_host_dma_wr_req(dma_wr_req[{{ cnfg.strm_chan }}]),
         .s_axis_host(axis_dyn_in[{{ cnfg.strm_chan }}]),
         .m_axis_host(axis_dyn_out[{{ cnfg.strm_chan }}]),
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
         .m_card_dma_rd_req(dma_rd_req[{{ cnfg.card_chan }}]),
         .m_card_dma_wr_req(dma_wr_req[{{ cnfg.card_chan }}]),
         .s_axis_card(axis_dyn_in[{{ cnfg.card_chan }}]),

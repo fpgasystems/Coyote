@@ -55,13 +55,13 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
 ## Testbench components (sim/hw)
 
 ### tb_user.sv
-- `DUT = design_user_logic_c0_0` (generated, includes the user's `vfpga_top.svh`). Ports are `ifdef`-gated on `EN_STRM/EN_MEM/EN_RDMA/EN_NET/EN_TCP` from the generated `lynx_pkg.sv` (i.e. follows the CMake config).
+- `DUT = design_user_logic_c0_0` (generated, includes the user's `vfpga_top.svh`). Ports are `ifdef`-gated on `EN_HOST_MEM/EN_VIRT_CARD_MEM/EN_RDMA/EN_NET/EN_TCP` from the generated `lynx_pkg.sv` (i.e. follows the CMake config).
 - Clock `CLK_PERIOD` = `SIM_CLOCK_PERIOD` (default `4ns`), reset `RST_PERIOD = 20 * CLK_PERIOD`. Paths come from `BUILD_DIR` (`<build>/sim/input.bin`, `output.bin`).
-- Mailboxes: `ctrl_mbx`, `ack_mbx`, per-stream `host_{recv,send}_mbx[N_STRM_AXI]`, `card_*[N_CARD_AXI]`, `rdma_{rrsp,rreq}_{recv,send}_mbx[N_RDMA_AXI]`.
+- Mailboxes: `ctrl_mbx`, `ack_mbx`, per-stream `host_{recv,send}_mbx[N_HOST_AXI]`, `card_*[N_VIRT_CARD_AXI]`, `rdma_{rrsp,rreq}_{recv,send}_mbx[N_RDMA_AXI]`.
 - DUT port wiring: `rq_rd` only under `EN_RDMA`, `rq_wr` only under `EN_NET` (the drivers always exist).
 - "recv" = vFPGA receives data (`axis_*_recv`, driven by TB = sq_rd/LOCAL_READ path); "send" = vFPGA sends (`axis_*_send`, consumed by TB = sq_wr/LOCAL_WRITE path).
 - `tb_user` has TCP port hooks but no TCP simulation (`//TODO: TCP Simulation`). `EN_VAR_DUMP` define adds `$dumpvars` to `dump.vcd` (separate from the Tcl-driven VCD).
-- `env_threads()` forks `ctrl_sim.run`, `notify_sim.run`, `mem_sim.run_sq_rd_recv/run_sq_wr_recv/run_ack`, `gen.run_gen`, and `*_mem_mock.run()` (per-stream `run_read_queue`/`run_write_queue`; `host_mem_mock.run()` only under `EN_STRM`, card under `EN_MEM`, RDMA under `EN_RDMA`).
+- `env_threads()` forks `ctrl_sim.run`, `notify_sim.run`, `mem_sim.run_sq_rd_recv/run_sq_wr_recv/run_ack`, `gen.run_gen`, and `*_mem_mock.run()` (per-stream `run_read_queue`/`run_write_queue`; `host_mem_mock.run()` only under `EN_HOST_MEM`, card under `EN_VIRT_CARD_MEM`, RDMA under `EN_RDMA`).
 
 ### generator ([generator.svh](../../sim/hw/generator.svh))
 Op codes (0-based enum; first byte of each op; little-endian payloads; **this is the truth, README numbering is stale**):
@@ -70,9 +70,9 @@ Op codes (0-based enum; first byte of each op; little-endian payloads; **this is
 |---|---|---|---|
 | 0 | SET_CSR | addr u64, data u64 | `ctrl_mbx` |
 | 1 | GET_CSR | addr u64, data u64, do_polling u8 | `ctrl_mbx`; polling blocks generator until `ctrl_sim.polling_done` |
-| 2 | USER_MAP | vaddr u64, size u64 | `mem_sim.userMap` -> `malloc` in HOST (+CARD if `EN_MEM`) |
+| 2 | USER_MAP | vaddr u64, size u64 | `mem_sim.userMap` -> `malloc` in HOST (+CARD if `EN_VIRT_CARD_MEM`) |
 | 3 | MEM_WRITE | vaddr, len, data[len] | `mem_sim.write` -> copies into host segment (fires `host_sync_done` in interactive mode) |
-| 4 | INVOKE | opcode u8, strm u8, dest u8, vaddr u64, len u64, last u8 | `invokeWrite` (LOCAL_WRITE), `invokeRead` (LOCAL_READ), both (LOCAL_TRANSFER), `invokeOffload/Sync` (`EN_MEM` only); other opcodes -> `done` |
+| 4 | INVOKE | opcode u8, strm u8, dest u8, vaddr u64, len u64, last u8 | `invokeWrite` (LOCAL_WRITE), `invokeRead` (LOCAL_READ), both (LOCAL_TRANSFER), `invokeOffload/Sync` (`EN_VIRT_CARD_MEM` only); other opcodes -> `done` |
 | 5 | SLEEP | cycles u64 | `#(cycles*CLK_PERIOD)` |
 | 6 | CHECK_COMPLETED | opcode u8, count u64, do_polling u8 | optional wait until counter >= count, then writes result to scoreboard |
 | 7 | CLEAR_COMPLETED | - | zero all counters |
@@ -86,10 +86,10 @@ Output ops: `GET_CSR=0 (u64)`, `HOST_WRITE=1 (vaddr u64, len u64, data)`, `IRQ=2
 - `HOST_WRITE` is emitted per data beat by the HOST `stream_simulation` write queue and by `invokeSync`. `HOST_READ` only with `EN_INTERACTIVE`.
 
 ### memory_simulation + stream_simulation + mem_mock
-- `memory_simulation.run_sq_rd_recv/run_sq_wr_recv` monitor `sq_rd`/`sq_wr` (DUT-originated requests) and route them identically to host-invoked ones: `strm` selects HOST / CARD (`EN_MEM`) / RDMA (`EN_RDMA`) mailbox, `dest` selects stream index. Unsupported `strm` -> `$fatal`.
+- `memory_simulation.run_sq_rd_recv/run_sq_wr_recv` monitor `sq_rd`/`sq_wr` (DUT-originated requests) and route them identically to host-invoked ones: `strm` selects HOST / CARD (`EN_VIRT_CARD_MEM`) / RDMA (`EN_RDMA`) mailbox, `dest` selects stream index. Unsupported `strm` -> `$fatal`.
 - `stream_simulation` per (mem type, dest): delays each request `REQ_DELAY=50ns` after `req_time`, looks up the covering segment(s) (assert if some byte is unmapped), then drives `axis_*_recv` (reads; `keep` computed for the tail beat, `last` only if request `last`) or consumes `axis_*_send` (writes; asserts full `keep` on non-final beats, exact tail `keep`, and `tlast` when `last` set; allows an extra empty `last`-only beat). Then posts `c_trs_ack` to `ack_mbx`.
 - `run_ack` converts acks to `cq_rd`/`cq_wr` entries **only when `last` is set**, bumps `completed_counters[LOCAL_READ]` / `[LOCAL_WRITE]` and `[LOCAL_TRANSFER]` (LOCAL_TRANSFER counts write completions), fires event `ack`.
-- Card memory model ("buffer faults", `EN_MEM`): each `userMap` creates a HOST and a CARD segment. `segment.marker==0` means "not resident on card". First CARD read of a non-resident buffer copies the whole host segment to card and sets marker (`is_pagefault`); CARD write sets marker; `LOCAL_OFFLOAD` copies host -> card, sets marker; `LOCAL_SYNC` copies card -> host, emits HOST_WRITE to SW, clears marker. Page-fault copies move the whole `userMap` segment; `OFFLOAD`/`SYNC` copy only `[vaddr, vaddr+len)` yet set/clear the marker for the whole segment. Granularity is never pages.
+- Card memory model ("buffer faults", `EN_VIRT_CARD_MEM`): each `userMap` creates a HOST and a CARD segment. `segment.marker==0` means "not resident on card". First CARD read of a non-resident buffer copies the whole host segment to card and sets marker (`is_pagefault`); CARD write sets marker; `LOCAL_OFFLOAD` copies host -> card, sets marker; `LOCAL_SYNC` copies card -> host, emits HOST_WRITE to SW, clears marker. Page-fault copies move the whole `userMap` segment; `OFFLOAD`/`SYNC` copy only `[vaddr, vaddr+len)` yet set/clear the marker for the whole segment. Granularity is never pages.
 - `mem_mock.malloc` aborts on overlapping segments; accesses to unmapped bytes abort (`$fatal` / `ASSERT`). A request may span adjacent segments (`mem_t.get_segs`); `stream_simulation` looks up the segment per beat.
 - RDMA (`EN_RDMA`): `rdma_mem_mock_remote` (data behind the vFPGA's outgoing requests on `axis_rreq_*`) and `rdma_mem_mock_local` (responses `axis_rrsp_*`). `rdmaLocalRead` issues `rq_rd` opcode `5'h0a` (`strm=STRM_RDMA`), `rdmaLocalWrite` issues `rq_wr` opcode `5'h10` (`strm=STRM_HOST`). See limitations below; host-initiated RDMA is not modeled.
 
@@ -105,7 +105,7 @@ Output ops: `GET_CSR=0 (u64)`, `HOST_WRITE=1 (vaddr u64, len u64, data)`, `IRQ=2
 | `EN_INTERACTIVE` | vFPGA reads of host memory generate `HOST_READ` to SW and stall until SW answers with `MEM_WRITE` (needs SW to still be live; deadlock if generator is in a polling op) | C++ runner always. **Python: unsupported** (`ReceiveMessageType` has no `HOST_READ=4`, so the first such message raises `ValueError` in `io_writer.py` `_read_simulation_output_entry`) |
 | `EN_VERBOSE` | enable `` `VERBOSE`` logs (RTL side) | Python `verbose_logging=True` (default `True` in `FPGAPerformanceTestCase`, which parses these logs) |
 | `EN_VAR_DUMP` | `$dumpfile("dump.vcd")` | manual |
-| `EN_STRM/EN_MEM/EN_RDMA/...` | from generated `lynx_pkg.sv` (CMake config) | `write_hdl.py` op 3 |
+| `EN_HOST_MEM/EN_VIRT_CARD_MEM/EN_RDMA/...` | from generated `lynx_pkg.sv` (CMake config) | `write_hdl.py` op 3 |
 
 ## DPI layer
 - [sim/hw/dpi/file_io.c](../../sim/hw/dpi/file_io.c) exports: `open_pipe_for_non_blocking_reads(path)` (open `O_RDONLY|O_NONBLOCK`, then **blocking** `poll` until the writer produced data, returns fd or -1), `try_read_byte_from_file(fd)` (byte 0..255, `-1` EOF, `-2` no data yet, `-3` error), `close_file(fd)`. Imported in `generator.svh` via `import "DPI-C"`.
@@ -131,7 +131,7 @@ Output ops: `GET_CSR=0 (u64)`, `HOST_WRITE=1 (vaddr u64, len u64, data)`, `IRQ=2
 | `invoke(LOCAL_READ)` | **Copies `sg.len` bytes from `sg.addr` to the sim** (`MEM_WRITE`) then INVOKE LOCAL_READ -> data snapshot at invoke time |
 | `invoke(LOCAL_WRITE)` | INVOKE only; results arrive as `HOST_WRITE` messages that the output thread `memcpy`s straight into the user buffer (after bounds check against `tlb_pages`) |
 | `invoke(LOCAL_TRANSFER)` | Sent as LOCAL_READ(src) then LOCAL_WRITE(dst); note arg-check is `!(isLocalRead && isLocalWrite)` |
-| `invoke(LOCAL_OFFLOAD/SYNC)` | Supported only if the shell config has `EN_MEM`; **without `EN_MEM` the generator's unsupported-opcode branch fires `done` and `tb_user` calls `$finish`** (C++ then reports the sim thread stopped). OFFLOAD first sends `MEM_WRITE` of `[addr, addr+len)`; SYNC data returns as HOST_WRITE for that range only. Blocks via polling `checkCompleted` |
+| `invoke(LOCAL_OFFLOAD/SYNC)` | Supported only if the shell config has `EN_VIRT_CARD_MEM`; **without `EN_VIRT_CARD_MEM` the generator's unsupported-opcode branch fires `done` and `tb_user` calls `$finish`** (C++ then reports the sim thread stopped). OFFLOAD first sends `MEM_WRITE` of `[addr, addr+len)`; SYNC data returns as HOST_WRITE for that range only. Blocks via polling `checkCompleted` |
 | `checkCompleted/clearCompleted` | Supported for local ops (counters in `memory_simulation`); remote RDMA/TCP -> assert |
 | user interrupts (`uisr`) | Supported: `notify` -> IRQ -> `irq_queue` -> `uisr(value)` on `irq_thread`. `pid` is dropped on the C++ side |
 | RDMA / TCP (`initRDMA`, `invoke(rdmaSg)`, `listenTcp`/`stopListenTcp`/`openConnTcp`/`closeConnTcp`, ARP, QP, `connSync`, `closeConn`) | **Unsupported**: `ASSERT("Networking not implemented...")`. The sim `ASSERT` macro is `LOG + assert(false)`, so with `NDEBUG` (e.g. `CMAKE_BUILD_TYPE=Release`, which examples force) it only logs and execution continues (e.g. `initRDMA` returns `nullptr`) |
@@ -212,7 +212,7 @@ No test harness: write a normal Coyote app using `cThread`, compile with `EN_SIM
 | sim `cThread` ([sim/sw/src/cThread.cpp](../../sim/sw/src/cThread.cpp)) | real [sw/src/cThread.cpp](../../sw/src/cThread.cpp): `/dev/fpga*` fd, ioctls, BAR mmap, eventfd; see [software.md](software.md) | API-compatible subset; no driver, no `mmapFpga`, no scheduler/PID registration (`ctid=0`), no `postCmd` (invoke is a protocol message, not a register write; real path: [user_top.md](user/user_top.md#71-invoke---registers---hardware)) |
 | `ctrl_simulation` + `c_axil` -> `axi_ctrl` | `setCSR/getCSR` -> mmap'd user control BAR -> static layer -> shell [cnfg_slave.sv](../../hw/hdl/shell/cnfg_slave.sv)/xbar -> vFPGA `axi_ctrl` ([shell/shell_top.md](shell/shell_top.md), [user/user_top.md](user/user_top.md)) | Only the vFPGA's 64-bit AXI4L slave is exercised; no address decode, no shell/static registers, no AVX path (`EN_AVX` irrelevant). CSR byte address = `offs*8`, as in real `cThread` |
 | `memory_simulation` + `mem_mock(HOST)` + `userMap/getMem` | Host DMA + MMU: page-table setup in driver (`vfpga_gup.c`/`vfpga_ops.c`, TLB programming), TLB lookup in [hw/hdl/mmu](../../hw/hdl/mmu/mmu_top.sv), XDMA/QDMA data movement ([services/mmu.md](services/mmu.md), [driver.md](driver.md), [static/host_dma.md](static/host_dma.md)) | Virtual address -> segment lookup replaces TLB; **no invalidations, credits, dest/pid arbitration, or stream multiplexing latency**; sim `cThread::invoke` emulates page faults by auto-mapping, DUT accesses to unmapped memory are a hard error. Fixed 50 ns request latency |
-| `LOCAL_OFFLOAD/SYNC` + CARD `mem_mock` marker | Card memory migration through driver + CDMA/HBM/DDR ([services/memory.md](services/memory.md)) | Whole-buffer residency flag, only with `EN_MEM`; no striping/channels |
+| `LOCAL_OFFLOAD/SYNC` + CARD `mem_mock` marker | Card memory migration through driver + CDMA/HBM/DDR ([services/memory.md](services/memory.md)) | Whole-buffer residency flag, only with `EN_VIRT_CARD_MEM`; no striping/channels |
 | `sq_rd/sq_wr` monitors, `cq_rd/cq_wr` driver (`c_meta`) | Request/completion queues between vFPGA and shell dynamic layer ([user/user_top.md](user/user_top.md)) | Acks come only when `last`; completion counters live in TB, whereas real `checkCompleted` reads shell counters via driver/BAR |
 | `notify_simulation` -> IRQ message -> `uisr` | `notify` (`irq_not_t{pid,value}`) -> shell -> static IRQ -> driver ISR ([vfpga_uisr.c](../../driver/src/vfpga/vfpga_uisr.c)) -> eventfd -> `cThread` event thread -> `uisr` ([driver.md](driver.md)) | No latency/coalescing/vectors; `pid` discarded in C++ path |
 | `rq_rd/rq_wr` + `rdma_mem_mock_*` + `axis_rreq/rrsp` | RoCEv2 stack, QPs, network service ([services/network.md](services/network.md)) | Only injected remote requests; no network stack, no ARP/QP, no host-initiated RDMA, remote-read responses not checkable |
@@ -224,7 +224,7 @@ No test harness: write a normal Coyote app using `cThread`, compile with `EN_SIM
 - Unmapped memory access, overlapping `userMap`s, misaligned `keep`, or missing `tlast` produce `$fatal` in xsim. The C++ side sees only "thread stopped", check `simulate.log`.
 - `HOST_WRITE` data is written into the user buffer by the output thread as it arrives; since all messages share one ordered pipe, `checkCompleted` result after the data is a valid barrier. Do not read the buffer before completion.
 - `LOCAL_READ` snapshot: modifying the buffer after `invoke` has no effect on data already sent to the sim.
-- `EN_INTERACTIVE` (C++ mode only): DUT reads of host memory trigger `HOST_READ` -> SW answers with `writeMem` from the **current** user buffer. A vFPGA CARD read that page-faults (`EN_MEM`) also sends `HOST_READ` for the whole segment. Deadlock risk if the generator is in a polling op depending on that read (README warning); RDMA reads are fatal in interactive mode.
+- `EN_INTERACTIVE` (C++ mode only): DUT reads of host memory trigger `HOST_READ` -> SW answers with `writeMem` from the **current** user buffer. A vFPGA CARD read that page-faults (`EN_VIRT_CARD_MEM`) also sends `HOST_READ` for the whole segment. Deadlock risk if the generator is in a polling op depending on that read (README warning); RDMA reads are fatal in interactive mode.
 - Python default sim time is 4 us (`overwrite_simulation_time`, or `SimulationTime.till_finished()` = `run -all`, requires proper `tlast`).
 - `LOCAL_TRANSFER`: the completion counter increments on every LOCAL_WRITE completion. The C++ `cThread` splits it into LOCAL_READ(src)+LOCAL_WRITE(dst); a raw `INVOKE LOCAL_TRANSFER` (Python `io_writer`) makes the generator call `invokeWrite`+`invokeRead` with the same request (same vaddr/strm/dest).
 - Large allocations are slow (`mem_mock.malloc` allocates a byte array per segment; warning > 1 MiB).

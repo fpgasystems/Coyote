@@ -40,12 +40,12 @@ import lynxTypes::*;
  */
 module host_req_mux (
     // HOST, one command queue per stream
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     metaIntf.s                          host_sq_host,
     metaIntf.m                          host_local_rd_host,
     metaIntf.m                          host_local_wr_host,
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     metaIntf.s                          host_sq_card,
     metaIntf.m                          host_local_rd_card,
     metaIntf.m                          host_local_wr_card,
@@ -63,7 +63,7 @@ module host_req_mux (
 // ----------------------------------------------------------------------------------------
 // Local requests
 // ----------------------------------------------------------------------------------------
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 metaIntf #(.STYPE(req_t)) host_local_rd_host_int (.*);
 
 host_req_mux_local inst_local_host (
@@ -75,7 +75,7 @@ host_req_mux_local inst_local_host (
 );
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 metaIntf #(.STYPE(req_t)) host_local_rd_card_int (.*);
 
 host_req_mux_local inst_local_card (
@@ -164,8 +164,8 @@ meta_reg #(.DATA_BITS($bits(dreq_t))) inst_reg_remote_rd (.aclk(aclk), .aresetn(
 meta_reg #(.DATA_BITS($bits(dreq_t))) inst_reg_remote_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(host_remote_wr_int), .m_meta(host_remote_wr));
 
 // Merge the local read of the remote writes into the reads of its stream
-`ifdef EN_STRM
-`ifdef EN_MEM
+`ifdef EN_HOST_MEM
+`ifdef EN_VIRT_CARD_MEM
 metaIntf #(.STYPE(req_t)) remote_local_rd_host (.*);
 metaIntf #(.STYPE(req_t)) remote_local_rd_card (.*);
 
@@ -183,7 +183,7 @@ req_arb_2_1 inst_arb_local_rd_card (.aclk(aclk), .aresetn(aresetn), .s_req_0(hos
 req_arb_2_1 inst_arb_local_rd_host (.aclk(aclk), .aresetn(aresetn), .s_req_0(host_local_rd_host_int), .s_req_1(remote_local_rd), .m_req(host_local_rd_host));
 `endif
 `else
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 req_arb_2_1 inst_arb_local_rd_card (.aclk(aclk), .aresetn(aresetn), .s_req_0(host_local_rd_card_int), .s_req_1(remote_local_rd), .m_req(host_local_rd_card));
 `else
 // Without host or card streams, there is no local read path
@@ -192,10 +192,10 @@ assign remote_local_rd.ready = 1'b1;
 `endif
 
 `else
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 `META_ASSIGN(host_local_rd_host_int, host_local_rd_host)
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 `META_ASSIGN(host_local_rd_card_int, host_local_rd_card)
 `endif
 `endif

@@ -54,16 +54,16 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
     metaIntf.s                  rq_wr,
 {% endif %}
 
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     // HOST DATA STREAMS
-    AXI4SR.s                    axis_host_recv [N_STRM_AXI],
-    AXI4SR.m                    axis_host_send [N_STRM_AXI],
+    AXI4SR.s                    axis_host_recv [N_HOST_AXI],
+    AXI4SR.m                    axis_host_send [N_HOST_AXI],
 
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     // CARD DATA STREAMS
-    AXI4SR.s                    axis_card_recv [N_CARD_AXI],
-    AXI4SR.m                    axis_card_send [N_CARD_AXI],
+    AXI4SR.s                    axis_card_recv [N_VIRT_CARD_AXI],
+    AXI4SR.m                    axis_card_send [N_VIRT_CARD_AXI],
 
 {% endif %}
 {% if cnfg.en_rdma %}
@@ -107,14 +107,14 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
 {% if cnfg.en_net %}
 //always_comb rq_wr.tie_off_s();
 {% endif %}
-{% if cnfg.en_strm %}
-{% for i in range(0, cnfg.n_strm_axi) %}
+{% if cnfg.en_host_mem %}
+{% for i in range(0, cnfg.n_host_axi) %}
 //always_comb axis_host_recv[{{i}}].tie_off_s();
 //always_comb axis_host_send[{{i}}].tie_off_m();
 {% endfor %}
 {% endif %}
-{% if cnfg.en_mem %}
-{% for i in range(0, cnfg.n_card_axi) %}
+{% if cnfg.en_virt_card_mem %}
+{% for i in range(0, cnfg.n_virt_card_axi) %}
 //always_comb axis_card_recv[{{i}}].tie_off_s();
 //always_comb axis_card_send[{{i}}].tie_off_m();
 {% endfor %}

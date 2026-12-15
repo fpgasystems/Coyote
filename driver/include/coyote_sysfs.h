@@ -71,7 +71,7 @@ ssize_t cyt_attr_prstats_show(struct kobject *kobj, struct kobj_attribute *attr,
 ssize_t cyt_attr_engines_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf);
 #endif
 
-/// Get Coyote FPGA configuration (N_REGIONS, EN_MEM, EN_STRM, EN_PR, EN_RDMA, TLB config etc.)
+/// Get Coyote FPGA configuration (N_REGIONS, EN_VIRT_CARD_MEM, EN_HOST_MEM, EN_PR, EN_RDMA, TLB config etc.)
 ssize_t cyt_attr_cnfg_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf);
 
 #ifdef PLATFORM_VERSAL

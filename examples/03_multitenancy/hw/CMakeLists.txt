@@ -37,7 +37,7 @@ message("*** Coyote Example 3: Multiple, Parallel AES Encryption Blocks [Hardwar
 set(N_REGIONS 4)
 
 # Enables host memory streams
-set(EN_STRM 1)
+set(EN_HOST_MEM 1)
 
 # Build with optimizations for easier timing closure
 set(BUILD_OPT 1)

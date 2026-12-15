@@ -59,7 +59,7 @@ On the other hand, partial reconfiguration (PR) refers to the reconfiguration of
 .. code-block:: CMake
 
     # Shell parameters
-    set(EN_MEM 1)
+    set(EN_VIRT_CARD_MEM 1)
     set(EN_RDMA 1)
 
     # Enable partial reconfiguration
@@ -103,12 +103,12 @@ Therefore, when using Coyote with PR, you should ensure your floorplan can accom
 
 **Can my application have more than one input stream?** 
 
-Yes, the number of streams from/to the host and card memory can be configured with the cmake parameters ``N_STRM_AXI`` and ``N_CARD_AXI`` respectively. Like the configuration of multiple vFGPAs, this goes into ``CMakeLists.txt``.
+Yes, the number of streams from/to the host and card memory can be configured with the cmake parameters ``N_HOST_AXI`` and ``N_VIRT_CARD_AXI`` respectively. Like the configuration of multiple vFGPAs, this goes into ``CMakeLists.txt``.
 
 .. code-block:: CMake
 
     set(N_REGIONS 1)
-    set(N_STRM_AXI 4)
+    set(N_HOST_AXI 4)
     validation_checks_hw()
 
     load_apps (

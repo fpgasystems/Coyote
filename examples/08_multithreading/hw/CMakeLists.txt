@@ -34,8 +34,8 @@ project(example_08_multithreading)
 message("*** Coyote Example 8: Multi-threaded AES Encryption [Hardware] ***")
 
 # Enables multiple streams from host memory (CPU DDR)
-set(EN_STRM 1)
-set(N_STRM_AXI 4)
+set(EN_HOST_MEM 1)
+set(N_HOST_AXI 4)
 
 # Number of vFPGAs (user applications)
 set(N_REGIONS 1)

@@ -253,16 +253,16 @@ extern bool en_hmm;
 #define TLB_L_PG_SHFT_MASK 0xfc000000
 #define TLB_L_PG_SHIFT_SHIFT 0x1a
 
-#define EN_STRM_MASK 0x1
-#define EN_STRM_SHIFT 0x0
+#define EN_HOST_MEM_MASK 0x1
+#define EN_HOST_MEM_SHIFT 0x0
 #define EN_HBM_MASK 0x2
 #define EN_HBM_SHIFT 0x1
 #define EN_DDR_MASK 0x4
 #define EN_DDR_SHIFT 0x2
-#define N_STRM_AXI_MASK 0x1f8
-#define N_STRM_AXI_SHIFT 0x3
-#define N_CARD_AXI_MASK 0x7e00
-#define N_CARD_AXI_SHIFT 0x9
+#define N_HOST_AXI_MASK 0x1f8
+#define N_HOST_AXI_SHIFT 0x3
+#define N_VIRT_CARD_AXI_MASK 0x7e00
+#define N_VIRT_CARD_AXI_SHIFT 0x9
 #define EN_BLOCK_MEM_MASK 0x8000
 #define EN_BLOCK_MEM_SHIFT 0xf
 #define N_MEM_BLOCKS_MASK 0xff00000000
@@ -1145,10 +1145,10 @@ struct bus_driver_data {
     int n_fpga_reg;                         /* Number of vFPGA regions */
     int en_avx;                             /* Shell is built with AVX support */
     int en_wb;                              /* Shell is built with writeback support */
-    int en_strm;                            /* Streaming interfaces from host are enabled */
-    int en_mem;                             /* Memory interfaces from card are enabled */
+    int en_host_mem;                        /* Streaming interfaces from host are enabled */
+    int en_virt_card_mem;                   /* Memory interfaces from card are enabled */
     int n_host_axi;                         /* Number of host AXI interfaces */
-    int n_card_axi;                         /* Number of card AXI interfaces */
+    int n_virt_card_axi;                    /* Number of card AXI interfaces */
     int en_block_mem;                       /* Versal only: HBM block implementation enabled */
     int n_mem_blocks;                       /* Card memory: number of blocks */
     uint64_t mem_block_size;                /* Card memory: block size [B] */

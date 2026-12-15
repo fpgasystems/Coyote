@@ -102,10 +102,10 @@ assign cq_rd.ready             = 1'b1;
 /////////////////////////////////////////////////////////
 //                TIE OFF UNUSED                      //
 ////////////////////////////////////////////////////////
-// NOTE: Currently, it is not possible to set EN_STRM = 0 (even though
+// NOTE: Currently, it is not possible to set EN_HOST_MEM = 0 (even though
 // host-facing streams aren't used in this example) ---> it leads to
 // synthesis errors in the MMU
-// TODO: Once MMU bug is fixed, remove these tie-offs and set EN_STRM=0
+// TODO: Once MMU bug is fixed, remove these tie-offs and set EN_HOST_MEM=0
 always_comb axis_host_recv[0].tie_off_s();
 always_comb axis_host_send[0].tie_off_m();
 

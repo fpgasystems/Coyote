@@ -65,7 +65,7 @@ Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/W
         ch N_SCHAN      : PR (read, static_slave -> DMA) and writeback (write, wback_dma)
 ```
 
-- `N_HCHAN = 3` (fixed in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), "streaming data, migration, PR&WB"), `N_SCHAN = N_HCHAN-1 = 2`. Shell channel 0 = host streaming (`STRM_CHAN`) if `EN_STRM`, next = card/migration (`CARD_CHAN`) if `EN_MEM`; unused shell channels are tied off in the shell.
+- `N_HCHAN = 3` (fixed in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), "streaming data, migration, PR&WB"), `N_SCHAN = N_HCHAN-1 = 2`. Shell channel 0 = host streaming (`STRM_CHAN`) if `EN_HOST_MEM`, next = card/migration (`CARD_CHAN`) if `EN_VIRT_CARD_MEM`; unused shell channels are tied off in the shell.
 - Static-internal channel arrays are `[N_HCHAN]` (`axis_dyn_in_int`, `dma_rd_req_int`, ...); the shell-visible arrays are `[0+:N_SCHAN]`.
 - US+: each channel `i<N_HCHAN` gets an `xdma_wrapper` (`dmaIntf` -> `xdmaIntf` -> BD `dsc_bypass_{c2h,h2c}_i`). Versal: one `qdma_rd_wrapper` (N_SCHAN channels), one `qdma_wr_wrapper` (N_HCHAN channels), one `qdma_reg_slice`, one `qdma_interrupt_wrapper`.
 - `static_slave.m_pr_dma_rd_req` drives `dma_rd_req_int[N_SCHAN]` directly (PR is not decoupled).

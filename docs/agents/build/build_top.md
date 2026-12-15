@@ -59,7 +59,7 @@ set(CYT_DIR ${CMAKE_SOURCE_DIR}/../../../)                    # REQUIRED: valida
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CYT_DIR}/cmake)
 find_package(CoyoteHW REQUIRED)       # declares ALL cache defaults, finds Vivado + Vitis HLS, defines the macros
 project(my_project)                   # CMAKE_PROJECT_NAME is used for Vivado project/dir names (<name>_shell, <name>_config_i, ...)
-set(EN_STRM 1) ; set(EN_MEM 1) ; set(N_REGIONS 1) ; ...       # configuration
+set(EN_HOST_MEM 1) ; set(EN_VIRT_CARD_MEM 1) ; set(N_REGIONS 1) ; ...   # configuration
 validation_checks_hw()                # derives device/platform/net/mem settings, fatals on illegal combos
 load_apps( VFPGA_C0_0 "src" ... )     # optional: one entry per (config, region)
 create_hw()                           # gen_scripts() + gen_targets()
@@ -116,18 +116,18 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_SHELL_PBLOCK` | 1 | 0/1 | Floorplan the shell (needed for run-time shell reconfiguration + locked static checkpoint). `0` can give better timing | May be 0 only if `BUILD_STATIC=1`, or Versal with `EN_PR=1`. In shell flow (US+) must be 1 (checkpoint already contains pblock). With `EN_PR=1`, 0 selects the non-nested PR flow |
 | `EOS_TIME` | 1000000 | clock cycles | PR "end of startup" timeout (ICAP done lost across SLRs on U55C); reset value of the static `reconfig_eost` register (`RECONFIG_EOS_TIME`), which the driver overwrites with its own `eost` (default 1000000) when `en_pr` | PR only |
 | `COMPRESSED_BITSTREAM` / `UNCOMPRESSED_BITSTREAM` | 1 / 0 | any CMake boolean, converted to 0/1; at least one enabled (fatal otherwise) | Image variants written by `bitgen.tcl` for `cyt_top`, `shell_top` and the vFPGA partials (§8). Compressed images keep the default names (`BITSTREAM.GENERAL.COMPRESS TRUE` from `<dev>_static_base.xdc`); uncompressed ones (`COMPRESS FALSE`) get the suffix `_uncompressed` | Exported (app flow uses the shell's values) |
-| `EN_STRM` | 1 | 0/1 | Host streams (host <-> vFPGA) | |
-| `N_STRM_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
-| `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
+| `EN_HOST_MEM` | 1 | 0/1 | Host streams (host <-> vFPGA) | deprecated names `EN_STRM`, `N_STRM_AXI`, `EN_MEM`, `N_CARD_AXI` still map to the four new options with a CMake deprecation warning (`deprecated_option`); `lynx_pkg` keeps them as aliases |
+| `N_HOST_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
+| `EN_VIRT_CARD_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
 | `CARD_MEM` | `auto` | `auto`/`hbm`/`ddr` | Card-memory type; `auto` = HBM if the board has it (u55c/u280/v80), else DDR (u200/u250) ([memory.md](../services/memory.md) section 1) | type must exist on the board (u280, v80: both); V80 DDR needs `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` |
-| `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
+| `N_VIRT_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
 | `HBM_ADDR_MAP` | `auto` (`unified` → `row_bank_column_bgo`, `block` → `coyote_block`) | `auto` / `coyote_block` (Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG`) / `row_bank_column_bgo` (Vivado's `ROW_BANK_COLUMN_BGO`) | The HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology), for both implementations (`cr_hbm.tcl`); the positions of `SID` and `RA0` set the stride at which small strided accesses start to conflict ([memory.md](../services/memory.md#52-versal-hbm-v80---cr_hbmtcl)) | Versal only; a non-`auto` value elsewhere is fatal |
 | `EN_MEM_STRIPE` | *derived* (§4.2) | unset, or `0`; `1` only where the derived value is already 1 (fatal otherwise) | Coyote striping (`axi_stripe`); a user value overrides the derived one, e.g. `0` for Versal `unified` HBM without striping. Stays in the CMake cache: clear with `-UEN_MEM_STRIPE` | Forcing `1` elsewhere (one memory channel, `block` HBM, US+ HBM) would send fragments outside the reachable memory |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
-| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
+| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_VIRT_CARD_AXI + 1` (if `EN_VIRT_CARD_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
@@ -173,9 +173,9 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944), with `CARD_MEM=ddr` 32/1/`0x50000000000` |
 | `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 256 MiB (268435456)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
 | `AV_DDR`/`AV_HBM` | from `CARD_MEM`: `hbm` (or `auto`) needs `HBM_SIZE > 0`, `ddr` (or `auto` without HBM) needs `DDR_SIZE > 0`; exactly one is 1 |
-| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
+| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_VIRT_CARD_MEM` **or** `EN_TCP`/`EN_RDMA`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
 | `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal without DDR card memory and `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
-| `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_STRM + EN_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
+| `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_HOST_MEM + EN_VIRT_CARD_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
 | `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
 | `PCIE_GT_BITS` | 16 (US+, V80 Gen4), 8 (V80 Gen5) |
@@ -337,12 +337,12 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 | `STATIC_PROBE` | `STAT_PROBE` | static cfg reg 0 ([static_slave.sv](../../../hw/hdl/static/static_slave.sv)) -> `probe_stat` |
 | `SHELL_PROBE`, `N_CHAN`, `N_REGIONS` | `SHELL_PROBE`, `N_CHAN`, `N_REGIONS` | shell cfg regs 0-2 ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)) -> `probe_shell`, `n_fpga_chan`, `n_fpga_reg` |
 | `EN_AVX`, `EN_WB`, `TLBS_*`, `TLBL_*` | `AVX_FLOW`, `WB_FLOW`, TLB orders/assoc/page shift | `ctrl_cnfg` -> `en_avx`, `en_wb`, `stlb_meta`, `ltlb_meta` |
-| `EN_STRM`, `EN_MEM`, `CARD_MEM`, `N_STRM_AXI`, `N_CARD_AXI`, `HBM_IMPL=block`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `STRM_FLOW`, `HBM_FLOW`, `DDR_FLOW`, ..., `BLOCK_MEM_IMPL_EN`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `mem_cnfg` -> `en_strm`, `en_mem` (HBM or DDR bit), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` (+ chunk counts) |
+| `EN_HOST_MEM`, `EN_VIRT_CARD_MEM`, `CARD_MEM`, `N_HOST_AXI`, `N_VIRT_CARD_AXI`, `HBM_IMPL=block`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `STRM_FLOW`, `HBM_FLOW`, `DDR_FLOW`, ..., `BLOCK_MEM_IMPL_EN`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `mem_cnfg` -> `en_host_mem`, `en_virt_card_mem` (HBM or DDR bit), `n_host_axi`, `n_virt_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` (+ chunk counts) |
 | `MEM_START` | `MEM_START` | shell cfg reg 11 `MEM_START_REG` -> `mem_start` |
 | `EN_PR`, `EN_SHELL_PBLOCK`, `EOS_TIME` | `PR_FLOW`, `SHELL_PBLOCK_EN`, `RECONFIG_EOS_TIME` | `pr_cnfg`, `shell_pblock_cnfg` -> `en_pr`, `en_shell_pblock` (driver writes `reconfig_eost` from its `eost` module param) |
 | `EN_RDMA`/`EN_TCP`, `QSFP` | `RDMA_FLOW`, `TCP_FLOW`, `QSFP` | `rdma_cnfg`/`tcp_cnfg` -> `en_rdma`, `en_tcp`, `qsfp` (IP/MAC come from driver module params) |
 
-- `N_STRM_AXI` and `N_CARD_AXI` are each 6-bit fields (`N_STRM_AXI_MASK` 0x1f8, `N_CARD_AXI_MASK` 0x7e00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
+- `N_HOST_AXI` and `N_VIRT_CARD_AXI` are each 6-bit fields (`N_HOST_AXI_MASK` 0x1f8, `N_VIRT_CARD_AXI_MASK` 0x7e00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
 - Not discoverable (compile-time only): `PMTU_BYTES`, `N_OUTSTANDING`, `STRIPE_FRAG_SIZE`, clocks. Driver-side limits to keep in sync: `QDMA_N_ACTIVE_QUEUES >= 3*N_OUTSTANDING` and `MAX_N_REGIONS` in [coyote_defs.h](../../../driver/include/coyote_defs.h).
 - Everything is visible through sysfs (`/sys/kernel/coyote_sysfs_0/cyt_attr_cnfg`); `dmesg` prints the parsed values and `probe returning 0` on success.
 - **Driver build** ([driver/Makefile](../../../driver/Makefile)): `make TARGET_PLATFORM=ultrascale_plus|versal` (default `ultrascale_plus`) -> `build/coyote_driver.ko`; selects `pci_xdma.o` + `-DPLATFORM_ULTRASCALE_PLUS` or `pci_qdma.o` + `-DPLATFORM_VERSAL`. Must be built on the target host (kernel headers via `KERNELDIR`). Insert: `insmod coyote_driver.ko [ip_addr=.. mac_addr=.. eost=<cycles> en_hmm=<bool>]` (`eost` default 1000000; `en_hmm` legacy/deprecated, see [driver/src/coyote_driver.c](../../../driver/src/coyote_driver.c)).

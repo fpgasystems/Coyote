@@ -116,8 +116,8 @@ To build the hardware, one should provide a configuration via *CMake*. The follo
     set(N_REGIONS 2)        # Number of vFPGAs in this specific shell
     set(EN_PR 1)            # Enable partial reconfiguration
     set(N_CONFIG 2)         # Number of PR configurations
-    set(EN_STRM 1)          # Interface to host memory
-    set(EN_MEM 1)           # Interface to FPGA (HBM/DRAM)
+    set(EN_HOST_MEM 1)      # Interface to host memory
+    set(EN_VIRT_CARD_MEM 1) # Interface to FPGA (HBM/DRAM)
 
     # Validate the configuration
     validation_checks_hw() 
@@ -135,6 +135,8 @@ To build the hardware, one should provide a configuration via *CMake*. The follo
 
 Since the static part never changes and is not configurable, Coyote provides a pre-routed and locked static layer checkpoint which is used for linking.
 In this example, Coyote will link to the existing static design floorplanned for the Alveo U55C chip with the above shell configuration.
+
+.. note:: ``EN_STRM``, ``N_STRM_AXI``, ``EN_MEM`` and ``N_CARD_AXI`` have been renamed to ``EN_HOST_MEM``, ``N_HOST_AXI``, ``EN_VIRT_CARD_MEM`` and ``N_VIRT_CARD_AXI``. The old names are deprecated: they still work, with a CMake warning, but will be removed in a future release.
 
 After indicating the path to Coyote repository, the shell configuration is chosen. In this example, we enable two distinct vFPGAs. 
 Each of these functions as an *independent hardware process*, accommodating one user application (*user process*) at a time. 

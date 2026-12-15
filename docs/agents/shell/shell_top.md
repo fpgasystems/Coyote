@@ -59,8 +59,8 @@ shell_top
  ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc)   -> if EN_CARD; see ../services/memory.md
  ├─ design_dynamic_top (dynamic_top_tmplt)
  │    ├─ dcpl_select, decoupling of all vFPGA-facing interfaces (axis/dma/axil/meta decouplers)
- │    ├─ host path (EN_STRM): dma_reg_array -> mux_host -> [axis_ccross to uclk] -> slices -> decoupler
- │    ├─ card path (EN_MEM): cdma (sync/offload + per-vFPGA), axi_stripe, last-rewriter, [ccross], slices, decoupler
+ │    ├─ host path (EN_HOST_MEM): dma_reg_array -> mux_host -> [axis_ccross to uclk] -> slices -> decoupler
+ │    ├─ card path (EN_VIRT_CARD_MEM): cdma (sync/offload + per-vFPGA), axi_stripe, last-rewriter, [ccross], slices, decoupler
  │    ├─ rdma / tcp slices + arbiters (+ccross) ; ARP lookup
  │    ├─ dynamic_crossbar     -> per region: lTLB / sTLB / user CSR / cnfg
  │    ├─ mmu_top              -> per region: TLBs + cnfg_slave[_avx]  (see ../services/mmu.md)
@@ -73,8 +73,8 @@ shell_top
 | Knob (CMake -> `cnfg.*` / `` `EN_*``) | Effect in shell |
 |---|---|
 | `N_REGIONS` (`n_reg`, max 15) | #vFPGAs: `axi_ctrl[i]`, `axim_ctrl[i]`, `dyn_crossbar_i`, `cnfg_slave[_avx]` i, `design_user_wrapper_i`, BSCAN masters. Limit 15 because `usr_irq` is 15 bits and IRQ vector 15 is the PR/reconfig IRQ |
-| `EN_STRM` (`en_strm`), `N_STRM_AXI` | host streaming path in dynamic_top; `m_host_dma_*`, `axis_host`; channel index `STRM_CHAN` (0 if enabled) |
-| `EN_MEM` (`en_mem`), `N_CARD_AXI` | card path (cdma, stripe, `m_axi_ddr[1+N_REGIONS*N_CARD_AXI]`); channel `CARD_CHAN` (0 or 1); needs `EN_CARD` (HBM/DDR) |
+| `EN_HOST_MEM` (`en_host_mem`), `N_HOST_AXI` | host streaming path in dynamic_top; `m_host_dma_*`, `axis_host`; channel index `STRM_CHAN` (0 if enabled) |
+| `EN_VIRT_CARD_MEM` (`en_virt_card_mem`), `N_VIRT_CARD_AXI` | card path (cdma, stripe, `m_axi_ddr[1+N_REGIONS*N_VIRT_CARD_AXI]`); channel `CARD_CHAN` (0 or 1); needs `EN_CARD` (HBM/DDR) |
 | `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces through dynamic_top, `net_stats`, per-stack DDR/HBM AXI (`axi_ddr_rdma/tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). Versal: network not supported (CMake fatal) |
 | `EN_AVX` (`en_avx`) | `axim_ctrl` ports on `design_ctrl`/dynamic_top; `mmu_top` uses `cnfg_slave_avx`; `axi_ctrl_cnfg` of the crossbar is tied off |
 | `EN_WB` (`en_wb`), `N_WBS` (2, or 4 with RDMA) | writeback FIFOs in `cnfg_slave*`, `m_wback` through `shell_data_cc` to static layer (host-memory completion counters) |
@@ -85,7 +85,7 @@ shell_top
 | `TLBS_*/TLBL_*`, `N_TLB_ACTV`, `EN_NRU` | TLB geometry; reported in `CTRL_CNFG_REG` so the driver adapts (see [../services/mmu.md](../services/mmu.md)) |
 | `FDEV_NAME` | selects HBM/DDR/GT ports, `fpga_burn` OBUF (u55c), QSFP low-speed pins (u200/u250) |
 
-Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`): `N_HCHAN=3` host DMA channels in static (stream, migration, PR/WB); `N_SCHAN = N_HCHAN-1 = 2` cross into the shell; `N_CHAN = EN_STRM + EN_MEM`. `STRM_CHAN`/`CARD_CHAN` are compacted indices into `axis_dyn_in/out[N_CHAN]`, `dma_*_req[N_CHAN]`. If `N_CHAN < N_SCHAN`, unused channels are tied off with `tie_off_s/m()` ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt)). `EN_XCH_0 = N_CHAN>0`, `EN_XCH_1 = N_CHAN>1`.
+Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`): `N_HCHAN=3` host DMA channels in static (stream, migration, PR/WB); `N_SCHAN = N_HCHAN-1 = 2` cross into the shell; `N_CHAN = EN_HOST_MEM + EN_VIRT_CARD_MEM`. `STRM_CHAN`/`CARD_CHAN` are compacted indices into `axis_dyn_in/out[N_CHAN]`, `dma_*_req[N_CHAN]`. If `N_CHAN < N_SCHAN`, unused channels are tied off with `tie_off_s/m()` ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt)). `EN_XCH_0 = N_CHAN>0`, `EN_XCH_1 = N_CHAN>1`.
 
 ---
 
@@ -146,7 +146,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 1 (0x08) | `N_CHAN_REG` | R | `N_CHAN` | `n_chan` -> `n_fpga_chan` |
 | 2 (0x10) | `N_REGIONS_REG` | R | `N_REGIONS` | `n_regions` -> `n_fpga_reg` |
 | 3 (0x18) | `CTRL_CNFG_REG` | R | [0] `AVX_FLOW`, [1] BPSS(=1), [2] TLBF(=0), [3] `WB_FLOW`, [7:4] `TLB_S_ORDER`, [11:8] `N_S_ASSOC`, [15:12] `TLB_L_ORDER`, [19:16] `N_L_ASSOC`, [25:20] `PG_S_BITS`, [31:26] `PG_L_BITS` | `ctrl_cnfg`; masks `EN_AVX_MASK`, `TLB_*_MASK` -> `stlb_meta/ltlb_meta`, `en_avx`, `en_wb`. Also forwarded to SW (`IOCTL_READ_SHELL_CONFIG` `tmp[1]`) |
-| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_STRM_AXI`, [14:9] `N_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_strm`, `en_mem` (bit 1 or 2), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
+| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_HOST_AXI`, [14:9] `N_VIRT_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_host_mem`, `en_virt_card_mem` (bit 1 or 2), `n_host_axi`, `n_virt_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
 | 5 (0x28) | `PR_CNFG_REG` | R | `PR_FLOW` | `pr_cnfg` -> `en_pr` |
 | 6 (0x30) | `SHELL_PBLOCK_CNFG_REG` | R | `SHELL_PBLOCK_EN` | `shell_pblock_cnfg` -> `en_shell_pblock` |
 | 7 (0x38) | `RDMA_CNFG_REG` | R | [0] `RDMA_FLOW`, [1] `QSFP` | `rdma_cnfg` -> `en_rdma`, `qsfp` |
@@ -202,7 +202,7 @@ Same layout for the two on purpose: AVX reg `n` at byte `32n` overlays non-AVX r
 | 8..11 -> 0x40..0x58 | 2 -> 0x40 | `STAT_SENT_{LOCAL_RD,LOCAL_WR,REMOTE_RD,REMOTE_WR}` / `stat_sent[4]` | R | 32-bit counters of posted requests (AVX: 4 x 64-bit lanes of one reg) |
 | 12..14 -> 0x60..0x70 | 3 -> 0x60 | `STAT_{INVLDT,PFAULT,NOTIFY}` / `stat_irq[4]` | R | IRQ counters |
 | 16..19 -> 0x80..0x98 | 4 -> 0x80 | `WBACK_{LCL_RD,LCL_WR,RMT_RD,RMT_WR}_OFFS` / `wback[4]` | RW (EN_WB) | host physical base of writeback counter arrays (set by driver at load, `coyote_setup.c`, `cnfg_regs->wback[j]`) |
-| 20 -> 0xA0 | 5 -> 0xA0 | `OFFL_CTRL_REG` / `offl_ctrl` | W: post, R: queue used | [0] `START`, [1] `CTL` (last), [2] `CLR`, [59:32] len (`MEM_LEN_OFFS=32`). (EN_MEM) |
+| 20 -> 0xA0 | 5 -> 0xA0 | `OFFL_CTRL_REG` / `offl_ctrl` | W: post, R: queue used | [0] `START`, [1] `CTL` (last), [2] `CLR`, [59:32] len (`MEM_LEN_OFFS=32`). (EN_VIRT_CARD_MEM) |
 | 21, 22 -> 0xA8, 0xB0 | 5 [127:64], [191:128] | `OFFL_HOST_OFFS`, `OFFL_CARD_OFFS` / `offl_host_offs`, `offl_card_offs` | RW | physical addresses for HOST->card offload. Driver struct also has `offl_len` (idx 23) and `sync_len` (idx 31): **no RTL register exists for them**; length lives in `*_CTRL[59:32]` |
 | 24 -> 0xC0 | 6 -> 0xC0 | `OFFL_STAT_REG` / `offl_stat` | R | RTL increments a 32-bit completed-offload counter in `slv_reg[OFFL_STAT_REG][31:0]`. AVX read returns the whole reg; **non-AVX read returns only `[0] <= slv_reg[..][MEM_DONE]`** (`OFFL_STAT_REG` read case) and `MEM_DONE` is not declared anywhere (REG-03) |
 | 28..30 -> 0xE0..0xF0 | 7 -> 0xE0 | `SYNC_CTRL/HOST/CARD` / `sync_*` | as offload | card->host sync (AVX read-back: REG-04) |
@@ -217,7 +217,7 @@ Same layout for the two on purpose: AVX reg `n` at byte `32n` overlays non-AVX r
 SW mirrors: `enum class CnfgLegRegs` / `CnfgAvxRegs` in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp) (indices above; AVX `STAT_DMA_REG = 64`). `checkCompleted()` uses writeback memory if `en_wb` else reads these counters.
 
 ### 4.2 Request/IRQ flow inside cnfg_slave
-- **Host command:** `CTRL` write with `ACTV` -> `local_post`/`remote_post` (remote iff `strm` is RDMA/TCP, `is_strm_local()`), builds `dreq_t{req_1 (rd), req_2 (wr)}` (`vfid=ID_REG`, `host=1`) -> command queue of its stream -> `m_host_sq_{host,card,remote}` -> MMU. Host stream commands go to the host queue, other local commands to the card queue (with only one of `EN_STRM`/`EN_MEM`, all local commands go to its queue), remote commands to the remote queue; a local command with rd and wr on different streams is split into one command per queue. The queues keep a command that waits for the credits of one stream from blocking the commands of another stream. Completion `ack_t` comes back on `s_host_done_*` / `s_card_done_*` / `s_rdma_done`, increments the per-pid BRAM counter and (EN_WB) emits a `wback_t` {paddr = WBACK base + pid*4, value = counter} that rides `m_wback` to the static layer. End-to-end path: [../user/user_top.md#71-invoke---registers---hardware](../user/user_top.md#71-invoke---registers---hardware).
+- **Host command:** `CTRL` write with `ACTV` -> `local_post`/`remote_post` (remote iff `strm` is RDMA/TCP, `is_strm_local()`), builds `dreq_t{req_1 (rd), req_2 (wr)}` (`vfid=ID_REG`, `host=1`) -> command queue of its stream -> `m_host_sq_{host,card,remote}` -> MMU. Host stream commands go to the host queue, other local commands to the card queue (with only one of `EN_HOST_MEM`/`EN_VIRT_CARD_MEM`, all local commands go to its queue), remote commands to the remote queue; a local command with rd and wr on different streams is split into one command per queue. The queues keep a command that waits for the credits of one stream from blocking the commands of another stream. Completion `ack_t` comes back on `s_host_done_*` / `s_card_done_*` / `s_rdma_done`, increments the per-pid BRAM counter and (EN_WB) emits a `wback_t` {paddr = WBACK base + pid*4, value = counter} that rides `m_wback` to the static layer. End-to-end path: [../user/user_top.md#71-invoke---registers---hardware](../user/user_top.md#71-invoke---registers---hardware).
 - **IRQ:** one `irq_pending` bit; priority order `offload > sync > invalidate > pfault-rd > pfault-wr > notify`. `usr_irq = irq_pending` (-> `m_usr_irq[i]` -> `shell_data_cc` -> static layer MSI-X vector `i`). Driver clears via `ISR.CLR_IRQ_PENDING`. QDMA (Versal) interrupt arbiter holds the bit until cleared ([qdma_interrupt_wrapper.sv](../../../hw/hdl/static/qdma_interrupt_wrapper.sv)).
 
 ---
@@ -332,6 +332,6 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 
 **Add a third `axi_ctrl`-style master or change region window size:** edit address segments in both `cr_ctrl.tcl` files, `shell_top_tmplt` / `dynamic_top_tmplt` ports, and `VFPGA_CTRL_*` in `coyote_defs.h`.
 
-**Add a new shell service (e.g., another stream/channel):** new Jinja-guarded block in `shell_top_tmplt.txt`, new `dynamic_top` port + slicing/CDC pattern (copy the `en_strm` host block), new `` `define`` in `lynx_pkg_tmplt.txt`, new CMake var in `FindCoyoteHW.cmake` + `scripts/base.tcl.in` (`set cfg(...)`), and a status bit in `MEM_CNFG_REG`/`CTRL_CNFG_REG` if the driver/SW must discover it.
+**Add a new shell service (e.g., another stream/channel):** new Jinja-guarded block in `shell_top_tmplt.txt`, new `dynamic_top` port + slicing/CDC pattern (copy the `en_host_mem` host block), new `` `define`` in `lynx_pkg_tmplt.txt`, new CMake var in `FindCoyoteHW.cmake` + `scripts/base.tcl.in` (`set cfg(...)`), and a status bit in `MEM_CNFG_REG`/`CTRL_CNFG_REG` if the driver/SW must discover it.
 
 **Debug tips:** the shell-flow generated sources are in `<build>/<project>_shell/hdl/` (`shell_top.sv`, `dynamic_top.sv`, `lynx_pkg.sv`); check there which `` `EN_*`` and `cnfg` branches were taken. Driver logs the decoded shell config at insmod (`dbg_info` in `read_shell_config`); `sysfs` `cyt_attr_cnfg` dumps it.

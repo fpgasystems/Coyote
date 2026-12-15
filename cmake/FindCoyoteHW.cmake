@@ -75,17 +75,19 @@ set(SIM_CLOCK_PERIOD "4ns" CACHE STRING "Clock period used in the simulation. Ca
 ## MEMORY & STREAMS
 ##
 
-# Enable streams from host
-set(EN_STRM 1 CACHE STRING "Enable host streams")
+# Enable streams from host memory
+set(EN_HOST_MEM 1 CACHE STRING "Enable host memory streams")
 
-# Number of parallel streams from host (per vFPGA)
-set(N_STRM_AXI 1 CACHE STRING "Number of host streams")
+# Number of parallel streams from host memory (per vFPGA)
+set(N_HOST_AXI 1 CACHE STRING "Number of host memory streams")
 
-# Enable streams from card memory (HBM/DDR)
-set(EN_MEM 0 CACHE STRING "Enable memory streams")
+# Enable virtualized streams from card memory (HBM/DDR)
+set(EN_VIRT_CARD_MEM 0 CACHE STRING "Enable virtualized card memory streams")
 
-# Number of parallel streams from card memory (per vFPGA)
-set(N_CARD_AXI 1 CACHE STRING "Number of memory streams")
+# Number of parallel virtualized streams from card memory (per vFPGA)
+set(N_VIRT_CARD_AXI 1 CACHE STRING "Number of virtualized card memory streams")
+
+# Deprecated: EN_STRM, N_STRM_AXI, EN_MEM and N_CARD_AXI; if set, they override the four options above
 
 # Enable automatic placement of DDRs (only applicable for DDR-enabled UltraScale+ devices)
 set(DDR_AUTO 1 CACHE STRING "Automatic placement of DDRs")
@@ -343,11 +345,24 @@ function(period_calc expr out)
     set(${out} ${__out} PARENT_SCOPE)
 endfunction()
 
+# Maps a deprecated option to its new name; a deprecated option that is set overrides the new one
+macro(deprecated_option OLD NEW)
+    if(DEFINED ${OLD})
+        message(DEPRECATION "${OLD} is deprecated; use ${NEW}.")
+        set(${NEW} ${${OLD}})
+    endif()
+endmacro()
+
 # Performs base validation checks of configured parmeters and sets the other params
 macro(validation_checks_hw)
     if(NOT DEFINED CYT_DIR)
         message(FATAL_ERROR "Coyote directory not set.")
     endif()
+
+    deprecated_option(EN_STRM EN_HOST_MEM)
+    deprecated_option(N_STRM_AXI N_HOST_AXI)
+    deprecated_option(EN_MEM EN_VIRT_CARD_MEM)
+    deprecated_option(N_CARD_AXI N_VIRT_CARD_AXI)
 
     # On UltraScale+ devices, Coyote floorplans the shell and the static layer
     # Since the static layer rerely changes, a routed and locked checkpoint is provided
@@ -686,7 +701,7 @@ macro(validation_checks_hw)
                 set(EN_HCARD 1)
             endif()
         else()
-            if(EN_MEM)
+            if(EN_VIRT_CARD_MEM)
                 if(AV_DDR)
                     set(EN_DCARD 1)
                     set(EN_HCARD 0)
@@ -769,8 +784,8 @@ macro(validation_checks_hw)
         set(N_MEM_CHAN 0)
         set(N_NET_CHAN 0)
         MATH(EXPR N_NET_CHAN "${N_TCP_CHAN} + ${N_RDMA_CHAN}")
-        if(EN_MEM)
-            MATH(EXPR N_MEM_CHAN "${N_REGIONS} * ${N_CARD_AXI} + 1 + ${N_MEM_CHAN}")
+        if(EN_VIRT_CARD_MEM)
+            MATH(EXPR N_MEM_CHAN "${N_REGIONS} * ${N_VIRT_CARD_AXI} + 1 + ${N_MEM_CHAN}")
         endif()
         if(EN_TCP OR EN_RDMA)
             MATH(EXPR N_MEM_CHAN "${N_NET_CHAN} + ${N_MEM_CHAN}")
@@ -879,10 +894,10 @@ macro(validation_checks_hw)
         MATH(EXPR N_SCHAN "${N_HCHAN}-1")
 
         set(N_CHAN 0)
-        if(EN_STRM)
+        if(EN_HOST_MEM)
             MATH(EXPR N_CHAN "${N_CHAN}+1")
         endif()
-        if(EN_MEM)
+        if(EN_VIRT_CARD_MEM)
             MATH(EXPR N_CHAN "${N_CHAN}+1")
         endif()
 
@@ -891,17 +906,17 @@ macro(validation_checks_hw)
         set(CARD_CHAN -1 CACHE STRING "Memory channel.")
         set(MULT_STRM_AXI 0)
         set(MULT_CARD_AXI 0)
-        if(EN_STRM)
+        if(EN_HOST_MEM)
             set(STRM_CHAN ${NN})
             MATH(EXPR NN "${NN}+1")
-            if(N_STRM_AXI GREATER 1)
+            if(N_HOST_AXI GREATER 1)
                 set(MULT_STRM_AXI 1)
             endif()
         endif()
-        if(EN_MEM)
+        if(EN_VIRT_CARD_MEM)
             set(CARD_CHAN ${NN})
             MATH(EXPR NN "${NN}+1")
-            if(N_CARD_AXI GREATER 1)
+            if(N_VIRT_CARD_AXI GREATER 1)
                 set(MULT_CARD_AXI 1)
             endif()
         endif()

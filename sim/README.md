@@ -75,7 +75,7 @@ The `data` field is expected to match `len` in length.
 `INVOKE` encodes calls to `invoke(...)` which trigger memory movements to and from the vFPGA from the CPU side.
 The `opcode` field is one of the values of `CoyoteOper`.
 At the moment, `LOCAL_WRITE`, `LOCAL_READ`, `LOCAL_TRANSFER`, `LOCAL_OFFLOAD`, and `LOCAL_SYNC` are supported.
-The `strm` field is for `STRM_HOST` or `STRM_CARD` and `dest` encodes the index of the stream and has to be smaller than `N_STRM_AXI` and `N_CARD_AXI` respectively.
+The `strm` field is for `STRM_HOST` or `STRM_CARD` and `dest` encodes the index of the stream and has to be smaller than `N_HOST_AXI` and `N_VIRT_CARD_AXI` respectively.
 
 ```
 +---------+------+------+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+------+

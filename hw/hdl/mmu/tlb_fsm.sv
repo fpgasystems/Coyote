@@ -49,14 +49,14 @@ module tlb_fsm #(
 	tlbIntf.m							sTlb,
 
 	// DMA
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 	metaIntf.m   						m_host_done,
     dmaIntf.m   						m_HDMA, // Host
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 	metaIntf.m   						m_card_done,
-    dmaIntf.m 							m_DDMA [N_CARD_AXI], // Card
+    dmaIntf.m 							m_DDMA [N_VIRT_CARD_AXI], // Card
 `endif
 
 	// Requests
@@ -97,7 +97,7 @@ localparam integer HPID_S_OFFS     = TAG_S_BITS + PID_BITS + STRM_BITS + 1 + PHY
 localparam integer TLB_L_DATA_BITS = TAG_L_BITS + PID_BITS + STRM_BITS + 1 + PHY_L_BITS + HPID_BITS;
 localparam integer TLB_S_DATA_BITS = TAG_S_BITS + PID_BITS + STRM_BITS + 1 + PHY_S_BITS + HPID_BITS;
 localparam integer N_OUTSTANDING_BITS = clog2s(N_TLB_ACTV);
-localparam integer N_CARD_AXI_BITS = clog2s(N_CARD_AXI);
+localparam integer N_CARD_AXI_BITS = clog2s(N_VIRT_CARD_AXI);
 
 localparam integer RTRN_IDLE = 0;
 localparam integer RTRN_LOCKED = 1;
@@ -109,11 +109,11 @@ localparam integer ACK_BUFFER_SIZE = 2 + STRM_BITS + DEST_BITS + PID_BITS;
 typedef enum logic[4:0] {ST_IDLE, ST_LOCKED,
                          ST_MUTEX, ST_WAIT_1, ST_WAIT_2, ST_CHECK,
 					     ST_HIT_LARGE, ST_HIT_SMALL, ST_CALC_LARGE, ST_CALC_SMALL, // timing extra states
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
                          ST_INVLDT_HOST, ST_INVLDT_LUP_HOST, ST_INVLDT_WAIT_HOST, ST_INVLDT_CMP_HOST,
                          ST_HOST_SEND,
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                          ST_INVLDT_CARD, ST_INVLDT_LUP_CARD, ST_INVLDT_WAIT_CARD, ST_INVLDT_CMP_CARD,
                          ST_CARD_SEND,
 `endif
@@ -166,7 +166,7 @@ logic in_flight_C, in_flight_N;
 inv_t invldt_C, invldt_N;
 
 // In flight and ack buffers
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 logic [N_OUTSTANDING_BITS-1:0] head_host_C, head_host_N;
 logic [N_OUTSTANDING_BITS-1:0] tail_host_C, tail_host_N;
 logic issued_host_C, issued_host_N;
@@ -195,37 +195,37 @@ dma_rsp_t hdma_rsp;
 
 `endif 
 
-`ifdef EN_MEM
-logic [N_CARD_AXI-1:0][N_OUTSTANDING_BITS-1:0] head_card_C, head_card_N;
-logic [N_CARD_AXI-1:0][N_OUTSTANDING_BITS-1:0] tail_card_C, tail_card_N;
-logic [N_CARD_AXI-1:0] issued_card_C, issued_card_N;
+`ifdef EN_VIRT_CARD_MEM
+logic [N_VIRT_CARD_AXI-1:0][N_OUTSTANDING_BITS-1:0] head_card_C, head_card_N;
+logic [N_VIRT_CARD_AXI-1:0][N_OUTSTANDING_BITS-1:0] tail_card_C, tail_card_N;
+logic [N_VIRT_CARD_AXI-1:0] issued_card_C, issued_card_N;
 logic [N_CARD_AXI_BITS-1:0] card_dest_C, card_dest_N; //
 logic [N_CARD_AXI_BITS-1:0] ccurr_dest;
 
 // in flight buff
-logic [N_CARD_AXI-1:0][N_OUTSTANDING_BITS-1:0] req_card_addr;
-logic [N_CARD_AXI-1:0][HPID_BITS+LEN_BITS+VADDR_BITS-1:0] req_card_in_data;
-logic [N_CARD_AXI-1:0][HPID_BITS+LEN_BITS+VADDR_BITS-1:0] req_card_out_data;
-logic [N_CARD_AXI-1:0][3:0] req_card_tmp;
-logic [N_CARD_AXI-1:0][(4+HPID_BITS+LEN_BITS+VADDR_BITS)/8-1:0] req_card_in_we;
+logic [N_VIRT_CARD_AXI-1:0][N_OUTSTANDING_BITS-1:0] req_card_addr;
+logic [N_VIRT_CARD_AXI-1:0][HPID_BITS+LEN_BITS+VADDR_BITS-1:0] req_card_in_data;
+logic [N_VIRT_CARD_AXI-1:0][HPID_BITS+LEN_BITS+VADDR_BITS-1:0] req_card_out_data;
+logic [N_VIRT_CARD_AXI-1:0][3:0] req_card_tmp;
+logic [N_VIRT_CARD_AXI-1:0][(4+HPID_BITS+LEN_BITS+VADDR_BITS)/8-1:0] req_card_in_we;
 
 // ack buffs can't use meta here (Xilinx will never fix the interfaces ...)
-logic [N_CARD_AXI-1:0] ack_buff_card_sink_valid;
-logic [N_CARD_AXI-1:0] ack_buff_card_sink_ready;
-logic [N_CARD_AXI-1:0][ACK_BUFFER_SIZE - 1:0] ack_buff_card_sink_data;
+logic [N_VIRT_CARD_AXI-1:0] ack_buff_card_sink_valid;
+logic [N_VIRT_CARD_AXI-1:0] ack_buff_card_sink_ready;
+logic [N_VIRT_CARD_AXI-1:0][ACK_BUFFER_SIZE - 1:0] ack_buff_card_sink_data;
 
-logic [N_CARD_AXI-1:0] ack_buff_card_src_valid;
-logic [N_CARD_AXI-1:0] ack_buff_card_src_ready;
-logic [N_CARD_AXI-1:0][ACK_BUFFER_SIZE - 1:0] ack_buff_card_src_data;
+logic [N_VIRT_CARD_AXI-1:0] ack_buff_card_src_valid;
+logic [N_VIRT_CARD_AXI-1:0] ack_buff_card_src_ready;
+logic [N_VIRT_CARD_AXI-1:0][ACK_BUFFER_SIZE - 1:0] ack_buff_card_src_data;
 
 // I/O 
-logic [N_CARD_AXI-1:0] ddma_valid;
-logic [N_CARD_AXI-1:0] ddma_ready;
-dma_req_t [N_CARD_AXI-1:0] ddma_req;
-dma_rsp_t [N_CARD_AXI-1:0] ddma_rsp;
+logic [N_VIRT_CARD_AXI-1:0] ddma_valid;
+logic [N_VIRT_CARD_AXI-1:0] ddma_ready;
+dma_req_t [N_VIRT_CARD_AXI-1:0] ddma_req;
+dma_rsp_t [N_VIRT_CARD_AXI-1:0] ddma_rsp;
 
-metaIntf #(.STYPE(ack_t)) card_done [N_CARD_AXI] (.*);
-metaIntf #(.STYPE(ack_t)) card_done_q [N_CARD_AXI] (.*);
+metaIntf #(.STYPE(ack_t)) card_done [N_VIRT_CARD_AXI] (.*);
+metaIntf #(.STYPE(ack_t)) card_done_q [N_VIRT_CARD_AXI] (.*);
 
 `endif
 
@@ -234,15 +234,15 @@ logic [VADDR_BITS-1:0] vaddr_delta_L_N, vaddr_delta_L_C;
 logic [VADDR_BITS-1:0] vaddr_delta_S_N, vaddr_delta_S_C;
 
 // -- I/O ---------------------------------------------------------------------------------------------------
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 assign m_HDMA.valid = hdma_valid;
 assign hdma_ready = m_HDMA.ready;
 assign m_HDMA.req = hdma_req;
 assign hdma_rsp = m_HDMA.rsp;
 `endif 
 
-`ifdef EN_MEM
-for(genvar i = 0; i < N_CARD_AXI; i++) begin
+`ifdef EN_VIRT_CARD_MEM
+for(genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
     assign m_DDMA[i].valid = ddma_valid[i];
     assign ddma_ready[i] = m_DDMA[i].ready;
     assign m_DDMA[i].req = ddma_req[i];
@@ -294,12 +294,12 @@ always_ff @(posedge aclk) begin: PROC_REG
         vaddr_delta_L_C <= 'X;
         vaddr_delta_S_C <= 'X;
 
-    `ifdef EN_STRM
+    `ifdef EN_HOST_MEM
         head_host_C <= 0;
         tail_host_C <= 0;
         issued_host_C <= 1'b0;
     `endif
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         head_card_C <= 0;
         tail_card_C <= 0;
         issued_card_C <= 1'b0;
@@ -343,12 +343,12 @@ always_ff @(posedge aclk) begin: PROC_REG
         vaddr_delta_L_C <= vaddr_delta_L_N;
         vaddr_delta_S_C <= vaddr_delta_S_N;
 
-    `ifdef EN_STRM
+    `ifdef EN_HOST_MEM
         head_host_C <= head_host_N;
         tail_host_C <= tail_host_N;
         issued_host_C <= issued_host_N;
     `endif
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         head_card_C <= head_card_N;
         tail_card_C <= tail_card_N;
         issued_card_C <= issued_card_N;
@@ -373,10 +373,10 @@ always_comb begin: NSL
                     state_N = ST_LOCKED;
                 end
                 else begin
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                     state_N = ST_INVLDT_CARD;
 `endif
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
                     state_N = ST_INVLDT_HOST;
 `endif 
                 end
@@ -402,10 +402,10 @@ always_comb begin: NSL
                     state_N = ST_IDLE;
                 end
                 else begin
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                     state_N = ST_INVLDT_CARD;
 `endif
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
                     state_N = ST_INVLDT_HOST;
 `endif 
                 end
@@ -416,7 +416,7 @@ always_comb begin: NSL
         // Invalidation states
         //
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
         // Host invalidate
         ST_INVLDT_HOST: begin
             if(issued_host_C) begin
@@ -424,7 +424,7 @@ always_comb begin: NSL
             end
             else begin
                 state_N = ST_INVLDT_EVAL;
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                 state_N = ST_INVLDT_CARD;
 `endif
             end
@@ -441,7 +441,7 @@ always_comb begin: NSL
         ST_INVLDT_CMP_HOST: begin
             if(head_host_C == invldt_pntr_C) begin
                 state_N = ST_INVLDT_EVAL;
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                 state_N = ST_INVLDT_CARD;
 `endif   
             end
@@ -451,14 +451,14 @@ always_comb begin: NSL
         end
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
         // Card invalidate
         ST_INVLDT_CARD: begin
             if(issued_card_C[card_dest_C]) begin
                 state_N = ST_INVLDT_LUP_CARD;
             end
             else begin
-                state_N = (card_dest_C == N_CARD_AXI - 1) ? ST_INVLDT_EVAL : ST_INVLDT_CARD;
+                state_N = (card_dest_C == N_VIRT_CARD_AXI - 1) ? ST_INVLDT_EVAL : ST_INVLDT_CARD;
             end
         end
 
@@ -472,7 +472,7 @@ always_comb begin: NSL
 
         ST_INVLDT_CMP_CARD: begin
             if(head_card_C[card_dest_C] == invldt_pntr_C) begin
-                state_N = (card_dest_C == N_CARD_AXI - 1) ? ST_INVLDT_EVAL : ST_INVLDT_CARD;
+                state_N = (card_dest_C == N_VIRT_CARD_AXI - 1) ? ST_INVLDT_EVAL : ST_INVLDT_CARD;
             end
             else begin
                 state_N = ST_INVLDT_LUP_CARD;
@@ -483,10 +483,10 @@ always_comb begin: NSL
         // Invalidation evaluation
         ST_INVLDT_EVAL: begin
             if(in_flight_C) begin
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                 state_N = ST_INVLDT_CARD;
 `endif
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
                 state_N = ST_INVLDT_HOST;
 `endif 
             end
@@ -534,8 +534,8 @@ always_comb begin: NSL
 		
 		// Calc.
 		ST_CALC_LARGE:
-`ifdef EN_STRM
-    `ifdef EN_MEM
+`ifdef EN_HOST_MEM
+    `ifdef EN_VIRT_CARD_MEM
 			if(strm_C == STRM_HOST) 
 				state_N = ST_HOST_SEND;
 			else
@@ -547,8 +547,8 @@ always_comb begin: NSL
 			state_N = ST_CARD_SEND;
 `endif
 		ST_CALC_SMALL:
-`ifdef EN_STRM
-	`ifdef EN_MEM
+`ifdef EN_HOST_MEM
+	`ifdef EN_VIRT_CARD_MEM
 			if(strm_C == STRM_HOST) 
 				state_N = ST_HOST_SEND;
 			else
@@ -561,13 +561,13 @@ always_comb begin: NSL
 `endif
 
         // Send DMA requests
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 		ST_HOST_SEND:
 			if(hdma_ready && (!issued_host_C || (head_host_C != tail_host_C)))
 				state_N = len_C ? ST_MUTEX : ST_IDLE; 
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 		ST_CARD_SEND:
     `ifdef MULT_CARD_AXI
         if(ddma_ready[ccurr_dest] && (!issued_card_C[ccurr_dest] || (head_card_C[ccurr_dest] != tail_card_C[ccurr_dest])))
@@ -593,10 +593,10 @@ always_comb begin: NSL
             
         ST_MISS_IDLE: begin
             if(s_invldt.valid) begin
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                 state_N = ST_INVLDT_CARD;
 `endif
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
                 state_N = ST_INVLDT_HOST;
 `endif 
             end
@@ -703,7 +703,7 @@ always_comb begin: DP
 
     hit = lTlb.hit | sTlb.hit;
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     head_host_N = head_host_C;
     tail_host_N = hdma_rsp.done ? tail_host_C + 1 : tail_host_C;
     issued_host_N = (hdma_rsp.done && (tail_host_N == head_host_C)) ? 1'b0 : issued_host_C;
@@ -729,12 +729,12 @@ always_comb begin: DP
 	hdma_valid = 1'b0;
 `endif 
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     head_card_N = head_card_C;
     card_dest_N = card_dest_C;
 
     // acks
-    for(int i = 0; i < N_CARD_AXI; i++) begin
+    for(int i = 0; i < N_VIRT_CARD_AXI; i++) begin
         tail_card_N[i] = ddma_rsp[i].done ? tail_card_C[i] + 1 : tail_card_C[i];
         issued_card_N[i] = (ddma_rsp[i].done && (tail_card_N[i] == head_card_C[i])) ? 1'b0 : issued_card_C[i];
 
@@ -752,7 +752,7 @@ always_comb begin: DP
     end
 
     // m_DDMA
-    for(int i = 0; i < N_CARD_AXI; i++) begin
+    for(int i = 0; i < N_VIRT_CARD_AXI; i++) begin
         ddma_req[i].paddr = paddr_C;
         ddma_req[i].len = plen_C;
         ddma_req[i].last = !len_C && last_C;
@@ -780,7 +780,7 @@ always_comb begin: DP
                     invldt_N = s_invldt.data;
 
                     in_flight_N = 1'b0;
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                     card_dest_N = 0;
 `endif   
                     rtrn_N = RTRN_IDLE;
@@ -799,14 +799,14 @@ always_comb begin: DP
 					dest_N = cch_buff_src.data.dest;
 					last_N = cch_buff_src.data.last;
                     host_N = cch_buff_src.data.host;
-            `ifdef EN_STRM
-                `ifdef EN_MEM
+            `ifdef EN_HOST_MEM
+                `ifdef EN_VIRT_CARD_MEM
 					strm_N = cch_buff_src.data.strm;
                 `else
                     strm_N = STRM_HOST;
                 `endif
             `else
-                `ifdef EN_MEM
+                `ifdef EN_VIRT_CARD_MEM
                     strm_N = STRM_CARD;
                 `endif
             `endif
@@ -827,14 +827,14 @@ always_comb begin: DP
 					dest_N = s_req.data.dest;
 					last_N = s_req.data.last;
                     host_N = s_req.data.host;
-			`ifdef EN_STRM
-                `ifdef EN_MEM
+			`ifdef EN_HOST_MEM
+                `ifdef EN_VIRT_CARD_MEM
 					strm_N = s_req.data.strm;
                 `else
                     strm_N = STRM_HOST;
                 `endif
             `else
-                `ifdef EN_MEM
+                `ifdef EN_VIRT_CARD_MEM
                         strm_N = STRM_CARD;
                 `endif
             `endif
@@ -858,7 +858,7 @@ always_comb begin: DP
                     invldt_N = s_invldt.data;
 
                     in_flight_N = 1'b0;
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                     card_dest_N = 0;
 `endif   
                     rtrn_N = RTRN_LOCKED;
@@ -870,7 +870,7 @@ always_comb begin: DP
         // Invalidations 
         //
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
         // Host invalidate
         ST_INVLDT_HOST: begin
             invldt_pntr_N = tail_host_C + 1;
@@ -894,7 +894,7 @@ always_comb begin: DP
         end
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
         // Card invalidate
         ST_INVLDT_CARD: begin
             invldt_pntr_N = tail_card_C[card_dest_C] + 1;
@@ -991,7 +991,7 @@ always_comb begin: DP
 			end
 		end
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 		ST_HOST_SEND: begin
             if(hdma_ready && (!issued_host_C || (head_host_C != tail_host_C))) begin
                 hdma_valid = 1'b1;
@@ -1005,7 +1005,7 @@ always_comb begin: DP
 		end
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
         ST_CARD_SEND: begin
     `ifdef MULT_CARD_AXI
             if(ddma_ready[ccurr_dest] && (!issued_card_C[ccurr_dest] || (head_card_C[ccurr_dest] != tail_card_C[ccurr_dest]))) begin
@@ -1068,7 +1068,7 @@ always_comb begin: DP
                     invldt_N = s_invldt.data;
 
                     in_flight_N = 1'b0;
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                     card_dest_N = 0;
 `endif   
                     rtrn_N = RTRN_MISS;
@@ -1125,7 +1125,7 @@ axis_data_fifo_cch_req_128 inst_cch_buff (
 assign m_pfault_rng = pf_rng_C;
 
 // buff.
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 ram_sp_c #(
     .ADDR_BITS(N_OUTSTANDING_BITS),
     .DATA_BITS(4+HPID_BITS+LEN_BITS+VADDR_BITS)
@@ -1164,8 +1164,8 @@ assign m_host_done.data.vfid = ID_REG;
 assign m_host_done.data.rsrvd = 0;
 `endif
 
-`ifdef EN_MEM
-for(genvar i = 0; i < N_CARD_AXI; i++) begin
+`ifdef EN_VIRT_CARD_MEM
+for(genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
     ram_sp_c #(
         .ADDR_BITS(N_OUTSTANDING_BITS),
         .DATA_BITS(4+HPID_BITS+LEN_BITS+VADDR_BITS)
@@ -1208,10 +1208,10 @@ for(genvar i = 0; i < N_CARD_AXI; i++) begin
 end
 
 `ifdef MULT_CARD_AXI
-    for(genvar i = 0; i < N_CARD_AXI; i++)
+    for(genvar i = 0; i < N_VIRT_CARD_AXI; i++)
         queue_meta #(.QDEPTH(8)) inst_cmpl_q (.aclk(aclk), .aresetn(aresetn), .s_meta(card_done[i]), .m_meta(card_done_q[i]));
 
-    meta_arbiter #(.N_ID(N_CARD_AXI), .N_ID_BITS(N_CARD_AXI_BITS), .DATA_BITS($bits(ack_t))) inst_arb_card_done (
+    meta_arbiter #(.N_ID(N_VIRT_CARD_AXI), .N_ID_BITS(N_CARD_AXI_BITS), .DATA_BITS($bits(ack_t))) inst_arb_card_done (
         .aclk(aclk),
         .aresetn(aresetn),
         .s_meta(card_done_q),

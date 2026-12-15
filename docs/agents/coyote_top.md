@@ -86,7 +86,7 @@ Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ul
 |---|---|
 | Flow | `FDEV_NAME`, `BUILD_STATIC` / `BUILD_SHELL` (default) / `BUILD_APP` |
 | Regions / PR | `N_REGIONS` (≤15), `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `EN_SHELL_PBLOCK` |
-| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP`, `EN_SNIFFER` (needs `EN_RDMA`), `EN_NET_0/1` (QSFP, one at a time) |
+| Interfaces | `EN_HOST_MEM`/`N_HOST_AXI`, `EN_VIRT_CARD_MEM`/`N_VIRT_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP`, `EN_SNIFFER` (needs `EN_RDMA`), `EN_NET_0/1` (QSFP, one at a time) |
 | Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `SCLK_F`/`PCIE_GEN` (Versal) |
 | Features | `EN_AVX`, `EN_WB`, `EN_STATS`, `HBM_SPLIT` (US+), `HBM_IMPL`/`HBM_ADDR_MAP` (Versal), `TLBS_*`/`TLBL_*` (TLB sizes) |
 
@@ -100,8 +100,8 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 ## Use cases (from examples)
 | Example | Demonstrates | Key features / flags |
 |---|---|---|
-| [01_hello_world](../../examples/01_hello_world/) | Build flow, data movement, `cThread` | `axis_host_*`, `axis_card_*` (`EN_MEM`), `invoke(LOCAL_*)`, hugepages |
-| [02_hls_vadd](../../examples/02_hls_vadd/) | HLS kernel, multiple parallel streams | `N_STRM_AXI>1`, SG `dest` → `tdest` |
+| [01_hello_world](../../examples/01_hello_world/) | Build flow, data movement, `cThread` | `axis_host_*`, `axis_card_*` (`EN_VIRT_CARD_MEM`), `invoke(LOCAL_*)`, hugepages |
+| [02_hls_vadd](../../examples/02_hls_vadd/) | HLS kernel, multiple parallel streams | `N_HOST_AXI>1`, SG `dest` → `tdest` |
 | [03_multitenancy](../../examples/03_multitenancy/) | Multiple vFPGAs, user CSRs | `N_REGIONS>1`, `axi_ctrl`, `setCSR` |
 | [04_user_interrupts](../../examples/04_user_interrupts/) | HW→SW interrupts | `notify`, uisr callback |
 | [05_reconfigure_shell](../../examples/05_reconfigure_shell/) | Run-time shell reconfiguration | sw only; reuses bitstreams of 04 + 02; `cRcnfg::reconfigureShell` |
@@ -110,7 +110,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [08_multithreading](../../examples/08_multithreading/) | Many SW threads share one vFPGA | `ctid`, pipelined AES |
 | [09_perf_rdma](../../examples/09_perf_rdma/) | 100G RoCEv2 (US+ only) | `EN_RDMA`, `cThread::initRDMA` (out-of-band TCP QP exchange), `invoke(REMOTE_RDMA_*)` |
 | [10_app_reconfiguration](../../examples/10_app_reconfiguration/) | App reconfiguration + background service | `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `cService`, `cFunc`, `cConn` |
-| [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+ only) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
+| [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+ only) | `EN_SNIFFER`, `EN_RDMA`, `EN_VIRT_CARD_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).

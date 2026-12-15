@@ -19,8 +19,8 @@
 | [hw/hdl/cdma/cdma_a/](../../../hw/hdl/cdma/cdma_a/), [hw/hdl/cdma/cdma_x/cdma.sv](../../../hw/hdl/cdma/cdma_x/cdma.sv) | Unused alternatives (aligned; Xilinx DataMover wrapper) |
 | [hw/templates/common/shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) | Instantiates `design_ddr`/`design_hbm`/`hbm_cc_dwc`, `axi_mem[N_MEM_CHAN]`, network `axi_stripe`s, HBM clocks (`IBUFDS0_inst`, `clk_gen_hbm`)/`hbm_cc_dwc` |
 | [hw/templates/common/dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) | Sync/offload `cdma` + `axi_stripe` (`inst_cdma_sync`, `inst_strp_sync`), per-vFPGA `cdma` + `axi_stripe` (`inst_cdma`, `inst_strp`) |
-| [hw/templates/common/lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `MEM_OFFSET`, `MC_SIZE`, `N_STRIPE_CHAN[_BITS]`, `STRIPE_FRAG_SIZE`, `N_MEM_CHAN`, `N_CARD_AXI`, `BLOCK_MEM_IMPL_EN`, driver allocator layout `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` |
-| [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Memory options (`EN_MEM`, `N_CARD_AXI`, `CARD_MEM`, `DDR_AUTO`, `STRIPE_FRAG_SIZE`, `HBM_SPLIT`, `HBM_IMPL`, `HBM_ADDR_MAP`) and per-board constants; `CARD_MEM` resolution (`AV_DDR`/`AV_HBM`), `EN_DCARD`/`EN_HCARD`/`EN_CARD`, `EN_MEM_STRIPE` logic |
+| [hw/templates/common/lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `MEM_OFFSET`, `MC_SIZE`, `N_STRIPE_CHAN[_BITS]`, `STRIPE_FRAG_SIZE`, `N_MEM_CHAN`, `N_VIRT_CARD_AXI`, `BLOCK_MEM_IMPL_EN`, driver allocator layout `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` |
+| [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Memory options (`EN_VIRT_CARD_MEM`, `N_VIRT_CARD_AXI`, `CARD_MEM`, `DDR_AUTO`, `STRIPE_FRAG_SIZE`, `HBM_SPLIT`, `HBM_IMPL`, `HBM_ADDR_MAP`) and per-board constants; `CARD_MEM` resolution (`AV_DDR`/`AV_HBM`), `EN_DCARD`/`EN_HCARD`/`EN_CARD`, `EN_MEM_STRIPE` logic |
 | [driver/src/vfpga/vfpga_hw.c](../../../driver/src/vfpga/vfpga_hw.c) | `alloc_card_memory`, `free_card_memory`, `trigger_dma_offload`, `trigger_dma_sync` |
 | [driver/src/vfpga/vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) | `tlb_get_user_pages` (card alloc + `mem_block` -> block), `migrate_to_card/host`, `offload_user_pages`, `sync_user_pages` |
 | [driver/include/coyote_defs.h](../../../driver/include/coyote_defs.h) | `MEM_CNFG_REG` masks (`N_MEM_BLOCKS_MASK`, `MEM_BLOCK_BITS_MASK`), `cyt_shell_cnfg_regs.mem_start`, card block fields (`n_mem_blocks`, `mem_block_size`, `mem_start`, `n_small/large_chunks`, `card_lblocks`, `card_sblocks`, `card_huge_offs`, `card_reg_offs`) |
@@ -32,22 +32,22 @@
 ## 1. What it does
 - Provides **N_MEM_CHAN** 512-bit AXI4 master channels (`axi_mem[N_MEM_CHAN]`, `AXI_DDR_BITS=512`) at `aclk` into the memory BD (`design_ddr` or `design_hbm`).
 - The vFPGA never sees addresses on these buses directly: user logic uses `axis_card_{recv,send}[i]` streams; vFPGA requests carry **virtual** addresses, the MMU translates them to **card physical addresses** (TLB entry with `host=0`), and a CDMA turns `{paddr, len}` into AXI bursts.
-- Memory is only instantiated when `EN_MEM=1` **or** a network stack is on (RDMA/TCP need buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
+- Memory is only instantiated when `EN_VIRT_CARD_MEM=1` **or** a network stack is on (RDMA/TCP need buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
   - One memory type per shell, chosen by `CARD_MEM` (`auto`|`hbm`|`ddr`, default `auto`): `auto` = HBM where the board has it (u55c/u280/v80), else DDR (u200/u250). A board has a memory type if its device block sets a non-zero `HBM_SIZE`/`DDR_SIZE` (u280 and v80: both); a type the board lacks, or both at once, is a CMake `FATAL_ERROR`. DDR -> `AV_DDR` -> `EN_DCARD=1`; HBM -> `AV_HBM` -> `EN_HCARD=1`. The app flow takes `EN_DCARD`/`EN_HCARD` from the shell's `export.cmake`.
 
 ## 2. Memory channel numbering (important)
-`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
+`N_MEM_CHAN = N_NET_CHAN + (EN_VIRT_CARD_MEM ? N_REGIONS*N_VIRT_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
 
 | `axi_mem[]` index | Owner | Source |
 |---|---|---|
 | `0 .. N_NET_CHAN-1` | TCP (`axi_ddr_tcp`) then RDMA (`axi_ddr_rdma`), each through its own `axi_stripe` | [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) |
 | `N_NET_CHAN` | **Sync/offload channel** (`inst_cdma_sync` + `inst_strp_sync`) | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) |
-| `N_NET_CHAN + 1 + i*N_CARD_AXI + j` | vFPGA `i`, card stream `j` (`inst_cdma` + `inst_strp`) | dynamic_top_tmplt.txt |
+| `N_NET_CHAN + 1 + i*N_VIRT_CARD_AXI + j` | vFPGA `i`, card stream `j` (`inst_cdma` + `inst_strp`) | dynamic_top_tmplt.txt |
 
-The shell hands `axi_mem[N_NET_CHAN +: 1+N_REGIONS*N_CARD_AXI]` to `design_dynamic_top.m_axi_ddr` (shell_top_tmplt.txt).
+The shell hands `axi_mem[N_NET_CHAN +: 1+N_REGIONS*N_VIRT_CARD_AXI]` to `design_dynamic_top.m_axi_ddr` (shell_top_tmplt.txt).
 - Versal has no networking (CMake `FATAL_ERROR` on `EN_NET` for Versal), so channel 0 is always the sync/offload channel; it is the only NoC **PL** port (see 5.2). vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}` -> HBM NMU `HBM{k}_AXI`.
-- vFPGA-side mapping: `dest` field of `localSg` (SW) -> `axis_card_recv/send[dest]` and `m_rd/wr_CDMA_card[i*N_CARD_AXI+dest]` in [mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv) (`inst_ddma_assign_rd/wr`). `CTRL_DEST_MASK=0xf` caps `dest` at 16.
-- `N_CARD_AXI > 1` sets `MULT_CARD_AXI` (more card streams per vFPGA).
+- vFPGA-side mapping: `dest` field of `localSg` (SW) -> `axis_card_recv/send[dest]` and `m_rd/wr_CDMA_card[i*N_VIRT_CARD_AXI+dest]` in [mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv) (`inst_ddma_assign_rd/wr`). `CTRL_DEST_MASK=0xf` caps `dest` at 16.
+- `N_VIRT_CARD_AXI > 1` sets `MULT_CARD_AXI` (more card streams per vFPGA).
 
 ## 3. Data flow
 ```
@@ -64,7 +64,7 @@ vFPGA axis_card_send/recv[j]  (uclk, 512b AXI4S)
 ```
 Note: `dynamic_top` has no credit stage; card credits are in the vFPGA wrapper (`local_credits_card_*`, see [user_top.md](../user/user_top.md)).
 
-Request side: `sq_rd/sq_wr` (STRM_CARD=0) -> MMU TLB lookup -> `mmu_assign` -> `rd/wr_CDMA_card[i*N_CARD_AXI+j]`. Read data returns on `axis_card_recv`, writes are consumed from `axis_card_send` (direction naming from the vFPGA's perspective; `cdma.m_axis_ddr` = memory->vFPGA, `cdma.s_axis_ddr` = vFPGA->memory).
+Request side: `sq_rd/sq_wr` (STRM_CARD=0) -> MMU TLB lookup -> `mmu_assign` -> `rd/wr_CDMA_card[i*N_VIRT_CARD_AXI+j]`. Read data returns on `axis_card_recv`, writes are consumed from `axis_card_send` (direction naming from the vFPGA's perspective; `cdma.m_axis_ddr` = memory->vFPGA, `cdma.s_axis_ddr` = vFPGA->memory).
 
 Sync/offload data path (no vFPGA involved): `mmu_arbiter_isr` pairs a host DMA request with a card CDMA request ([mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv), `inst_card_offload_arb`/`inst_card_sync_arb`):
 - **Offload** (host -> card): `m_rd_HDMA_mig` + `m_wr_CDMA_mig`; **Sync** (card -> host): `m_wr_HDMA_mig` + `m_rd_CDMA_mig`. Data goes through `s_axis_card/m_axis_card` of `design_dynamic_top` and `inst_cdma_sync`. See [mmu.md](mmu.md).
@@ -131,7 +131,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
   | Per-NMU BW hint | 250 | 12000 |
   | SW | `mem_block` optional (selects a 512 MB window, then striped) | `mem_block` **required**, and `dest` must equal it, else the transfer stalls |
 - **Address map (`HBM_ADDR_MAP`):** the HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology); `HBM_IMPL` decides which NMUs reach which pseudo-channels (unified: all-to-all, block: one NMU per port). `auto` (default): as in the table; `coyote_block` = Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG` (`BA3,RA14..RA0,SID,BA1,BA0,CA5..CA1,BA2`, `SID` at address bit 13); `row_bank_column_bgo` = Vivado's predefined `ROW_BANK_COLUMN_BGO` (`RA14..RA0,SID,BA1,BA0,BA3,CA5..CA1,BA2`, `SID` at bit 14). Both explicit values apply to `unified` and `block`. Set once before the `unified`/`block` controller blocks in `cr_bd_design_hbm` (`hbm_pre_map`, `hbm_user_map`, `hbm_map`); the two `HBM_CHNL0_CONFIG` blocks use it and are otherwise identical.
-- **NMU placement (block):** vFPGA channels are spread evenly: `gap = 64/(N_vfpga_chan+1)`, `loc = round(i*gap)-1` for `i=1..N_vfpga_chan`; `MC = loc/4`, `port = loc%4` (`hbm_nmu_gap`, `hbm_nmu_loc`). The driver re-derives the same formula to turn a `mem_block` into a physical block (`tlb_get_user_pages` in vfpga_gup.c: `DIV_ROUND_CLOSEST(n_mem_blocks*(t+1), N_REGIONS*N_CARD_AXI+1) - 1`, `t = vfid*N_CARD_AXI + mem_block`). **Both must stay in sync.**
+- **NMU placement (block):** vFPGA channels are spread evenly: `gap = 64/(N_vfpga_chan+1)`, `loc = round(i*gap)-1` for `i=1..N_vfpga_chan`; `MC = loc/4`, `port = loc%4` (`hbm_nmu_gap`, `hbm_nmu_loc`). The driver re-derives the same formula to turn a `mem_block` into a physical block (`tlb_get_user_pages` in vfpga_gup.c: `DIV_ROUND_CLOSEST(n_mem_blocks*(t+1), N_REGIONS*N_VIRT_CARD_AXI+1) - 1`, `t = vfid*N_VIRT_CARD_AXI + mem_block`). **Both must stay in sync.**
 - **Clocking:** `hclk` comes from Clocking Wizard `clk_gen_hbm` (memory_infrastructure.tcl; input `aclk`, output `HCLK_F` = **400 MHz** for v80; recommended `HCLK_F = 2*ACLK_F`). Only `hclk` is passed to the NoC (`aclk0`); no `hresetn`, no APB/CATTRIP plumbing in the BD (NoC handles HBM init).
 - **Addresses** start at `0x40_0000_0000` (256 GiB) = `MEM_OFFSET` in HW = `MEM_START` (driver `mem_start`).
 
@@ -163,8 +163,8 @@ CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg
 
 | CMake var | Default | `cfg(...)` / SV | Effect |
 |---|---|---|---|
-| `EN_MEM` | 0 | `en_mem` / `EN_MEM` | vFPGA card streams + sync channel; HBM/DDR instantiated if also set by network |
-| `N_CARD_AXI` | 1 | `n_card_axi` / `N_CARD_AXI` | card streams per vFPGA (= memory channels per vFPGA) |
+| `EN_VIRT_CARD_MEM` | 0 | `en_virt_card_mem` / `EN_VIRT_CARD_MEM` | vFPGA card streams + sync channel; HBM/DDR instantiated if also set by network |
+| `N_VIRT_CARD_AXI` | 1 | `n_virt_card_axi` / `N_VIRT_CARD_AXI` | card streams per vFPGA (= memory channels per vFPGA) |
 | `N_REGIONS` | 1 | | `N_MEM_CHAN` scales with it |
 | `DDR_AUTO` | 1 | `ddr_0..3` | auto-place DDR controllers from `N_DDR_CHAN` |
 | `STRIPE_FRAG_SIZE` | 1024 | `stripe_frag_size` / `STRIPE_FRAG_SIZE` | stripe granularity (not used by RAMA) |
@@ -179,7 +179,7 @@ CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg
 | *(board-set)* `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | see section 8 | `mem_start`, `n_mem_blocks`, `mem_block_bits` / same names in lynx_pkg | driver card-memory allocator layout, reported in `MEM_START_REG`/`MEM_CNFG_REG`; set in the per-board block |
 | `EN_MEM_STRIPE`, `N_MEM_CHAN`, `N_NET_CHAN`, `CARD_CHAN`, `EN_DCARD`, `EN_HCARD` | derived (`EN_MEM_STRIPE` user-overridable) | | see sections 2/4.2 |
 
-Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] HBM_FLOW` (`EN_MEM` with HBM), `[2] DDR_FLOW` (`EN_MEM` with DDR), `[14:9] N_CARD_AXI`, `[15] BLOCK_MEM_IMPL_EN`, `[39:32] N_MEM_BLOCKS`, `[45:40] MEM_BLOCK_BITS`; `MEM_START_REG` (reg 11) = `MEM_START`.
+Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] HBM_FLOW` (`EN_VIRT_CARD_MEM` with HBM), `[2] DDR_FLOW` (`EN_VIRT_CARD_MEM` with DDR), `[14:9] N_VIRT_CARD_AXI`, `[15] BLOCK_MEM_IMPL_EN`, `[39:32] N_MEM_BLOCKS`, `[45:40] MEM_BLOCK_BITS`; `MEM_START_REG` (reg 11) = `MEM_START`.
 
 ## 7. Per-board table
 Values from [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (per-board `if(FDEV_NAME ...)` block).
@@ -192,31 +192,31 @@ Values from [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (per-board `
 | v80 | Versal | HBM2e via NoC (DDR4 with `CARD_MEM=ddr`, 5.4) | 32 GiB (35); DDR 4 GiB (32) | 16 MCs x 2 PC x 2 ports = 64 blocks of 512 MB; DDR: 1 MC, 4 ports | 400 | `axi_stripe` (`unified`) / none (`block`); `MC_SIZE=30`, 32 stripe channels; DDR: none | `0x40_0000_0000`; DDR `0x500_0000_0000` |
 
 ## 8. Driver & software interaction
-**Card allocation is driver-side and happens at mapping time**, not in SW: every buffer mapped to a vFPGA of a shell with `en_mem` gets a card-side twin allocated in the same call.
+**Card allocation is driver-side and happens at mapping time**, not in SW: every buffer mapped to a vFPGA of a shell with `en_virt_card_mem` gets a card-side twin allocated in the same call.
 
 Flow (see [../software.md](../software.md), [../driver.md](../driver.md), [mmu.md](mmu.md)):
 1. SW: `cThread::getMem({CoyoteAllocType::HPF|REG|THP|GPU, size, mem_block})` ([cThread.cpp](../../../sw/src/cThread.cpp); `CoyoteAlloc.mem_block` in [cOps.hpp](../../../sw/include/coyote/cOps.hpp), default -1) allocates host pages then calls `userMap(vaddr, len, mem_block)`.
 2. ioctl `IOCTL_MAP_USER_MEM` (args `{vaddr, len, ctid, mem_block, lazy_card_alloc}`, [vfpga_ops.c](../../../driver/src/vfpga/vfpga_ops.c)) -> `mmu_handler_gup(..., stream=true, mem_block, lazy_card_alloc)` (vfpga_gup.c) -> `tlb_get_user_pages`. Because `stream=true` (host), the card twin is allocated (with `lazy_card_alloc`, only on the first migration to the card, `alloc_user_card_pages`) but the TLB is mapped to the **host** pages; data only moves to the card on the first card access or an explicit offload (`mmu_handler_gup`). GPU buffers use `IOCTL_MAP_DMABUF` (args `{dmabuf_fd, vaddr, ctid, mem_block}`) -> `p2p_attach_dma_buf` (vfpga_gup.c), which always allocates regular (`huge=false`) card pages eagerly (block transform shared via `get_card_target_block`); it does not go through `mmu_handler_gup`.
-3. `tlb_get_user_pages` pins host pages, then, if `bd_data->en_mem`, picks `target_block`:
+3. `tlb_get_user_pages` pins host pages, then, if `bd_data->en_virt_card_mem`, picks `target_block`:
    - US+: `mem_block` ignored (`target_block=-1`);
-   - Versal `en_block_mem` (`BLOCK_MEM_IMPL_EN`): `mem_block==-1` -> `-EINVAL`; else block = `DIV_ROUND_CLOSEST(n_mem_blocks*(vfid*N_CARD_AXI+mem_block+1), N_REGIONS*N_CARD_AXI+1)-1`;
+   - Versal `en_block_mem` (`BLOCK_MEM_IMPL_EN`): `mem_block==-1` -> `-EINVAL`; else block = `DIV_ROUND_CLOSEST(n_mem_blocks*(vfid*N_VIRT_CARD_AXI+mem_block+1), N_REGIONS*N_VIRT_CARD_AXI+1)-1`;
    - Versal unified: same transform if `mem_block != -1`, else `-1` (first block with space).
    then `alloc_card_memory(device, cpages, n_pages, huge, target_block)` ([vfpga_hw.c](../../../driver/src/vfpga/vfpga_hw.c)).
 4. `alloc_card_memory`: `card_sblocks[]`/`card_lblocks[]` (arrays of `struct memory_partition`, one per block, circular free lists of `struct chunk`, built in [coyote_setup.c](../../../driver/src/coyote_setup.c)). Chunk = **4 KiB** (`stlb_meta->page_shift`) for both regular and huge buffers (`n_pages` counts 4 KiB units; a 2 MiB page consumes 512 chunks that are *assumed* to be consecutive and 2 MiB-aligned: `tlb_map_gup`'s huge-page path (`user_pg->huge` branch) maps `cpages[i]` as one lTLB entry without checking, whereas the regular-page path verifies contiguity/alignment before coalescing). Address:
    `card_paddr = (chunk_id << page_shift) + (huge ? card_huge_offs : card_reg_offs) + target_block*mem_block_size + mem_start` (`bd_data` layout from the shell, table below).
 5. TLB: `tlb_map_gup` (vfpga_gup.c) writes `cpages[]` (card) or `hpages[]` (host) into the vFPGA's sTLB/lTLB via `create_tlb_mapping` (vfpga_hw.c), tagged `host`/`CARD_ACCESS=0|HOST_ACCESS=1`. The MMU later issues `paddr` to `cdma`. See [mmu.md](mmu.md).
 6. Free: SW `cThread::freeMem` (cThread.cpp) / `userUnmap` -> `IOCTL_UNMAP_USER_MEM` -> `tlb_put_user_pages`, or `IOCTL_UNMAP_DMABUF` -> `p2p_detach_dma_buf` -> `free_card_memory` (vfpga_hw.c; inverts the formula, the block is `(paddr-mem_start)/mem_block_size`; call sites in vfpga_gup.c: `tlb_put_user_pages`, `tlb_put_user_pages_ctid`, `p2p_detach_dma_buf`).
-7. Migration: `invoke(LOCAL_OFFLOAD|LOCAL_SYNC, syncSg)` ([cThread.cpp](../../../sw/src/cThread.cpp); requires `fcnfg.en_mem`) -> `IOCTL_OFFLOAD_REQ`/`IOCTL_SYNC_REQ` (vfpga_ops.c) -> `offload_user_pages`/`sync_user_pages` (vfpga_gup.c) -> `tlb_unmap_gup`, `migrate_to_card/host` -> `trigger_dma_offload/sync` (vfpga_hw.c) -> writes `{offl,sync}_host_offs`, `{offl,sync}_card_offs`, then `{offl,sync}_ctrl` (`stlb page_size << 32 | START_{MIDDLE,LAST}`; the `huge` argument of both `trigger_dma_*` functions is unused - every entry is a 4 KiB transfer; `trigger_dma_offload` skips entries whose host or card address is 0, `trigger_dma_sync` has no such skip; throttled to `DMA_THRSH=32` outstanding by polling `*_ctrl`, which gives up after `CYT_POLL_TIMEOUT_MS`=2000; `migrate_to_*` wait at most `CYT_DMA_TIMEOUT_MS`=5000) -> `cnfg_slave` posts `offload_req`/`sync_req` -> `dma_offload/dma_sync` -> `mmu_arbiter_isr` -> host DMA + sync `cdma` -> completion IRQ `IRQ_DMA_OFFL`/`IRQ_DMA_SYNC` ([vfpga_isr.c](../../../driver/src/vfpga/vfpga_isr.c)) sets `wait_offload/wait_sync`, waking the `migrate_to_*` waiter. An access to a buffer whose location doesn't match (`user_pg->host`) triggers the same migration implicitly from the page-fault handler (`mmu_handler_gup`). Copy semantics are in [mmu.md](mmu.md).
+7. Migration: `invoke(LOCAL_OFFLOAD|LOCAL_SYNC, syncSg)` ([cThread.cpp](../../../sw/src/cThread.cpp); requires `fcnfg.en_virt_card_mem`) -> `IOCTL_OFFLOAD_REQ`/`IOCTL_SYNC_REQ` (vfpga_ops.c) -> `offload_user_pages`/`sync_user_pages` (vfpga_gup.c) -> `tlb_unmap_gup`, `migrate_to_card/host` -> `trigger_dma_offload/sync` (vfpga_hw.c) -> writes `{offl,sync}_host_offs`, `{offl,sync}_card_offs`, then `{offl,sync}_ctrl` (`stlb page_size << 32 | START_{MIDDLE,LAST}`; the `huge` argument of both `trigger_dma_*` functions is unused - every entry is a 4 KiB transfer; `trigger_dma_offload` skips entries whose host or card address is 0, `trigger_dma_sync` has no such skip; throttled to `DMA_THRSH=32` outstanding by polling `*_ctrl`, which gives up after `CYT_POLL_TIMEOUT_MS`=2000; `migrate_to_*` wait at most `CYT_DMA_TIMEOUT_MS`=5000) -> `cnfg_slave` posts `offload_req`/`sync_req` -> `dma_offload/dma_sync` -> `mmu_arbiter_isr` -> host DMA + sync `cdma` -> completion IRQ `IRQ_DMA_OFFL`/`IRQ_DMA_SYNC` ([vfpga_isr.c](../../../driver/src/vfpga/vfpga_isr.c)) sets `wait_offload/wait_sync`, waking the `migrate_to_*` waiter. An access to a buffer whose location doesn't match (`user_pg->host`) triggers the same migration implicitly from the page-fault handler (`mmu_handler_gup`). Copy semantics are in [mmu.md](mmu.md).
 8. SG commands to card streams: `localSg{.stream = STRM_CARD, .dest = j}` -> `CTRL_DEST` -> card channel `j` of that vFPGA (**in block mode `dest` must equal `mem_block`**, v80-notes.rst).
 
 | HW/driver/SW item | RTL counterpart | Driver accessor | SW accessor |
 |---|---|---|---|
-| Card streams (HBM, DDR), #card AXI, block impl | `MEM_CNFG_REG` ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)) | `en_mem` (bit 1 or 2), `n_card_axi`, `en_block_mem` ([coyote_setup.c](../../../driver/src/coyote_setup.c), masks `EN_HBM_MASK`, `EN_DDR_MASK`, `N_CARD_AXI_MASK`, `EN_BLOCK_MEM_MASK` in coyote_defs.h) | `fcnfg.en_mem` (cDefs.hpp; SW sees neither the memory type nor `n_card_axi`). Path: HW bits 1/2 of `MEM_CNFG_REG` -> driver `en_mem` -> `IOCTL_READ_SHELL_CONFIG` repacks it to bit 3 (`IOCTL_READ_SHELL_CONFIG` in vfpga_ops.c) -> `parseCnfg` `(cnfg >> 3) & 1` (cDefs.hpp) |
+| Card streams (HBM, DDR), #card AXI, block impl | `MEM_CNFG_REG` ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)) | `en_virt_card_mem` (bit 1 or 2), `n_virt_card_axi`, `en_block_mem` ([coyote_setup.c](../../../driver/src/coyote_setup.c), masks `EN_HBM_MASK`, `EN_DDR_MASK`, `N_VIRT_CARD_AXI_MASK`, `EN_BLOCK_MEM_MASK` in coyote_defs.h) | `fcnfg.en_virt_card_mem` (cDefs.hpp; SW sees neither the memory type nor `n_virt_card_axi`). Path: HW bits 1/2 of `MEM_CNFG_REG` -> driver `en_virt_card_mem` -> `IOCTL_READ_SHELL_CONFIG` repacks it to bit 3 (`IOCTL_READ_SHELL_CONFIG` in vfpga_ops.c) -> `parseCnfg` `(cnfg >> 3) & 1` (cDefs.hpp) |
 | Card-memory layout | `MEM_START_REG`, `MEM_CNFG_REG[45:32]` (`MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` in lynx_pkg) | `bd_data` `mem_start`, `n_mem_blocks`, `mem_block_size`, `n_small/large_chunks` (`read_shell_config`) | - |
 | Card physical address of a page | TLB entry (`host=0`), `mmu_*`, `cdma` `paddr` | `alloc_card_memory`, `card_{s,l}blocks`, `bd_data` `mem_start`/`mem_block_size`/`n_mem_blocks` | `CoyoteAlloc.mem_block`, `userMap(..., mem_block)` |
 | Offload/sync registers `OFFL_*`, `SYNC_*` | non-AVX: [cnfg_slave.sv](../../../hw/hdl/shell/cnfg_slave.sv) (64-bit word idx `OFFL_CTRL/HOST/CARD`=20/21/22, `SYNC_*`=28/29/30). AVX (`EN_AVX`): [cnfg_slave_avx.sv](../../../hw/hdl/shell/cnfg_slave_avx.sv) (`OFFL_CTRL_REG=5`, `SYNC_CTRL_REG=7`; host/card offsets packed in the same 512-bit word at bits 64/128) | `cnfg_regs->offl_*`/`sync_*` (coyote_defs.h; `cnfg_regs` is ioremapped onto the AVX window when `en_avx`, coyote_setup.c, same word offsets 20-22/28-30) | `invoke(LOCAL_OFFLOAD/SYNC)` |
 | Sync/offload CDMA | `inst_cdma_sync`, `mmu_arbiter_isr` | `trigger_dma_offload/sync`, ISR flags | - |
-| Card stream index | `axis_card_*[dest]`, `rd/wr_CDMA_card[i*N_CARD_AXI+dest]` | - | `localSg.dest` |
+| Card stream index | `axis_card_*[dest]`, `rd/wr_CDMA_card[i*N_VIRT_CARD_AXI+dest]` | - | `localSg.dest` |
 | Memory block placement (Versal) | NMU location formula (`hbm_nmu_gap` in `cr_hbm.tcl`) | `tlb_get_user_pages` DIV_ROUND_CLOSEST | `mem_block` |
 
 Card-memory layout: set per board in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (device block), reported by the shell (`MEM_START_REG`, `MEM_CNFG_REG[39:32]`/`[45:40]`) and read by `read_shell_config` into `bd_data`: `mem_start`, `n_mem_blocks`, `mem_block_size = 1 << MEM_BLOCK_BITS`, `n_small_chunks = n_large_chunks = mem_block_size/2/4KiB` (first half of each block regular pages, second half huge pages). The driver has no per-board constants, so one driver serves every board and memory type (also across shell reconfiguration):
@@ -232,12 +232,12 @@ On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the mem
 
 ## 9. Gotchas
 - **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The statement "channel 0 = sync/offload" holds on Versal only (no net).
-- **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
+- **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_VIRT_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
 - **`MEM_START` is only an allocator offset on US+** (it differs from `MEM_OFFSET`=0 and is not used by the address path): the first 256 MiB are never allocated to user buffers.
 - **Stripe fragment must divide transfers sensibly:** requests are split at `STRIPE_FRAG_SIZE`-aligned boundaries; very small `STRIPE_FRAG_SIZE` raises outstanding counts (`NUM_*_OUTSTANDING = N_OUTSTANDING*PMTU/FRAG` on Versal) and FIFO depth.
 - **Striped address != contiguous physical address.** Block-mode `mem_block` windows are only meaningful without striping; under `unified` the "block" is just an address window that `axi_stripe` then spreads over all PCs.
 - **Block mode capacity:** each card stream owns exactly one 512 MiB block (256 MiB regular + 256 MiB huge-page chunks, `n_small/large_chunks=64Ki`); allocations beyond that fail with `-ENOMEM` even if other blocks are free.
-- Sim: card memory is mocked in simulation (`EN_MEM`), see [../simulation.md](../simulation.md).
+- Sim: card memory is mocked in simulation (`EN_VIRT_CARD_MEM`), see [../simulation.md](../simulation.md).
 
 Known defects in this area: [known_issues.md](../known_issues.md) (`MEM-*`, `DOC-05`, `BLD-04`, `DEAD-01`).
 

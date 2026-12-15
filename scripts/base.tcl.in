@@ -73,8 +73,8 @@ set cfg(n_hchan)                ${N_HCHAN}
 set cfg(n_schan)                ${N_SCHAN}
 set cfg(n_chan)                 ${N_CHAN}
 set cfg(n_reg)                  ${N_REGIONS}
-set cfg(en_strm)                ${EN_STRM}
-set cfg(en_mem)                 ${EN_MEM}
+set cfg(en_host_mem)            ${EN_HOST_MEM}
+set cfg(en_virt_card_mem)       ${EN_VIRT_CARD_MEM}
 set cfg(mem_offset)             ${MEM_OFFSET}
 set cfg(mem_start)              ${MEM_START}
 set cfg(n_mem_blocks)           ${N_MEM_BLOCKS}
@@ -176,9 +176,9 @@ set cfg(eos_time)               ${EOS_TIME}
 set cfg(compressed_bitstream)   ${COMPRESSED_BITSTREAM}
 set cfg(uncompressed_bitstream) ${UNCOMPRESSED_BITSTREAM}
 set cfg(n_wbs)                  ${N_WBS}
-set cfg(n_strm_axi)             ${N_STRM_AXI}
+set cfg(n_host_axi)             ${N_HOST_AXI}
 set cfg(mult_strm_axi)          ${MULT_STRM_AXI}
-set cfg(n_card_axi)             ${N_CARD_AXI}
+set cfg(n_virt_card_axi)        ${N_VIRT_CARD_AXI}
 set cfg(mult_card_axi)          ${MULT_CARD_AXI}
 set cfg(n_rdma_axi)             ${N_RDMA_AXI}
 set cfg(mult_rdma_axi)          ${MULT_RDMA_AXI}

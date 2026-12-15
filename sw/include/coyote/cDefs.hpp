@@ -420,10 +420,10 @@ typedef struct __attribute__((packed)) {
     bool en_wb = { false };
 
     /// Streams from host memory enabled
-    bool en_strm = { false };
+    bool en_host_mem = { false };
 
     /// Streams from FPGA memory (HBM/DDR) enabled
-    bool en_mem = { false };
+    bool en_virt_card_mem = { false };
 
     /// Partial reconfiguration (2nd level, app) enabled
     bool en_pr = { false };
@@ -449,8 +449,8 @@ typedef struct __attribute__((packed)) {
     void parseCnfg(uint64_t cnfg) {
         en_avx = (cnfg >> 0) & 0x1;
         en_wb = (cnfg >> 1) & 0x1;
-        en_strm = (cnfg >> 2) & 0x1;
-        en_mem = (cnfg >> 3) & 0x1;
+        en_host_mem = (cnfg >> 2) & 0x1;
+        en_virt_card_mem = (cnfg >> 3) & 0x1;
         en_pr = (cnfg >> 4) & 0x1;
         en_rdma = (cnfg >> 16) & 0x1;
         en_tcp = (cnfg >> 17) & 0x1;

@@ -40,9 +40,9 @@ message("*** Coyote Example 11: Packet Sniffer [Hardware] ***")
 set(BUILD_OPT 1)
 
 # Enables streams from card memory (FPGA HBM or DDR)
-set(EN_STRM 0)
-set(EN_MEM 1)
-set(N_CARD_AXI 1)
+set(EN_HOST_MEM 0)
+set(EN_VIRT_CARD_MEM 1)
+set(N_VIRT_CARD_AXI 1)
 
 # Number of vFPGAs (user applications)
 set(N_REGIONS 1)

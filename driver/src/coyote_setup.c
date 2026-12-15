@@ -77,16 +77,16 @@ int read_shell_config(struct bus_driver_data *data) {
     data->dif_order_page_mask = data->dif_order_page_size - 1;
     data->n_pages_in_huge = 1 << data->dif_order_page_shift;
 
-    data->en_strm = (data->shell_cnfg->mem_cnfg & EN_STRM_MASK) >> EN_STRM_SHIFT; 
-    data->en_mem = (data->shell_cnfg->mem_cnfg & (EN_HBM_MASK | EN_DDR_MASK)) != 0;
-    dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_strm, data->en_mem);
+    data->en_host_mem = (data->shell_cnfg->mem_cnfg & EN_HOST_MEM_MASK) >> EN_HOST_MEM_SHIFT; 
+    data->en_virt_card_mem = (data->shell_cnfg->mem_cnfg & (EN_HBM_MASK | EN_DDR_MASK)) != 0;
+    dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_host_mem, data->en_virt_card_mem);
 
-    data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_STRM_AXI_MASK) >> N_STRM_AXI_SHIFT;
-    data->n_card_axi = (data->shell_cnfg->mem_cnfg & N_CARD_AXI_MASK) >> N_CARD_AXI_SHIFT;
+    data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_HOST_AXI_MASK) >> N_HOST_AXI_SHIFT;
+    data->n_virt_card_axi = (data->shell_cnfg->mem_cnfg & N_VIRT_CARD_AXI_MASK) >> N_VIRT_CARD_AXI_SHIFT;
     dbg_info(
         "number of host AXI interfaces %d, number of card AXI interfaces %d\n", 
-        data->en_strm ? data->n_host_axi : 0, 
-        data->en_mem ? data->n_card_axi : 0
+        data->en_host_mem ? data->n_host_axi : 0, 
+        data->en_virt_card_mem ? data->n_virt_card_axi : 0
     );
 
     data->en_block_mem = (data->shell_cnfg->mem_cnfg & EN_BLOCK_MEM_MASK) >> EN_BLOCK_MEM_SHIFT;
@@ -148,7 +148,7 @@ int allocate_card_resources(struct bus_driver_data *data) {
     int ret_val = 0;
 
     // If memory not enabled, skip
-    if (!data->en_mem) {
+    if (!data->en_virt_card_mem) {
         goto end;
     }
 
@@ -233,7 +233,7 @@ end:
 
 void free_card_resources(struct bus_driver_data *data) {
     // Free the dynamically allocated card memory structs from allocate_card_resources
-    if (data->en_mem) {
+    if (data->en_virt_card_mem) {
         for (int i = 0; i < data->n_mem_blocks; i++) {
             vfree(data->card_lblocks[i].chunks);
             vfree(data->card_sblocks[i].chunks);

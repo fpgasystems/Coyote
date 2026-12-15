@@ -47,11 +47,11 @@ mmu_top (ID_DYN)                              hw/hdl/mmu/mmu_top.sv
 |   |- tlb_slave_axil  x2 (lTLB, sTLB)        AXI4-L (BAR window) -> 128b cmd
 |   |- tlb_controller  x2 (lTLB, sTLB)        BRAM, N_ASSOC ways each
 |   |- tlb_fsm RDWR=0 (rd) / RDWR=1 (wr)      share TLB lookup port via `mutex`
-|   |- dma_req_queue  -> HDMA / DDMA[N_CARD_AXI]
-|- mmu_arbiter  rd / wr  (EN_STRM)            RR over regions -> m_{rd,wr}_HDMA_host + m_mux_host_{rd,wr}
-|- mmu_assign   rd / wr  (EN_MEM, per N_REGIONS*N_CARD_AXI) -> m_{rd,wr}_CDMA_card + rd_fwd_last_card
+|   |- dma_req_queue  -> HDMA / DDMA[N_VIRT_CARD_AXI]
+|- mmu_arbiter  rd / wr  (EN_HOST_MEM)        RR over regions -> m_{rd,wr}_HDMA_host + m_mux_host_{rd,wr}
+|- mmu_assign   rd / wr  (EN_VIRT_CARD_MEM, per N_REGIONS*N_VIRT_CARD_AXI) -> m_{rd,wr}_CDMA_card + rd_fwd_last_card
 |- cnfg_slave[i] (or cnfg_slave_avx if EN_AVX)  ISR regs, offload/sync, user CSR, host sq, completions
-|- mmu_arbiter_isr offload (RDWR=0) / sync (RDWR=1)  (EN_MEM) -> migration DMA channel
+|- mmu_arbiter_isr offload (RDWR=0) / sync (RDWR=1)  (EN_VIRT_CARD_MEM) -> migration DMA channel
 |- meta_arbiter ARP / RDMA qp+conn / TCP / WB   (service control, not MMU)
 ```
 `usr_irq[i]` = `cnfg_slave.irq_pending` -> static layer MSI-X vector for vFPGA i.
@@ -76,7 +76,7 @@ Stored entry (`TLB_DATA_BITS`=104-bit RAM word; fields LSB-first, see `tlb_contr
 [TAG_BITS | PID_BITS=6 | STRM_BITS=2 | V=1 | PHY_BITS | HPID_BITS=32]
   tag        ctid        stream(0=card,1=host)  valid   phys page nr   host pid
 ```
-Hit = `tag == && pid(ctid) == && valid && (strm ==  only if EN_MEM)`. A stream mismatch is therefore a **miss** -> the driver migrates the data; this also holds without `EN_STRM`, where `getMem`/`userMap` still create host entries. `hpid` is not compared on lookup; it is used for removal/invalidate matching.
+Hit = `tag == && pid(ctid) == && valid && (strm ==  only if EN_VIRT_CARD_MEM)`. A stream mismatch is therefore a **miss** -> the driver migrates the data; this also holds without `EN_HOST_MEM`, where `getMem`/`userMap` still create host entries. `hpid` is not compared on lookup; it is used for removal/invalidate matching.
 
 Controller write command (128b = `{reg1, reg0}` from `tlb_slave_axil`; AXI4-L offsets +0x0 / +0x8 in each TLB window; **the write to reg1 triggers the push**, so write reg0 first):
 
@@ -100,11 +100,11 @@ Controller FSM (`ST_IDLE->WAIT_1->WAIT_2->COMP`, ~4 cycles after the 128b FIFO):
 
 Happy path per page chunk: `ST_IDLE -> ST_MUTEX -> ST_WAIT_1 -> ST_WAIT_2 -> ST_CHECK -> ST_HIT_{LARGE|SMALL} -> ST_CALC_{LARGE|SMALL} -> ST_{HOST|CARD}_SEND -> (len left ? ST_MUTEX : ST_IDLE)`.
 - `ST_CALC_*`: `paddr = {phys_page, vaddr[PG_BITS-1:0]}`; `plen = min(len, page_size - offset)`; `vaddr += plen`. A long request therefore re-enters `ST_MUTEX` once per page: huge pages materially cut per-request overhead.
-- Routing: `strm == STRM_HOST` -> `m_HDMA`; else -> `m_DDMA[dest % N_CARD_AXI]` (ccurr_dest). Without EN_MEM every request is forced to host; without EN_STRM forced to card.
+- Routing: `strm == STRM_HOST` -> `m_HDMA`; else -> `m_DDMA[dest % N_VIRT_CARD_AXI]` (ccurr_dest). Without EN_VIRT_CARD_MEM every request is forced to host; without EN_HOST_MEM forced to card.
 - `dma_req_t.last = (len==0) && req.last`. Each issued request records `{len_C, vaddr_C}` (zero-extended; the `hpid` field is never written, so it is 0) into a circular in-flight RAM (`inst_host_ssn` / `inst_card_ssn`). The record is captured in `ST_*_SEND` *after* `ST_CALC_*` advanced `vaddr_C/len_C`, i.e. it holds the **next chunk's start and remaining length**, not the chunk just sent and an ack token (pid/dest/strm/host/last) into `queue_stream` (depth `N_TLB_ACTV`=16). When the DMA returns `rsp.done`, the ack token produces a completion (`ack_t`, opcode `LOCAL_READ/WRITE`) to `cnfg_slave` (-> `cq`) only if `last`.
 - Miss path and invalidation: see flows below.
 
-### Arbitration and data-path support (`EN_STRM` / `EN_MEM`)
+### Arbitration and data-path support (`EN_HOST_MEM` / `EN_VIRT_CARD_MEM`)
 
 - `mmu_arbiter` (host): RR pick among regions' `dma_req_t`, forces `req.last=1` towards the DMA engine (so the engine reports every sub-request), and pushes `{last, vfid, n_beats}` (`mux_host_t`, queue depth `N_OUTSTANDING`) to `m_mux`; a second queue returns `rsp.done` to the right region in issue order. The mux sequence drives `axis_mux_host_src` (rd: single host stream -> per-vFPGA, gated by beat count, `tlast = tlast & last`) and `axis_mux_host_sink` (wr: per-vFPGA -> single host stream) instantiated in `dynamic_top`.
 - `mmu_assign` (card, one per vFPGA x card AXI port): same `last=1` forcing, queues real `last` into `rd_fwd_last_card` -> `axis_last_rewriter` on the card read stream. Write completion path needs no forward (`wr_fwd_last_card.ready = 1`).
@@ -154,7 +154,7 @@ cnfg_slave: pfault_irq q -> isr regs
                                         huge VMA? -> ltlb_meta else stlb_meta
                                         map_present? -> yes: migrate if stream != user_pg->host, tlb_map_gup
                                                         no : tlb_get_user_pages (pin_user_pages_remote FOLL_LONGTERM,
-                                                             dma_map_single, alloc_card_memory if en_mem)
+                                                             dma_map_single, alloc_card_memory if en_virt_card_mem)
                                                              -> stream==CARD ? migrate_to_card : -
                                                              -> tlb_map_gup
                                         tlb_map_gup -> create_tlb_mapping -> fpga_{s,l}Tlb[0..1] writes (AXI4-L)
@@ -217,7 +217,7 @@ userMap [cThread.cpp]: EN_ROCM: hipPointerGetAttributes==device ; EN_CUDA: cuPoi
    -> ioctl IOCTL_MAP_DMABUF {fd, vaddr, ctid, mem_block}   (ROCm passes vaddr-offset; the driver page-aligns anyway)
  else (host ptr) -> IOCTL_MAP_USER_MEM {vaddr,len,ctid,mem_block,lazy_card_alloc}
 driver p2p_attach_dma_buf [vfpga_gup.c]: dma_buf_dynamic_attach(allow_peer2peer, move_notify=p2p_move_notify)
-   dma_buf_map_attachment -> sgt -> bus addrs in hpages[] ; alloc card pages if en_mem ; map in user_buff_map ; tlb_map_gup
+   dma_buf_map_attachment -> sgt -> bus addrs in hpages[] ; alloc card pages if en_virt_card_mem ; map in user_buff_map ; tlb_map_gup
 GPU access = STRM_HOST stream (PCIe P2P through host DMA); TLB entry phys = GPU bus address
 GPU page move -> p2p_move_notify: tlb_unmap_gup, remap sg, tlb_map_gup
 userUnmap: IOCTL_UNMAP_DMABUF (p2p_detach_dma_buf) + close fd; freeMem frees GPU memory
@@ -295,8 +295,8 @@ TLB geometry hand-off: shell reg `CTRL_CNFG_REG` (see `shell_slave.sv`) -> `coyo
 | `N_OUTSTANDING` | `N_OUTSTANDING` | 8 | arbiter sequence/completion queue depths, credit window |
 | `VADDR_BITS` | `VADDR_BITS` | 48 | tag width (driver hardcodes 48, MMU-13) |
 | `EN_NRU` | `EN_NRU` define | 0 | no functional effect; do not enable (see TLB design) |
-| `EN_STRM` / `EN_MEM` | `EN_STRM` / `EN_MEM` | per config | build host path / card path + migration + `strm` compare in TLB |
-| `N_CARD_AXI`, `N_STRM_AXI` | same | per config | number of card/host AXI ports (`MULT_CARD_AXI` ifdefs in `tlb_fsm`) |
+| `EN_HOST_MEM` / `EN_VIRT_CARD_MEM` | `EN_HOST_MEM` / `EN_VIRT_CARD_MEM` | per config | build host path / card path + migration + `strm` compare in TLB |
+| `N_VIRT_CARD_AXI`, `N_HOST_AXI` | same | per config | number of card/host AXI ports (`MULT_CARD_AXI` ifdefs in `tlb_fsm`) |
 | `EN_AVX` | `EN_AVX` | 1 | `cnfg_slave_avx` instead of `cnfg_slave` (same ISR layout, wider bus) |
 | Driver: `PLATFORM_*`, `en_hmm` | - | - | see UltraScale+ vs Versal; `en_hmm` module param: see flow 5 |
 
@@ -308,7 +308,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 
 - **`hw/hdl/mmu/*` has no platform ifdefs**; the MMU is identical. Differences are around it (host DMA behind `m_{rd,wr}_HDMA_*`, [host_dma.md](../static/host_dma.md)).
 - Card memory: US+ DDR/HBM presented as one space (`N_MEM_BLOCKS=1`, `MEM_START=256 MiB`); Versal `BLOCK_MEM_IMPL_EN` is exposed in `MEM_CNFG_REG` bit 15 (`CTRL_CNFG[15:12]` is `TLB_L_ORDER`) -> `bd_data->en_block_mem`; V80 HBM `N_MEM_BLOCKS=64` blocks of 512 MiB from `MEM_START=256 GiB`. The shell reports the layout (`MEM_START_REG`, `MEM_CNFG_REG`; [memory.md](memory.md) section 8).
-- Driver `#ifdef PLATFORM_ULTRASCALE_PLUS` / `PLATFORM_VERSAL` in [vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) (`tlb_get_user_pages`, `p2p_attach_dma_buf`): on Versal block-HBM `mem_block == -1` -> `-EINVAL`; user `mem_block` is first made vFPGA-relative (`blk = id*n_card_axi + mem_block`) and then mapped with `DIV_ROUND_CLOSEST(n_mem_blocks*(blk+1), n_regions*n_card_axi+1)-1`; on US+ `mem_block` ignored. `free_card_memory` derives the block from the physical address (always 0 on US+).
+- Driver `#ifdef PLATFORM_ULTRASCALE_PLUS` / `PLATFORM_VERSAL` in [vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) (`tlb_get_user_pages`, `p2p_attach_dma_buf`): on Versal block-HBM `mem_block == -1` -> `-EINVAL`; user `mem_block` is first made vFPGA-relative (`blk = id*n_virt_card_axi + mem_block`) and then mapped with `DIV_ROUND_CLOSEST(n_mem_blocks*(blk+1), n_regions*n_virt_card_axi+1)-1`; on US+ `mem_block` ignored. `free_card_memory` derives the block from the physical address (always 0 on US+).
 
 ## Gotchas / invariants
 
@@ -324,7 +324,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 - **`last` handling:** DMA engines get `last=1` on every MMU sub-request (arbiters/assign); true `last` travels via `mux_host_t` / `fwd_last` to rewrite `tlast`. Anything bypassing these modules must preserve that.
 - **Max transfer** per `invoke`: `MAX_TRANSFER_SIZE` 128 MiB (`LEN_BITS`=28 -> 256 MiB at HW).
 - **Pinned pages:** `FOLL_LONGTERM` + `dma_map_single`; IOMMU-translated bus addresses are what the TLB stores (not CPU phys). `dma_need_sync` => warning + return code 99.
-- **Streams reaching the MMU:** with `EN_NET`, `user_req_mux`/`host_req_mux` split on `is_strm_local()` (HOST|CARD), so RDMA/TCP requests never reach the TLB FSMs; user requests also get `host=0` and `vfid` forced. Without `EN_NET` a stray RDMA/TCP `strm` is routed as card (EN_MEM) or host.
+- **Streams reaching the MMU:** with `EN_NET`, `user_req_mux`/`host_req_mux` split on `is_strm_local()` (HOST|CARD), so RDMA/TCP requests never reach the TLB FSMs; user requests also get `host=0` and `vfid` forced. Without `EN_NET` a stray RDMA/TCP `strm` is routed as card (EN_VIRT_CARD_MEM) or host.
 - **Locking:** the fault handler takes `mmu_lock` but never the TLB lock. Fault and notify work run on per-vFPGA workqueues (`alloc_workqueue(WQ_UNBOUND|WQ_MEM_RECLAIM, max_active=1)`, `wqueue_pfault`/`wqueue_notify` in `setup_vfpga_devices`, `coyote_setup.c`), so faults of one vFPGA are strictly serialized.
 - **GPU buffers** are `huge=false`, host-stream, dma-buf must be mapped dynamically (move_notify); requires `CONFIG_PCI_P2PDMA`, `CONFIG_DMABUF_MOVE_NOTIFY`, kernel >= 6.2.
 

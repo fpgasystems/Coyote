@@ -78,7 +78,7 @@ Simply, it assigns all the pre-provided Coyote interfaces (`axis_host_recv`, `ax
 **IMPORTANT:** In designs with multiple vFPGAs (`N_REGIONS > 1`), one should avoid having multiple HLS kernels with the same name but different functionality. This scenario would lead the latest one to overwrite the previous ones as Coyote exports the HLS kernels into an IP with the kernel name and the suffix *_hls_ip*. Therefore, it is fine to include HLS kernels with the same name in multiple vFPGAs; as long as their functionality is equivalent.
 
 ### Multiple data streams and tying signals off
-In the previous example, we covered how to include multiple, parallel streams for host/card memory. These are controlled by the CMake parameters: `N_STRM_AXI` (host) and `N_CARD_AXI` (card). In this example, the `N_STRM_AXI` parameter becomes crucial, as it enables parallel transfers of the input vector. However, setting `N_STRM_AXI = 2`, creates two host streams for both inputs (`axis_host_recv`) and outputs (`axis_host_send`). But, in this case, the second interface is unused and therefore, needs to be tied off to avoid synthesis problems.
+In the previous example, we covered how to include multiple, parallel streams for host/card memory. These are controlled by the CMake parameters: `N_HOST_AXI` (host) and `N_VIRT_CARD_AXI` (card). In this example, the `N_HOST_AXI` parameter becomes crucial, as it enables parallel transfers of the input vector. However, setting `N_HOST_AXI = 2`, creates two host streams for both inputs (`axis_host_recv`) and outputs (`axis_host_send`). But, in this case, the second interface is unused and therefore, needs to be tied off to avoid synthesis problems.
 
 ## Software concepts
 

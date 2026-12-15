@@ -149,8 +149,8 @@ HBM configuration & performance
 The V80 includes 2 HBM stacks of 16 GB each, for a total of 32 GB of HBM memory. The HBM memory can be accessed through the Network-on-Chipc (NoC) through
 so-called "HBM_NMUs". The V80 includes up to 64 HBM_NMUs, each capable of delivering up to 12.8 GBps of bandwidth, for a theoretical total bandwidth of 819.2 GBps to HBM memory.
 
-Like on other devices, the number of HBM channels for a single vFPGA, which directly corresponds to the number of HBM_NMUs, can be set in Coyote by setting the `N_CARD_AXI` variable during hardware synthesis. 
-Given `N_REGIONS` vFPGAs with `N_CARD_AXI` HBM channels, there will be `N_CARD_AXI * N_REGIONS` HBM channels available in Coyote.
+Like on other devices, the number of HBM channels for a single vFPGA, which directly corresponds to the number of HBM_NMUs, can be set in Coyote by setting the `N_VIRT_CARD_AXI` variable during hardware synthesis. 
+Given `N_REGIONS` vFPGAs with `N_VIRT_CARD_AXI` HBM channels, there will be `N_VIRT_CARD_AXI * N_REGIONS` HBM channels available in Coyote.
 
 Coyote supports two implementations of HBM on the V80: "block" and "unified". The mode can be set by setting the `HBM_IMPL` variable in CMake during hardware synthesis:
 
@@ -164,13 +164,13 @@ This allows maxium flexibility, but can lead to NoC contention and lower through
 
 "block" partitions the memory space into smaller fragments (512 MB, matching one HBM pseudo-channel), reducing NoC contention and maximising throughput. 
 In this implementation, applications have fine-grained control over which HBM PC their memory is stored. Each vFPGA can store the buffer in a pseudo-channel
-identfied by the `mem_block` paramter, which can take a value between 0 and N_CARD_AXI-1. For example, to allocate a 4 KiB buffer in HBM pseudo-channel 2 and read it, the following code can be used:
+identfied by the `mem_block` paramter, which can take a value between 0 and N_VIRT_CARD_AXI-1. For example, to allocate a 4 KiB buffer in HBM pseudo-channel 2 and read it, the following code can be used:
 
 .. code-block:: bash
 
     // Allocate 4 KiB buffer in HBM pseudo-channel 2
     // NOTE: The mem_block parameter is optional; if not specified, the driver picks the first HBM PC with sufficient space.
-    // NOTE: The mem_block paramter can take any value between 0 and N_CARD_AXI-1
+    // NOTE: The mem_block paramter can take any value between 0 and N_VIRT_CARD_AXI-1
     void *mem = coyote_thread.getMem({.alloc = coyote::CoyoteAllocType::HPF, .size = 4096, .mem_block = 2});
 
     // Create scatter-gather (SG) entry

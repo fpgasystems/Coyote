@@ -43,18 +43,18 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
 
     #ifdef PLATFORM_VERSAL
     // Each vFPGA can only use its own memory blocks
-    if (mem_block < -1 || mem_block >= device->bd_data->n_card_axi) {
-        pr_warn("invalid memory block %d, must be -1 or in [0, %d)\n", mem_block, device->bd_data->n_card_axi);
+    if (mem_block < -1 || mem_block >= device->bd_data->n_virt_card_axi) {
+        pr_warn("invalid memory block %d, must be -1 or in [0, %d)\n", mem_block, device->bd_data->n_virt_card_axi);
         return -EINVAL;
     }
 
     if (device->bd_data->en_block_mem) {
         if (mem_block != -1) {
             // User specified memory block; realign to current vFPGA (i.e. HBM_AXI_%d)
-            *target_block = device->id * device->bd_data->n_card_axi + mem_block;
+            *target_block = device->id * device->bd_data->n_virt_card_axi + mem_block;
 
             // Find correct HBM pseudo-channel by applying spacing transformation from cr_hbm.tcl
-            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
+            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_virt_card_axi + 1) - 1;
 
         } else {
             // No memory block specified; throw error
@@ -64,8 +64,8 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
     } else {
         // Unified implementation, allows access to entire memory as well as fine-grained allocations
         if (mem_block != -1) {
-            *target_block = device->id * device->bd_data->n_card_axi + mem_block;
-            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
+            *target_block = device->id * device->bd_data->n_virt_card_axi + mem_block;
+            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_virt_card_axi + 1) - 1;
         } else {
             *target_block = -1;
         }
@@ -91,7 +91,7 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
     if (user_pg->cpages)
         return 0;
 
-    if (!device->bd_data->en_mem) {
+    if (!device->bd_data->en_virt_card_mem) {
         pr_warn("cannot migrate user pages to the card when the shell is built without memory\n");
         return -EINVAL;
     }
@@ -403,7 +403,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
         return NULL;
 
     // Validate the memory block up front, so that lazily allocated buffers fail when they are mapped and not on the first card access
-    if (bd_data->en_mem) {
+    if (bd_data->en_virt_card_mem) {
         int32_t target_block;
         if (get_card_target_block(device, mem_block, &target_block))
             return NULL;
@@ -531,7 +531,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
     user_pg->mem_block = mem_block;
 
     // Allocate memory on the card if available. Lazily allocated card memory is allocated once the pages are migrated to the card
-    if (bd_data->en_mem && !lazy_card_alloc) {
+    if (bd_data->en_virt_card_mem && !lazy_card_alloc) {
         ret_val = alloc_user_card_pages(device, user_pg);
         if (ret_val)
             goto fail_dma_map;
@@ -1021,7 +1021,7 @@ int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int
     user_pg->mem_block = mem_block;
 
     // Allocate card memory, if available; GPU buffers always allocate their card memory eagerly
-    if(bd_data->en_mem) {
+    if(bd_data->en_virt_card_mem) {
         ret_val = alloc_user_card_pages(device, user_pg);
         if (ret_val)
             goto err_card_unmap;

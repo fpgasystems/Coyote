@@ -63,12 +63,12 @@ module design_user_wrapper_{{ c_reg }} (
     (* io_buffer_type = "none" *) output irq_not_t                            notify_data,
 
     // HOST DESCRIPTORS, one command queue per stream
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     (* io_buffer_type = "none" *) input  logic 							      host_sq_host_valid,
     (* io_buffer_type = "none" *) output logic 							      host_sq_host_ready,
     (* io_buffer_type = "none" *) input  dreq_t 							  host_sq_host_data,
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     (* io_buffer_type = "none" *) input  logic 							      host_sq_card_valid,
     (* io_buffer_type = "none" *) output logic 							      host_sq_card_ready,
     (* io_buffer_type = "none" *) input  dreq_t 							  host_sq_card_data,
@@ -93,7 +93,7 @@ module design_user_wrapper_{{ c_reg }} (
     (* io_buffer_type = "none" *) output logic                                bpss_wr_cq_ready,
     (* io_buffer_type = "none" *) input  ack_t                                bpss_wr_cq_data,
 
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     // AXI4S HOST SINK
     (* io_buffer_type = "none" *) input  logic[AXI_DATA_BITS-1:0]             axis_host_sink_tdata,
     (* io_buffer_type = "none" *) input  logic[AXI_DATA_BITS/8-1:0]           axis_host_sink_tkeep,
@@ -109,8 +109,8 @@ module design_user_wrapper_{{ c_reg }} (
     (* io_buffer_type = "none" *) output logic                                axis_host_src_tvalid,
 {% endif %}
 
-{% if cnfg.en_mem %}
-    {% for i in range(0, cnfg.n_card_axi) %}
+{% if cnfg.en_virt_card_mem %}
+    {% for i in range(0, cnfg.n_virt_card_axi) %}
     // AXI4S CARD SINK
     (* io_buffer_type = "none" *) input  logic[AXI_DATA_BITS-1:0]             axis_card_{{i}}_sink_tdata,
     (* io_buffer_type = "none" *) input  logic[AXI_DATA_BITS/8-1:0]           axis_card_{{i}}_sink_tkeep,
@@ -322,7 +322,7 @@ module design_user_wrapper_{{ c_reg }} (
     assign notify.ready                         = notify_ready;
 
     // Host descriptors
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     metaIntf #(.STYPE(dreq_t)) host_sq_host (.*);
     metaIntf #(.STYPE(dreq_t)) host_sq_host_int (.*);
 
@@ -330,7 +330,7 @@ module design_user_wrapper_{{ c_reg }} (
     assign host_sq_host_ready                   = host_sq_host.ready;
     assign host_sq_host.data                    = host_sq_host_data;
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     metaIntf #(.STYPE(dreq_t)) host_sq_card (.*);
     metaIntf #(.STYPE(dreq_t)) host_sq_card_int (.*);
 
@@ -443,7 +443,7 @@ module design_user_wrapper_{{ c_reg }} (
     assign tcp_cq_wr_ready       = tcp_cq_wr.ready;
 
 {% endif %}
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     AXI4S axis_host_sink (.*);
     AXI4S axis_host_sink_int (.*);
 
@@ -463,11 +463,11 @@ module design_user_wrapper_{{ c_reg }} (
     assign axis_host_src.tready                 = axis_host_src_tready;
 {% endif %}
 
-{% if cnfg.en_mem %}
-    AXI4S axis_card_sink [N_CARD_AXI] (.*);
-    AXI4S axis_card_sink_int [N_CARD_AXI] (.*);
+{% if cnfg.en_virt_card_mem %}
+    AXI4S axis_card_sink [N_VIRT_CARD_AXI] (.*);
+    AXI4S axis_card_sink_int [N_VIRT_CARD_AXI] (.*);
 
-{% for i in range(0, cnfg.n_card_axi) %}
+{% for i in range(0, cnfg.n_virt_card_axi) %}
     assign axis_card_sink[{{i}}].tdata          = axis_card_{{i}}_sink_tdata;
     assign axis_card_sink[{{i}}].tkeep          = axis_card_{{i}}_sink_tkeep;
     assign axis_card_sink[{{i}}].tlast          = axis_card_{{i}}_sink_tlast;
@@ -475,10 +475,10 @@ module design_user_wrapper_{{ c_reg }} (
     assign axis_card_{{i}}_sink_tready          = axis_card_sink[{{i}}].tready;
 {% endfor %}
 
-    AXI4S axis_card_src [N_CARD_AXI] (.*);
-    AXI4S axis_card_src_int [N_CARD_AXI] (.*);
+    AXI4S axis_card_src [N_VIRT_CARD_AXI] (.*);
+    AXI4S axis_card_src_int [N_VIRT_CARD_AXI] (.*);
 
-{% for i in range(0, cnfg.n_card_axi) %}
+{% for i in range(0, cnfg.n_virt_card_axi) %}
     assign axis_card_{{i}}_src_tdata            = axis_card_src[{{i}}].tdata;
     assign axis_card_{{i}}_src_tkeep            = axis_card_src[{{i}}].tkeep;
     assign axis_card_{{i}}_src_tlast            = axis_card_src[{{i}}].tlast;
@@ -569,10 +569,10 @@ module design_user_wrapper_{{ c_reg }} (
     meta_reg #(.DATA_BITS($bits(irq_not_t))) inst_reg_not (.aclk(aclk), .aresetn(aresetn), .s_meta(notify_int), .m_meta(notify));
 
     // Host request
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     meta_reg #(.DATA_BITS($bits(dreq_t))) inst_reg_host_host (.aclk(aclk), .aresetn(aresetn), .s_meta(host_sq_host), .m_meta(host_sq_host_int));
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     meta_reg #(.DATA_BITS($bits(dreq_t))) inst_reg_host_card (.aclk(aclk), .aresetn(aresetn), .s_meta(host_sq_card), .m_meta(host_sq_card_int));
 {% endif %}
 {% if cnfg.en_net %}
@@ -602,15 +602,15 @@ module design_user_wrapper_{{ c_reg }} (
     meta_reg #(.DATA_BITS($bits(ack_t))) inst_reg_tcp_cq_wr (.aclk(aclk), .aresetn(aresetn), .s_meta(tcp_cq_wr), .m_meta(tcp_cq_wr_int));
 
 {% endif %}
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     // AXIS host
     axis_reg inst_reg_axis_host_sink (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_host_sink), .m_axis(axis_host_sink_int));
     axis_reg inst_reg_axis_host_src  (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_host_src_int), .m_axis(axis_host_src));
 
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     // AXIS card
-{% for i in range(0, cnfg.n_card_axi) %} 
+{% for i in range(0, cnfg.n_virt_card_axi) %} 
     axis_reg inst_reg_axis_card_sink (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_card_sink[{{ i }}]), .m_axis(axis_card_sink_int[{{ i }}]));
     axis_reg inst_reg_axis_card_src  (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_card_src_int[{{ i }}]), .m_axis(axis_card_src[{{ i }}]));
 {% endfor %}
@@ -642,10 +642,10 @@ module design_user_wrapper_{{ c_reg }} (
     `META_ASSIGN(notify_int, notify)
 
     // Host request
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     `META_ASSIGN(host_sq_host, host_sq_host_int)
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     `META_ASSIGN(host_sq_card, host_sq_card_int)
 {% endif %}
 {% if cnfg.en_net %}
@@ -674,15 +674,15 @@ module design_user_wrapper_{{ c_reg }} (
     `META_ASSIGN(tcp_sq_wr_int      , tcp_sq_wr)
     `META_ASSIGN(tcp_cq_wr          , tcp_cq_wr_int)
 {% endif %} 
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     // AXIS host
     `AXIS_ASSIGN(axis_host_sink, axis_host_sink_int)
     `AXIS_ASSIGN(axis_host_src_int, axis_host_src)
 
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     // AXIS card
-{% for i in range(0, cnfg.n_card_axi) %} 
+{% for i in range(0, cnfg.n_virt_card_axi) %} 
     `AXIS_ASSIGN(axis_card_sink[{{ i }}], axis_card_sink_int[{{ i }}])
     `AXIS_ASSIGN(axis_card_src_int[{{ i }}], axis_card_src[{{ i }}])
 {% endfor %}
@@ -711,14 +711,14 @@ module design_user_wrapper_{{ c_reg }} (
     metaIntf #(.STYPE(req_t)) user_sq_rd_int (.*);
     metaIntf #(.STYPE(req_t)) user_sq_wr_int (.*);
 
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     metaIntf #(.STYPE(req_t)) host_local_sq_rd_host (.*);
     metaIntf #(.STYPE(req_t)) host_local_sq_wr_host (.*);
     metaIntf #(.STYPE(req_t)) user_local_sq_rd_host (.*);
     metaIntf #(.STYPE(req_t)) user_local_sq_wr_host (.*);
 
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     metaIntf #(.STYPE(req_t)) host_local_sq_rd_card (.*);
     metaIntf #(.STYPE(req_t)) host_local_sq_wr_card (.*);
     metaIntf #(.STYPE(req_t)) user_local_sq_rd_card (.*);
@@ -738,12 +738,12 @@ module design_user_wrapper_{{ c_reg }} (
 
     // Host request mux
     host_req_mux inst_host_mux (
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
         .host_sq_host(host_sq_host_int),
         .host_local_rd_host(host_local_sq_rd_host),
         .host_local_wr_host(host_local_sq_wr_host),
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
         .host_sq_card(host_sq_card_int),
         .host_local_rd_card(host_local_sq_rd_card),
         .host_local_wr_card(host_local_sq_wr_card),
@@ -763,11 +763,11 @@ module design_user_wrapper_{{ c_reg }} (
     ) inst_user_mux (
         .user_sq_rd(user_sq_rd_int),
         .user_sq_wr(user_sq_wr_int),
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
         .user_local_rd_host(user_local_sq_rd_host),
         .user_local_wr_host(user_local_sq_wr_host),
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
         .user_local_rd_card(user_local_sq_rd_card),
         .user_local_wr_card(user_local_sq_wr_card),
 {% endif %}
@@ -848,15 +848,15 @@ module design_user_wrapper_{{ c_reg }} (
     metaIntf #(.STYPE(req_t)) local_cred_wr_host (.*);
     metaIntf #(.STYPE(req_t)) local_cred_wr_card (.*);
 
-    AXI4SR axis_host_send_int [N_STRM_AXI] (.*);
-    AXI4SR axis_host_recv_int [N_STRM_AXI] (.*);
-    AXI4SR axis_card_send_int [N_CARD_AXI] (.*);
-    AXI4SR axis_card_recv_int [N_CARD_AXI] (.*); 
+    AXI4SR axis_host_send_int [N_HOST_AXI] (.*);
+    AXI4SR axis_host_recv_int [N_HOST_AXI] (.*);
+    AXI4SR axis_card_send_int [N_VIRT_CARD_AXI] (.*);
+    AXI4SR axis_card_recv_int [N_VIRT_CARD_AXI] (.*); 
     
     // Host and user requests are merged per stream and direction, after the host and user
     // requests were split by stream. A request that waits for the credits of its stream can
     // therefore not block the requests of another stream.
-{% if cnfg.en_strm %}
+{% if cnfg.en_host_mem %}
     req_arb_2_1 inst_arb_local_rd_host (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -874,7 +874,7 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
 {% endif %}
-{% if cnfg.en_mem %}
+{% if cnfg.en_virt_card_mem %}
     req_arb_2_1 inst_arb_local_rd_card (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -892,9 +892,9 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
 {% endif %}
-{% if cnfg.en_strm and cnfg.en_mem %}
+{% if cnfg.en_host_mem and cnfg.en_virt_card_mem %}
     local_credits_host_rd #(
-        .N_DESTS(N_STRM_AXI)
+        .N_DESTS(N_HOST_AXI)
     ) inst_local_credits_host_rd (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -905,7 +905,7 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
     local_credits_host_wr #(
-        .N_DESTS(N_STRM_AXI)
+        .N_DESTS(N_HOST_AXI)
     ) inst_local_credits_host_wr (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -916,7 +916,7 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
     local_credits_card_rd #(
-        .N_DESTS(N_CARD_AXI)
+        .N_DESTS(N_VIRT_CARD_AXI)
     ) inst_local_credits_card_rd (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -927,7 +927,7 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
     local_credits_card_wr #(
-        .N_DESTS(N_CARD_AXI)  
+        .N_DESTS(N_VIRT_CARD_AXI) 
     ) inst_local_credits_card_wr (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -953,9 +953,9 @@ module design_user_wrapper_{{ c_reg }} (
         .aresetn(aresetn)
     );
 
-{% elif cnfg.en_strm %}
+{% elif cnfg.en_host_mem %}
     local_credits_host_rd #(
-        .N_DESTS(N_STRM_AXI)
+        .N_DESTS(N_HOST_AXI)
     ) inst_local_credits_host_rd (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -966,7 +966,7 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
     local_credits_host_wr #(
-        .N_DESTS(N_STRM_AXI)
+        .N_DESTS(N_HOST_AXI)
     ) inst_local_credits_host_wr (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -979,9 +979,9 @@ module design_user_wrapper_{{ c_reg }} (
     `META_ASSIGN(local_cred_rd_host, bpss_rd_req_int)
     `META_ASSIGN(local_cred_wr_host, bpss_wr_req_int)
 
-{% elif cnfg.en_mem %}
+{% elif cnfg.en_virt_card_mem %}
     local_credits_card_rd #(
-        .N_DESTS(N_CARD_AXI)
+        .N_DESTS(N_VIRT_CARD_AXI)
     ) inst_local_credits_card_rd (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -992,7 +992,7 @@ module design_user_wrapper_{{ c_reg }} (
     );
 
     local_credits_card_wr #(
-        .N_DESTS(N_CARD_AXI)
+        .N_DESTS(N_VIRT_CARD_AXI)
     ) inst_local_credits_card_wr (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -1245,11 +1245,11 @@ module design_user_wrapper_{{ c_reg }} (
     {% if cnfg.en_net %}          
         .rq_wr(user_rq_wr_int),
     {% endif %}
-    {% if cnfg.en_strm %}
+    {% if cnfg.en_host_mem %}
         .axis_host_recv(axis_host_recv_int),
         .axis_host_send(axis_host_send_int),
     {% endif %}
-    {% if cnfg.en_mem %}
+    {% if cnfg.en_virt_card_mem %}
         .axis_card_recv(axis_card_recv_int),
         .axis_card_send(axis_card_send_int),
     {% endif %}

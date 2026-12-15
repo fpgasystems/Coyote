@@ -34,8 +34,8 @@ project(example_12_spinal_hdl)
 message("*** Coyote Example 12: Spinal HDL Vector Addition [Hardware] ***")
 
 # Enables two streams from host memory (CPU DDR)
-set(EN_STRM 1)
-set(N_STRM_AXI 2)
+set(EN_HOST_MEM 1)
+set(N_HOST_AXI 2)
 
 # Confirm that the selected options are allowed
 validation_checks_hw()

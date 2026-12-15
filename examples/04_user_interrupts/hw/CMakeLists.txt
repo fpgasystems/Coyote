@@ -8,7 +8,7 @@ project(example_04_user_interrupts)
 message("*** Coyote Example 4: User Interrupts [Hardware] ***")
 
 # Enables host memory stream
-set(EN_STRM 1)
+set(EN_HOST_MEM 1)
 
 # Number of vFPGAs (user applications)
 set(N_REGIONS 1)
