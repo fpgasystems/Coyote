@@ -119,7 +119,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_STRM` | 1 | 0/1 | Host streams (host <-> vFPGA) | |
 | `N_STRM_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
 | `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
-| `CARD_MEM` | `auto` | `auto`/`hbm`/`ddr` | Card-memory type; `auto` = HBM if the board has it (u55c/u280/v80), else DDR (u200/u250) ([memory.md](../services/memory.md) section 1) | type must exist on the board (u280, v80: both); V80 DDR needs `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0` |
+| `CARD_MEM` | `auto` | `auto`/`hbm`/`ddr` | Card-memory type; `auto` = HBM if the board has it (u55c/u280/v80), else DDR (u200/u250) ([memory.md](../services/memory.md) section 1) | type must exist on the board (u280, v80: both); V80 DDR needs `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` |
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |

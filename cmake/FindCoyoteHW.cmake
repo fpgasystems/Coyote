@@ -747,9 +747,10 @@ macro(validation_checks_hw)
             set(EN_CARD 0)
         endif()
 
-        # The prebuilt V80 static checkpoints have no DDR pins, and the shell pblock has no DDR controller
-        if(EN_DCARD AND FDEV_NAME STREQUAL "v80" AND (NOT BUILD_STATIC OR EN_SHELL_PBLOCK))
-            message(FATAL_ERROR "DDR on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0.")
+        # The prebuilt V80 static checkpoints have no DDR pins, the shell pblock has no DDR controller
+        # and the app reconfiguration flow (flow_dyn_versal) does not add the DDR constraints
+        if(EN_DCARD AND FDEV_NAME STREQUAL "v80" AND (NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR))
+            message(FATAL_ERROR "DDR on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
         endif()
 
         if(FPGA_ARCH STREQUAL "versal" AND HBM_SPLIT EQUAL 1)

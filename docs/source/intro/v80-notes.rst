@@ -206,7 +206,7 @@ Instead of HBM, a shell can use the V80's on-board 4 GB DDR4 memory (the DIMM sl
 
     cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0
 
-The prebuilt static layer has no DDR pins and the DDR memory controller is outside the shell floorplan, so DDR shells are built with the static layer and without the shell pblock (no shell or vFPGA reconfiguration).
+The prebuilt static layer has no DDR pins and the DDR memory controller is outside the shell floorplan, so DDR shells are built with the static layer, without the shell pblock and without `EN_PR` (no shell or vFPGA reconfiguration).
 
 Dynamic reconfiguration
 ------------------------------------------
