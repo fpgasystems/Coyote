@@ -31,7 +31,7 @@
 
 ```
 cd driver && make TARGET_PLATFORM=<ultrascale_plus|versal>   # default: ultrascale_plus
-sudo insmod build/coyote_driver.ko ip_addr=<hex> mac_addr=<hex> [eost=<cycles>]
+sudo insmod build/coyote_driver.ko ip_addr=<hex>[,<hex>...] mac_addr=<hex>[,<hex>...] [eost=<cycles>]
 ```
 - [Makefile](../../driver/Makefile) copies `src/`, `include/`, `Makefile` into `driver/build/`, runs `make -C $(KERNELDIR) M=build modules` (`KERNELDIR` defaults to `/lib/modules/$(uname -r)/build`), then deletes the copies. Output: `driver/build/coyote_driver.ko`.
 - `TARGET_PLATFORM=versal` -> `-DPLATFORM_VERSAL`, objects `pci_qdma.o`; `ultrascale_plus` -> `-DPLATFORM_ULTRASCALE_PLUS`, `pci_xdma.o`. Anything else is a hard `$(error)`. Must match the board and the built shell.
@@ -42,8 +42,8 @@ Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), all perm
 
 | Param | Type / default | Use |
 |---|---|---|
-| `ip_addr` | charp `"0B01D4D1"` | hex IP; parsed with `kstrtol(...,16)` in `read_shell_config`, written to `shell_cnfg->net_ip` if RDMA/TCP enabled |
-| `mac_addr` | charp `"000A35029DE5"` | hex MAC -> `shell_cnfg->net_mac` |
+| `ip_addr` | charp array (`MAX_FPGA_DEVICES`), `"0B01D4D1"` | hex IP per card (comma-separated, indexed by `dev_id`; a missing entry falls back to `ip_addr[0]`); parsed with `kstrtol(...,16)` in `read_shell_config`, written to `shell_cnfg->net_ip` if RDMA/TCP enabled |
+| `mac_addr` | charp array (`MAX_FPGA_DEVICES`), `"000A35029DE5"` | hex MAC per card, as `ip_addr` -> `shell_cnfg->net_mac` |
 | `eost` | long `1000000` | end-of-startup cycles written to `stat_cnfg->reconfig_eost` if `en_pr` (needed on U55C: no bitstream-done detect) |
 | `en_hmm` | bool `false` | only meaningful with `-DHMM_KERNEL=1` (legacy); DRV-10 |
 
@@ -68,7 +68,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 `coyote_init` ([coyote_driver.c](../../driver/src/coyote_driver.c)) -> `pci_init` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)) -> `pci_register_driver` with ID table (vendor `0x10ee`; US+: a discrete list `0x9011, 0x9012, 0x9014, 0x9018, 0x901F, 0x9021, ...`, `0x8011, ...`, `0x7011, ...` - see `pci_ids[]`; Versal: `0xB03F, 0xB13F, 0xB23F, 0xB33F`). `pci_probe` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c), [pci_qdma.c](../../driver/src/platform/pci_qdma.c)):
 
 1. `devm_kzalloc` `bus_driver_data`; `dev_set_drvdata`.
-2. `pci_enable_device`; `assign_device_id` (static counter `current_device++` -> `dev_id`; names `coyote_fpga_<id>` and `coyote_fpga_<id>_reconfig`).
+2. `pci_enable_device`; `assign_device_id` (`ida_alloc_max` -> `dev_id` < `MAX_FPGA_DEVICES`=4, freed on removal or failed probe; names `coyote_fpga_<id>` and `coyote_fpga_<id>_reconfig`).
 3. PCIe tuning: relaxed ordering, extended tags, `pcie_set_readrq(512)`, `pci_set_master`.
 4. `pci_check_msix`: `pci_alloc_irq_vectors(MSIX)` - US+: 6 engine + 16 user = 22 vectors; Versal: `QDMA_N_MAX_IRQ`=16.
 5. `pci_request_regions`; `map_bars`: maps the first `CYT_BARS`=3 non-empty BARs (physical BAR0, BAR2, BAR4, 64-bit) into logical `bar[0..2]` = `BAR_STAT_CONFIG` (AXI-Lite static), `BAR_DMA_CONFIG` (XDMA/QDMA regs), `BAR_SHELL_CONFIG` (AXI4 bypass -> shell). Lengths capped to `INT_MAX`. Below, "BAR0/BAR1/BAR2" mean these logical `bar[]` indices.
@@ -167,7 +167,7 @@ All in [coyote_defs.h](../../driver/include/coyote_defs.h).
 | `reconfig_buff_metadata` | Bitstream staging buffer: `vaddr`, `pid`, `crid`, `pages[]`, `hpages[]`, `ref` (kref), `device` |
 | `hpid_ctid_pages`, `ctid_entry` | hpid -> list of ctids (per vFPGA) |
 
-Global tables (module-wide, **shared by all cards**, indexed by vfid - at most `MAX_N_REGIONS`=16): `hpid_ctid_map[vfid][hash]` ([vfpga_ops.c](../../driver/src/vfpga/vfpga_ops.c)), `user_buff_map[vfid][ctid][hash]` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)), `reconfig_buffs_map[hash]` ([reconfig_mem.c](../../driver/src/reconfig/reconfig_mem.c)), `user_notifier/user_notifier_lock/notification_pending/interrupt_value[vfid][ctid]` ([vfpga_uisr.c](../../driver/src/vfpga/vfpga_uisr.c)).
+Global tables (module-wide, one slice per card, indexed by `dev_id` (< `MAX_FPGA_DEVICES`=4) and vfid (< `MAX_N_REGIONS`=16)): `hpid_ctid_map[dev_id][vfid][hash]` ([vfpga_ops.c](../../driver/src/vfpga/vfpga_ops.c)), `user_buff_map[dev_id][vfid][ctid][hash]` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)), `reconfig_buffs_map[dev_id][hash]` ([reconfig_mem.c](../../driver/src/reconfig/reconfig_mem.c)), `user_notifier/user_notifier_lock/notification_pending/interrupt_value[dev_id][vfid][ctid]` ([vfpga_uisr.c](../../driver/src/vfpga/vfpga_uisr.c)).
 
 **Register struct mirrors** (must match RTL byte offsets; both `__packed`):
 

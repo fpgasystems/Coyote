@@ -219,7 +219,7 @@ See [../driver.md](../driver.md#reconfiguration) and [../software.md](../softwar
 - Shell PR changes `N_REGIONS`/features: the driver re-reads shell config, and stale user-space `cThread` handles on old vFPGAs are invalid after `reconfigureShell`.
 - `reconfigureShell` on a build with `en_shell_pblock=0` fails in the driver (`-1`); on Versal builds with `EN_PR=1` the PDI for the shell is not generated (examples/10 README).
 - Both `cRcnfg` instances and `cSched` open `/dev/coyote_fpga_<n>_reconfig`; only one reconfiguration is processed at a time per device (`rcnfg_lock`).
-- Known defects in this area: [known_issues.md](../known_issues.md) (`REC-*`, `DRV-15`, `SW-07`, `SW-08`).
+- Known defects in this area: [known_issues.md](../known_issues.md) (`REC-*`, `SW-07`, `SW-08`).
 
 ## How to modify / extend
 

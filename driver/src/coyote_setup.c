@@ -117,13 +117,15 @@ int read_shell_config(struct bus_driver_data *data) {
     data->en_net = data->en_rdma | data->en_tcp;
     if(data->en_net) {
         long tmp;
-        ret_val = kstrtol(ip_addr, 16, &tmp);
+        char *dev_ip = ip_addr[data->dev_id] ? ip_addr[data->dev_id] : ip_addr[0];
+        char *dev_mac = mac_addr[data->dev_id] ? mac_addr[data->dev_id] : mac_addr[0];
+        ret_val = kstrtol(dev_ip, 16, &tmp);
         data->net_ip_addr = (uint64_t) tmp;
-        ret_val = kstrtol(mac_addr, 16, &tmp);
+        ret_val = kstrtol(dev_mac, 16, &tmp);
         data->net_mac_addr = (uint64_t) tmp;
         data->shell_cnfg->net_ip = data->net_ip_addr;
         data->shell_cnfg->net_mac = data->net_mac_addr;
-        dbg_info("set network ip %08x, mac %012llx\n", data->net_ip_addr, data->net_mac_addr);
+        dbg_info("set network ip %08x, mac %012llx (device %d)\n", data->net_ip_addr, data->net_mac_addr, data->dev_id);
     }
 
     return ret_val;
@@ -430,8 +432,8 @@ int setup_vfpga_devices(struct bus_driver_data *data) {
 
         // Must be initialised before the first notification, whether or not an eventfd is registered
         for (int j = 0; j < N_CTID_MAX; j++) {
-            sema_init(&user_notifier_lock[i][j], 1);
-            atomic_set(&notification_pending[i][j], 0);
+            sema_init(&user_notifier_lock[data->dev_id][i][j], 1);
+            atomic_set(&notification_pending[data->dev_id][i][j], 0);
         }
 
         // Initialize device spinlocks and mutexes
@@ -501,7 +503,7 @@ int setup_vfpga_devices(struct bus_driver_data *data) {
 
         // Initialize hashmaps; in this case only one which is used for keeping track of memory buffers and TLB mappings
         for (int j = 0; j < N_CTID_MAX; j++) {
-            hash_init(user_buff_map[i][j]);
+            hash_init(user_buff_map[data->dev_id][i][j]);
         }
 
         // Register each char vFPGA device with the kernel through cdev_add and the previously allocated unique device number
@@ -676,7 +678,7 @@ int setup_reconfig_device(struct bus_driver_data *data) {
     data->reconfig_dev->bd_data = data;
 
     // Initialize variables held by reconfig device
-    hash_init(reconfig_buffs_map);
+    hash_init(reconfig_buffs_map[data->dev_id]);
     mutex_init(&data->reconfig_dev->rcnfg_lock);
     spin_lock_init(&data->reconfig_dev->irq_lock);
     mutex_init(&data->reconfig_dev->mem_lock);
