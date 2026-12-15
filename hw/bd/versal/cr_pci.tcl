@@ -173,7 +173,7 @@ proc cr_bd_design_static { parentCell } {
   set usr_irq [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:qdma_usr_irq_rtl:1.0 usr_irq ]
 
   # PCIe bifurcation: shell 0 (inst_shell, unsuffixed ports) is behind CPM PCIE1 (dma1_*), shell 1 (inst_shell_1, ports *_1) behind CPM PCIE0 (dma0_*)
-  # Interfaces of the second QDMA (PCIE0) and its shell, same as above without PR and debug
+  # Interfaces of the second QDMA (PCIE0) and its shell, same as above without PR
   if {$cnfg(pcie_bifurcated) eq 1} {
     set axi_main_1 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_main_1 ]
     set_property -dict [ list \
@@ -200,6 +200,13 @@ proc cr_bd_design_static { parentCell } {
       CONFIG.DATA_WIDTH {32} \
       CONFIG.PROTOCOL {AXI4LITE} \
     ] $axi_cnfg_1
+
+    set axi_debug_hub_1 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_debug_hub_1 ]
+    set_property -dict [ list \
+      CONFIG.ADDR_WIDTH {64} \
+      CONFIG.DATA_WIDTH {128} \
+      CONFIG.PROTOCOL {AXI4} \
+    ] $axi_debug_hub_1
 
     set h2c_status_1 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:eqdma_qsts_rtl:1.0 h2c_status_1 ]
     set c2h_status_1 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:qdma_c2h_status_rtl:1.0 c2h_status_1 ]
@@ -252,7 +259,7 @@ proc cr_bd_design_static { parentCell } {
 
     set xclk_1 [ create_bd_port -dir O -type clk xclk_1 ]
     set_property -dict [ list \
-      CONFIG.ASSOCIATED_BUSIF {m_axis_h2c_1:s_axis_c2h_1:axi_cnfg_1:axi_main_1} \
+      CONFIG.ASSOCIATED_BUSIF {m_axis_h2c_1:s_axis_c2h_1:axi_cnfg_1:axi_main_1:axi_debug_hub_1} \
       CONFIG.ASSOCIATED_RESET {xresetn_1:sresetn_1:eos_resetn_1} \
     ] $xclk_1
   }
@@ -625,10 +632,11 @@ proc cr_bd_design_static { parentCell } {
   ] [get_bd_intf_pins /axi_noc_0/S00_AXI]
 
   # PCIe bifurcation: static (M04) and shell (M05) config of the second QDMA, also through CPM_PCIE_NOC_0
+  # The debug hub of the second shell (M06) is reached from PMC_NOC_AXI_0 (below)
   if {$cnfg(pcie_bifurcated) eq 1} {
     set_property -dict [list \
       CONFIG.NUM_CLKS {6} \
-      CONFIG.NUM_MI {6} \
+      CONFIG.NUM_MI {7} \
     ] $axi_noc_0
 
     set_property -dict [ list \
@@ -642,12 +650,20 @@ proc cr_bd_design_static { parentCell } {
     ] [get_bd_intf_pins /axi_noc_0/M05_AXI]
 
     set_property -dict [ list \
+      CONFIG.APERTURES {{0x202_8000_0000 1G}} \
+      CONFIG.DATA_WIDTH {128} \
+      CONFIG.AWUSER_WIDTH {0} \
+      CONFIG.ARUSER_WIDTH {0} \
+      CONFIG.CATEGORY {pl} \
+    ] [get_bd_intf_pins /axi_noc_0/M06_AXI]
+
+    set_property -dict [ list \
       CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M04_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M05_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}}} \
       CONFIG.DEST_IDS {M01_AXI:0x0:M00_AXI:0x40:M04_AXI:0x80:M05_AXI:0xC0} \
     ] [get_bd_intf_pins /axi_noc_0/S00_AXI]
 
     set_property -dict [ list \
-      CONFIG.ASSOCIATED_BUSIF {M04_AXI:M05_AXI} \
+      CONFIG.ASSOCIATED_BUSIF {M04_AXI:M05_AXI:M06_AXI} \
     ] [get_bd_pins /axi_noc_0/aclk5]
   }
 
@@ -666,6 +682,13 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.NOC_PARAMS {} \
     CONFIG.CATEGORY {ps_pmc} \
   ] [get_bd_intf_pins /axi_noc_0/S02_AXI]
+
+  # PCIe bifurcation: PMC_NOC also reaches the debug hub of the second shell (M06)
+  if {$cnfg(pcie_bifurcated) eq 1} {
+    set_property -dict [ list \
+      CONFIG.CONNECTIONS {M03_AXI {read_bw {1500} write_bw {1500} read_avg_burst {4} write_avg_burst {4}} M06_AXI {read_bw {1500} write_bw {1500} read_avg_burst {4} write_avg_burst {4}}} \
+    ] [get_bd_intf_pins /axi_noc_0/S02_AXI]
+  }
 
   set_property -dict [ list \
     CONFIG.ASSOCIATED_BUSIF {S00_AXI} \
@@ -850,7 +873,7 @@ proc cr_bd_design_static { parentCell } {
   # Debug Hub config
   connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M03_AXI] [get_bd_intf_ports axi_debug_hub]
 
-  # Second QDMA: static config (axi_cnfg_1) and shell config & control (axi_main_1)
+  # Second QDMA: static config (axi_cnfg_1), shell config & control (axi_main_1) and debug hub of the second shell (axi_debug_hub_1)
   if {$cnfg(pcie_bifurcated) eq 1} {
     connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M04_AXI] [get_bd_intf_pins axi_reg_slice_2/S_AXI]
     connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_2/M_AXI] [get_bd_intf_pins smartconnect_2/S00_AXI]
@@ -858,6 +881,8 @@ proc cr_bd_design_static { parentCell } {
 
     connect_bd_intf_net [get_bd_intf_pins smartconnect_3/S00_AXI] [get_bd_intf_pins axi_noc_0/M05_AXI]
     connect_bd_intf_net [get_bd_intf_ports axi_main_1] [get_bd_intf_pins smartconnect_3/M00_AXI]
+
+    connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M06_AXI] [get_bd_intf_ports axi_debug_hub_1]
   }
 ########################################################################################################
 # Create port connections
@@ -1045,6 +1070,9 @@ proc cr_bd_design_static { parentCell } {
 
   # PMC_NOC_AXI_0 for configuring the Debug Hub IP
   assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces versal_cips_0/PMC_NOC_AXI_0] [get_bd_addr_segs axi_debug_hub/Reg] -force
+  if {$cnfg(pcie_bifurcated) eq 1} {
+    assign_bd_address -offset 0x020280000000 -range 2M -target_address_space [get_bd_addr_spaces versal_cips_0/PMC_NOC_AXI_0] [get_bd_addr_segs axi_debug_hub_1/Reg] -force
+  }
   
   # Restore current instance
   current_bd_instance $oldCurInst

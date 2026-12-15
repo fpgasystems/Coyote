@@ -82,7 +82,7 @@ Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/W
 | `wback_dma` ([src](../../../hw/hdl/static/wback_dma.sv)) | Splits `wback_t {paddr, value}` into a 4-byte DMA write request (`last=1`, `len=4`) + a 32-bit data beat, with two small FIFOs (`axis_data_fifo_wb_dma_static` depth 16, `axis_data_fifo_wb_data_static` depth 16) and `N_REG_DYN_HOST_S0` slices. |
 | `pr_stats` ([src](../../../hw/hdl/static/common/stats/pr_stats.sv)) | 6x32-bit counters: `bpss_{h2c,c2h}_{req,cmpl,axis}_counter`, delayed by `HDMA_STATS_DELAY` (`NR_HST`=4). Versal: `axis_rd` tied 0 (PR data never crosses fabric), `dma_rd_req/done` from `pr_ctrl_versal`. |
 | Debug (US+) | `debug_bridge_static` (BSCAN: master 0 -> shell via `dyn_bscan_*`, master 1 -> `debug_hub_static` on `dclk`); `vio_static_decoupling` (probe_in: `decouple`, `eos_resetn`; probe_out: `pr_slct`, `decouple_vio`, `eos_resetn_vio` init 1); `vio_static_xstats` (6x32-bit probes of `hdma_stats_stat`). |
-| Debug (Versal) | No VIO/bridge in static. AXI debug-hub aperture `0x202_4000_0000` (2 MB) reached through the NoC from the PMC (`PMC_NOC_AXI_0`), exported as `m_axi_debug_hub` to the shell. |
+| Debug (Versal) | No VIO/bridge in static. AXI debug-hub aperture `0x202_4000_0000` (2 MB) reached through the NoC from the PMC (`PMC_NOC_AXI_0`), exported as `m_axi_debug_hub` to the shell. `PCIE_BIFURCATED`: second aperture `0x202_8000_0000` (`m_axi_debug_hub_1`) for the second shell ([host_dma.md](host_dma.md#9-pcie-bifurcation-v80)). |
 
 ## 3. UltraScale+ vs Versal
 
@@ -130,7 +130,7 @@ Driver maps the first three **non-empty** PCI BARs (`map_bars`, `CYT_BARS=3`) to
 
 Notes:
 - `axi_main` is a 64-bit AXI address bus; `static_top` keeps only `AXI_BPSS_BAR_BITS = 28` low bits (256 MB) and zeroes the rest. On Versal the NoC address (`0x208_0000_0000`) upper bits are routing-only and are discarded.
-- Versal NoC apertures (from `cr_pci.tcl`): `M00 = 0x201_0000_0000/1G` (axi_cnfg), `M01 = 0x208_0000_0000/1G` (axi_main), `M03 = 0x202_4000_0000/1G` (debug hub, 2 MB segment, accessed by PMC not PCIe), `M02` = PMC (`slave_boot_stream` `0x1_0210_0000`/64 KB, reached from `CPM_PCIE_NOC_1` for PR data). `S00` (`CPM_PCIE_NOC_0`) carries register access, `S01` (`CPM_PCIE_NOC_1`) carries QDMA MM (PR) data to avoid contention.
+- Versal NoC apertures (from `cr_pci.tcl`): `M00 = 0x201_0000_0000/1G` (axi_cnfg), `M01 = 0x208_0000_0000/1G` (axi_main), `M03 = 0x202_4000_0000/1G` (debug hub, 2 MB segment, accessed by PMC not PCIe), `M02` = PMC (`slave_boot_stream` `0x1_0210_0000`/64 KB, reached from `CPM_PCIE_NOC_1` for PR data). `PCIE_BIFURCATED` adds `M04`/`M05` (second QDMA config) and `M06 = 0x202_8000_0000/1G` (debug hub of the second shell, 2 MB segment, from the PMC). `S00` (`CPM_PCIE_NOC_0`) carries register access, `S01` (`CPM_PCIE_NOC_1`) carries QDMA MM (PR) data to avoid contention.
 - Interrupt vectors: user IRQ `i` (vFPGA `i`, `0..14`) -> MSI-X vector `i`; PR IRQ is vector 15 (`FPGA_RECONFIG_IRQ_VECTOR`). See [host_dma.md](host_dma.md#6-user-interrupts).
 
 ## 6. static_slave register map

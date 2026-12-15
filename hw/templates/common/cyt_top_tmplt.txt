@@ -391,9 +391,8 @@ module cyt_top (
 {% endif %}
 {% if cnfg.pcie_bifurcated %}
 
-    // Debug hub of the second shell: no master
+    // Debug hub of the second shell
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) axi_debug_hub_st2sh_1 ();
-    always_comb axi_debug_hub_st2sh_1.tie_off_m();
 {% endif %}
 
 {% if cnfg.fdev == 'u280' or cnfg.fdev == 'u50d'%}
@@ -481,6 +480,7 @@ module cyt_top (
         .s_dma_rd_req_1(dma_rd_req_sh2st_1),
         .s_dma_wr_req_1(dma_wr_req_sh2st_1),
         .s_wback_1(wback_sh2st_1),
+        .m_axi_debug_hub_1(axi_debug_hub_st2sh_1),
         .pcie_clk_1_clk_n(pcie_clk_1_clk_n),
         .pcie_clk_1_clk_p(pcie_clk_1_clk_p),
         .pcie_1_rxn(pcie_1_rxn),

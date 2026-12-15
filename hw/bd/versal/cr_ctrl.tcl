@@ -339,8 +339,12 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   if {$cnfg(en_pr) eq 0} {
-    assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
-  }
+    # PCIe bifurcation: the debug hub of the second shell is at its own address (axi_debug_hub_1 in cr_pci.tcl)
+    if {$cnfg(shell_idx) eq 1} {
+      assign_bd_address -offset 0x020280000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+    } else {
+      assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+    }
   
   validate_bd_design
 
