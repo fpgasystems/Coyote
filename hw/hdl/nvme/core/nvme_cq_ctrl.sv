@@ -49,7 +49,7 @@ module nvme_cq_ctrl #(
     input logic [N_NVME_BITS-1:0] queue_reset_dev,
     output logic [15:0] m_sq_head,
     output logic m_cid_in_range,
-    metaIntf.m          m_cqe,       // existing nvme_cqe_t
+    metaIntf.m          m_cqe,       // nvme_cqe_t
     AXI4.s              s_axi_nvme_cq
 );
 

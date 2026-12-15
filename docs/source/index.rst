@@ -18,6 +18,7 @@ Coyote's objective is to facilitate easy and quick deployment of custom applicat
    intro/introduction
    intro/overview
    intro/features
+   intro/nvme
    intro/quick-start
    intro/v80-notes
    intro/faq

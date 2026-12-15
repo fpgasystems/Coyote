@@ -308,7 +308,7 @@ module nvme_top (
     assign cqe_strm.ready = !cqe_owned || cpl_fin_rdy[cpl_region];
 
     // The SQE builder serializes success, lookup error and preparation error
-    // responses in command order. Existing per-region FIFOs preserve that order.
+    // responses in command order. The per-region FIFOs preserve that order.
     metaIntf #(.STYPE(nvme_user_rsp_t)) rsp_fin [N_REGIONS] ();
     metaIntf #(.STYPE(nvme_user_rsp_t)) rsp_out [N_REGIONS] ();
     logic [N_REGIONS-1:0] rsp_fin_rdy;
@@ -566,8 +566,8 @@ module nvme_top (
         .m_axis        (m_db_wr_data)
     );
 `elsif NVME_ATTACH_PL
-    // Keep the existing SQ/CQ scheduling logic, but turn its merged DMA-style
-    // doorbell request into an AXI-MM write accepted by design_plnvme.
+    // The merged DMA-style doorbell request of the SQ/CQ logic becomes an
+    // AXI-MM write accepted by design_plnvme.
     nvme_doorbell_arb inst_nvme_pl_doorbell_arb (
         .aclk          (aclk),
         .aresetn       (aresetn),

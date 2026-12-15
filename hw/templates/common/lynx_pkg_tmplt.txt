@@ -83,6 +83,9 @@
 {% if cnfg.en_uclk %}
 `define EN_UCLK
 {% endif %}
+{% if cnfg.en_vclk %}
+`define EN_VCLK
+{% endif %}
 {% if cnfg.pol_inv %}
 `define POLARITY_INV
 {% endif %}

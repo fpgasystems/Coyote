@@ -45,7 +45,7 @@ module nvme_info_table #(
     metaIntf.s          s_tbl_req,         // nvme_info_req_t (with region_id, naddr, len)
     metaIntf.m          m_tbl_rsp,         // nvme_info_rsp_t (with lba_offset)
 
-    // Internal sidebands; shared request/response types stay unchanged.
+    // Internal sidebands, outside the shared request/response types
     output logic [NVME_QUEUE_BITS-1:0] alloc_cid,
     input logic cpl_valid,
     input logic [N_NVME_BITS-1:0] cpl_dev,

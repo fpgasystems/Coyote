@@ -96,14 +96,15 @@ Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`)
 
 `shell_ctrl_cc` ([shell_ctrl_tmplt.txt](../../../hw/templates/common/shell_ctrl_tmplt.txt)) only instantiates BD `design_ctrl` and maps the AXI interface structs onto its flattened ports. It does three jobs:
 
-1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`). All three outputs are *always* generated; `EN_NCLK`/`EN_UCLK` only decide whether downstream logic crosses into them. `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`.
-2. **Resets**: three `proc_sys_reset` (a/n/u), `ext_reset_in = xresetn`, `slowest_sync_clk` = each generated clock -> `aresetn/nresetn/uresetn`. (`dcm_locked` is not wired.)
+1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`), `vclk` (`VCLK_F`). `nclk`, `uclk` and `vclk` are *always* generated; `EN_NCLK`/`EN_UCLK`/`EN_VCLK` only decide whether downstream logic crosses into them. Versal sources differ, see [section 6](#6-clock-domains-and-cdc). `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`.
+2. **Resets**: `proc_sys_reset` a/n/u/v, `ext_reset_in = xresetn`, `slowest_sync_clk` = each clock -> `aresetn/nresetn/uresetn/vresetn`. (`dcm_locked` is not wired.)
 3. **Control crossbar**: one slave `axi_main` (AXI4, 512b data, 64b addr, ID 6b, on `xclk`) split into masters on `aclk`:
    - `axi_cnfg` : AXI4-Lite 64b
    - `axi_ctrl_i`: AXI4-Lite 64b, one per region
    - `axim_ctrl_i`: AXI4 256b (only if `EN_AVX`), one per region
    - Master numbering: M00 = cnfg; no-AVX: M(1+i) = ctrl_i; AVX: M(1+2i) = ctrl_i, M(2+2i) = axim_ctrl_i. `NUM_MI = 1 + n_reg (x2 if AVX)`.
-   - US+: `axi_interconnect` 2.1 (`STRATEGY=2`, `S00_HAS_REGSLICE=4`, `S00_HAS_DATA_FIFO=2`, per-M regslice; xclk on S side, `aclk` on M side). Versal: `smartconnect` 1.0 (`NUM_CLKS=2`; `aclk`=xclk, `aclk1`=clk_wiz out1), no `arregion/awregion` pins (template omits them via `fpga_arch == 'ultrascale_plus'` guards).
+   - HOST NVMe: three more masters `axi_nvme_prp/sq/cq` (on `vclk` with `EN_VCLK`), [../services/nvme.md](../services/nvme.md#4-address-windows).
+   - US+: `axi_interconnect` 2.1 (`STRATEGY=2`, `S00_HAS_REGSLICE=4`, `S00_HAS_DATA_FIFO=2`, per-M regslice; xclk on S side, `aclk` on M side). Versal: `smartconnect` 1.0 (`aclk`=xclk, then the wizard's `aclk` unless `aclk` is `xclk`, then `vclk` for HOST NVMe with `EN_VCLK` and without a single clock; `NUM_CLKS` counts them), no `arregion/awregion` pins (template omits them via `fpga_arch == 'ultrascale_plus'` guards).
 
 ### 2.2 Address map of `axi_main` (offsets within the upper half of the shell BAR, driver `BAR_SHELL_CONFIG`)
 
@@ -273,15 +274,19 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 | Clock | Source | Freq knob | Users |
 |---|---|---|---|
 | `xclk`/`xresetn` | static layer (US+: XDMA 250 MHz fixed; Versal: `SCLK_F`, V80 shell/app flows force 333 MHz) | `SCLK_F` (Versal only) | `axi_main`, `shell_data_cc` static side, interconnect S side, Versal debug hub |
-| `aclk`/`aresetn` | `clk_wiz` out1 | `ACLK_F` (250 default) | shell logic: `shell_slave`, `cnfg_slave*`, `dynamic_top`, `mmu_top`, memory stack, network control; `axi_cnfg/ctrl/axim` |
+| `aclk`/`aresetn` | `clk_wiz` out1; Versal: `xclk` if `ACLK_F == SCLK_F` | `ACLK_F` (250 default) | shell logic: `shell_slave`, `cnfg_slave*`, `dynamic_top`, `mmu_top`, memory stack, network control; `axi_cnfg/ctrl/axim` |
 | `nclk`/`nresetn` | `clk_wiz` out2 | `NCLK_F`, gated by `EN_NCLK` | network stack core (MAC side; without `EN_NCLK` the stack runs on the CMAC clock (US+) or `aclk` (Versal)); [../services/network.md](../services/network.md) |
 | `uclk`/`uresetn` | `clk_wiz` out3 | `UCLK_F`, gated by `EN_UCLK` | vFPGA user logic only (`user_wrapper` clocked by `uclk` if `EN_UCLK` else `aclk`) |
+| `vclk`/`vresetn` | `clk_wiz` (last output) | `VCLK_F`, gated by `EN_VCLK` (0 without `EN_NVME`) | NVMe core `nvme_top`, HOST `axi_nvme_prp/sq/cq` masters, PL control ports of `design_plnvme`; without `EN_VCLK` these run on `aclk` ([../services/nvme.md](../services/nvme.md#3-clocks)) |
 | `hclk` (HBM) | US+: `IBUFDS0_inst` from the board `hbm_clk_clk_p/n` pins, `hresetn = lckresetn` ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt), `logic hresetn`, `assign hresetn = lckresetn`) into `design_hbm`; Versal: `clk_gen_hbm` from `aclk` | `HCLK_F`: u55c/u280 450 MHz, u200/u250 1 (no HBM), v80 400 (per-device `set(HCLK_F ...)` in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)); Versal recommend `2*ACLK_F` | HBM AXI ports (US+: CDC inside `design_hbm`; Versal: width converter 512->256 + CDC `hbm_cc_dwc_i` in shell_top) |
 | `dclk` | static (US+, 100 MHz) / Versal: `xclk` | - | debug bridge, BSCAN, network init clock |
+
+Versal: when `ACLK_F` and every enabled `NCLK_F`/`UCLK_F`/`VCLK_F` equal `SCLK_F` (`use_single_clk` in `cr_ctrl.tcl`) there is no clock wizard, every clock is `xclk` and `lckresetn` is constant 1. Otherwise the wizard makes `aclk` (unless it is `xclk`), `nclk`, `uclk` and `vclk`, in this order. The PL NVMe block design has its own QDMA clock (250 MHz), see [nvme.md](../services/nvme.md#3-clocks).
 
 CDC points:
 - **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
 - **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
+- **aclk <-> vclk** (`EN_VCLK`): around `nvme_top` in `dynamic_top`, and in the control interconnect (HOST) or `design_plnvme` (PL); list in [nvme.md](../services/nvme.md#3-clocks).
 - **aclk <-> nclk**: inside `network_top` (US+: `CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`; Versal: `CROSS_EARLY=0`, `CROSS_LATE=EN_NCLK`, the DCMAC BD crosses into nclk itself).
 - User constraint file ([user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt)): `create_clock -period uclk_p [get_ports aclk]` of the user wrapper (`uclk_p` falls back to `aclk` period when `EN_UCLK=0`, [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)); `CLOCK_BUFFER_TYPE NONE` on `aclk` when `EN_PR` (Vivado AR 73360: no clock buffers across PR boundaries); US+ also constrains `dclk` 10 ns and wires the user debug core `inst_debug_bridge_user` to it.
 

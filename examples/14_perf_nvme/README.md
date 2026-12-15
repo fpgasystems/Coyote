@@ -1,5 +1,5 @@
 # Coyote Example 14: NVMe SSD Bandwidth Test
-Welcome to the fourteenth Coyote example! In this example we measure the read and write bandwidth of one or more NVMe SSDs that have been claimed by the FPGA shell, with NVMe submission queues (SQ), completion queues (CQ) and PRP lists living in FPGA BRAM. As with all Coyote examples, a brief description of the core Coyote concepts covered in this example are included below. How to synthesize hardware, compile the examples and load the bitstream/driver is explained in the top-level example README in `Coyote/examples/README.md`. Please refer to that file for general Coyote guidance.
+Welcome to the fourteenth Coyote example! In this example we measure the read and write bandwidth of one or more NVMe SSDs that are driven directly by a vFPGA: the vFPGA submits NVMe commands, the Coyote shell turns them into NVMe submissions, and the SSD moves the data to and from a buffer in host or card memory. As with all Coyote examples, a brief description of the core Coyote concepts covered in this example are included below. How to synthesize hardware, compile the examples and load the bitstream/driver is explained in the top-level example README in `Coyote/examples/README.md`. Please refer to that file for general Coyote guidance.
 
 ## Table of contents
 [Example Overview](#example-overview)
@@ -8,71 +8,81 @@ Welcome to the fourteenth Coyote example! In this example we measure the read an
 
 [Software Concepts](#software-concepts)
 
+[Building the Example](#building-the-example)
+
 [Additional Information](#additional-information)
 
 ## Example overview
-This example exercises the NVMe stack added to the Coyote shell. The vFPGA contains a bench engine that, on a `start_rd` or `start_wr` pulse, issues `N_REPS` NVMe commands per active device, with up to `MAX_OUTSTANDING` in flight at a time, and measures the wall-clock cycles between go pulse and the last completion (per device). The software side claims one or more NVMe controllers via `coyote::cThread::initNVMe()`, programs the per-run parameters into CSRs, kicks off the bench engine and reads back the aggregated bandwidth.
+The SSDs are attached in one of two ways, chosen at build time with `NVME_ATTACH`:
+- **HOST** (default; UltraScale+ and V80): SSDs in host PCIe slots. The driver sets them up when the software claims them.
+- **PL** (V80 only): one SSD on the V80's own PCIe port (MCIO connector). The FPGA sets it up after the bitstream is loaded.
 
-A high-level walk-through of a single run:
+A single run:
+1. The software claims each SSD with `coyote::cThread::initNVMe()`, which returns the device ID (`dev_id`) and the LBA range reserved for this vFPGA.
+2. It writes the benchmark parameters into the vFPGA's CSRs (buffer address, chunk size, commands per device, starting LBA, device mask, maximum commands in flight, Coyote thread ID, buffer size in chunks, random LBA span) and starts a READ or WRITE run.
+3. One FSM per device issues NVMe requests (`nvme_req_t`) through a round-robin arbiter on `m_nvme_sq`, with at most `MAX_OUTSTANDING` in flight per device.
+4. The shell submits each command to the SSD and answers on `s_nvme_cq_rsp`; the SSD transfers the data, and its completion arrives on `s_nvme_cpl`.
+5. The software polls `DONE_REG` until all commands have completed and computes the bandwidth from `TIMER_REG`.
 
-1. The host claims the requested NVMe SSDs via `IOCTL_NVME_INIT`. Internally the driver takes over the PCI device, brings up the controller, sets up an admin queue, identifies the active namespace and creates an I/O SQ/CQ whose memory lives in FPGA BRAM. The kernel returns the assigned `dev_id` (one per device) plus per-namespace info (LBA size, NSZE, MDTS).
-2. The host writes the benchmark CSRs (buffer base address, chunk size, number of repetitions per device, starting LBA, device mask, max outstanding, namespace, Coyote thread ID, buffer size in chunks, random LBA span) and pulses `CTRL_REG`.
-3. Per-device FSMs in the vFPGA build `nvme_req_t` NVMe submission requests and feed them to a round-robin arbiter, which forwards them to the shell NVMe pipeline on `m_nvme_sq`.
-4. The shell pipeline translates the buffer address, finishes the PRP list, and stores the NVMe SQE. It requests the SQ doorbell and then enqueues an assignment response on `s_nvme_cq_rsp`. The SSD then transfers the payload to/from the buffer (host memory, or HBM with `--fpga-mem`).
-5. Completions flow back through the CQ BRAM, are decoded into `nvme_cqe_t`, and route to the owning region as `s_nvme_cpl`. Each per-device FSM consumes completions targeting its `dev_id`, decrements its inflight counter and increments its done counter. When all devices have reached `dev_done >= N_REPS` with no inflight commands, the bench is complete.
-6. The host polls `DONE_REG` until it matches the expected count and reads `TIMER_REG` to compute the aggregated bandwidth.
-
-The bench engine supports running a subset of devices via the `DEV_MASK` register, so the same hardware build can sweep individual devices or all devices in parallel without re-synthesizing.
+`DEV_MASK_REG` selects the devices of a run, so one build can test single devices or all of them in parallel.
 
 ## Hardware concepts
-### NVMe submission interface (`m_nvme_sq`)
-NVMe submission requests from the vFPGA are sent as `nvme_req_t` values on `m_nvme_sq`. The relevant fields are:
-- `dev_id`  : NVMe device index assigned by the driver (`0..MAX_NVME_DEVICES-1`)
-- `nsid`    : namespace identifier (typically `1` for a single-namespace SSD)
-- `vaddr`   : buffer virtual address (translated by the shared `tlb_fsm` pipeline)
-- `len`     : transfer length in bytes (must be a multiple of `lba_size`)
-- `naddr`   : starting LBA byte offset within the per-region LBA range
-- `writeRead`: `1` for WRITE, `0` for READ
-- `pid`     : Coyote thread ID whose mappings translate `vaddr` (from the `PID_REG` CSR)
-
-### NVMe completion interface (`s_nvme_cq_rsp` and `s_nvme_cpl`)
-Completions arrive as `nvme_cqe_t` (`dev_id[3:0]`, `cid[7:0]`, `status[14:0]`, `phase`). The bench engine demuxes them by `dev_id` to update per-device counters. Completions can arrive out of submission order.
-
-The 16-bit `s_nvme_cq_rsp` channel returns one response per accepted request, in submission order within the region:
-
-| Device | Assigned CID (success only) | Local error |
+### NVMe interface of the vFPGA
+| Port | Type | Content |
 | --- | --- | --- |
-| `[15:12]` | `[11:4]` | `[3:0]` |
+| `m_nvme_sq` | `nvme_req_t` (vFPGA to shell) | One NVMe command, see below |
+| `s_nvme_cq_rsp` | 16 bits (shell to vFPGA) | One response per accepted command, in command order: device `[15:12]`, CID `[11:4]`, local error `[3:0]` |
+| `s_nvme_cpl` | `nvme_cqe_t` (shell to vFPGA) | SSD completion: `dev_id`, `cid`, `status` (0 = success), `phase`; in any order |
 
-The layout is the same at every queue depth. The CID field is 8 bits wide, as in `nvme_cqe_t`; at depth 64 or 128 its upper bits are zero. Local errors are 0 success, 1 device/namespace unknown, 3 PRP preparation failure, and 6 permission/range failure (`NVME_RSP_ERROR_BITS` = 4, `NVME_RSP_CID_BITS` = 8).
+Fields of `nvme_req_t`:
+- `dev_id`: device ID returned by `initNVMe()`
+- `nsid`: namespace ID, as claimed
+- `naddr`: byte offset of the first LBA within this vFPGA's LBA range
+- `writeRead`: `1` writes to the SSD, `0` reads from it
+- `vaddr`: buffer virtual address, translated like any other vFPGA access
+- `len`: transfer length in bytes, a multiple of the LBA size
+- `pid`: Coyote thread ID whose mappings translate `vaddr` (here from `PID_REG`)
 
-Set `-DNVME_QUEUE_DEPTH=256` when configuring hardware to increase the I/O queues; supported values are 64, 128, and 256 for both HOST and PL. Admin queues remain 64 entries. Build and bundle the driver, shell and application together. The driver reads the actual depth from shell NVMe configuration CSR bits `[16:8]` and uses it for HOST queue creation. The SQ, CQ and PRP-list address windows are the same at every depth (sized for 256 entries), so only the queue size changes. A ring permits depth minus one unconsumed SQ entries.
+Local errors: 0 success, 1 unknown device or namespace, 3 buffer not usable (translation fault, more than 33 4 KB pages, or a PL buffer that is not 64-byte aligned), 6 LBA range outside this vFPGA's range.
 
-Set `-DNVME_NUM_DEVICES=N` to instantiate control state for `N` device slots, numbered `0..N-1`. The default is 1; HOST supports every integer from 1 through 16. A HOST build using multiple SSDs must reserve enough slots. PL currently supports only one physical SSD/queue pair, so CMake requires `NVME_NUM_DEVICES=1` when `EN_NVME=1` and `NVME_ATTACH=PL`. Device IDs remain four bits in requests, completions and the unchanged 16-bit assignment response. Inactive-device requests return the existing no-device error. Public SQ/CQ/PRP address windows remain unchanged; their backing data RAMs, CID state, CQ validity state and polling are pruned to the configured count. Shell CSR bits `[24:20]` advertise the actual count, and the matching driver rejects claims beyond this capacity.
+A successful response gives the command's `(device, CID)`; it does not complete the command. The shell rings the SSD's doorbell before it sends the response, so a completion can arrive before its response, and a CID can be reused while an older notification of it is still queued: an application that pairs them must allow for both. The benchmark only counts.
 
-Each device allocates CIDs from a FIFO with a registered head. Accepted completions return CIDs to the FIFO; an aborted unpublished command returns its CID to a separate one-entry cache, consumed before the FIFO. This handles a completion and preparation abort in the same cycle with one FIFO write port. CID/PRP ownership remains separate from SQ space: SQHD advances SQ capacity, while only a validated completion or preparation abort releases a CID. The pool initializes for `NVME_QUEUE_DEPTH` clocks after reset or quiescent queue recreation (256 clocks = 1.024 microseconds at 250 MHz); submissions wait until initialization finishes.
-
-PL CQ doorbells batch 16 completions at depth 64, or 32 at larger depths, with a 1,000-cycle timeout; HOST retains its original batching. PL MMIO permits eight writes outstanding. Place-and-route timing and hardware throughput must be checked on the rebuilt design.
-
-Successful assignments do not count as completions or return outstanding-command credits. The benchmark ignores them and captures a nonzero local error into the zero-extended `ERROR_REG`; a successful response can have a nonzero packed value. A nonzero NVMe status in a completion is captured as `ERROR_REG` bit 15, with the status in bits `[14:0]`. A local failure fails the benchmark run: the inflight counter also decrements on the error response, so the run ends and the software prints `FAILED` with the error code.
-
-An application can pair ordered responses with pending requests to learn their `(device, CID)` assignments. The shell rings the SQ doorbell before it sends the assignment response, so a held response never stalls a submitted command. An application that does not accept responses every cycle (`s_nvme_cq_rsp.ready` high) can therefore receive a completion before its assignment. Response and completion delivery are independent under backpressure, and CID reuse is allowed while old notifications remain buffered, so such an application must handle a completion received before its assignment and preserve the order of successive uses of the same `(device, CID)`. The count-based benchmark does not need such a mapping.
+Limits:
+- A device queue holds `NVME_QUEUE_DEPTH - 1` commands; with several vFPGAs, each vFPGA has at most 8 commands in flight per device.
+- `NVME_NUM_DEVICES` sets the device slots of the shell (default 1). Device IDs are 4 bits; a request to a device without a slot gets error 1.
+- The benchmark records a local error in `ERROR_REG[3:0]`, and a nonzero NVMe status as `ERROR_REG[15] = 1` with the status in `[14:0]`; the run then fails.
 
 ### Per-device FSM + round-robin arbiter
-The vFPGA instantiates `BENCH_MAX_DEVS` (default 4) independent FSMs. Each FSM owns its own inflight counter, send pointer and timer, and produces a single `dev_req` to a round-robin arbiter that feeds the shell on `m_nvme_sq`. This keeps the worst-case bandwidth bounded by the shell's single-NVMe-pipeline arbitration rather than by per-device serial issue.
+The vFPGA has `BENCH_MAX_DEVS` (4) FSMs, so it drives device IDs 0 to 3. Each FSM has its own in-flight counter, send pointer and timer; a round-robin arbiter merges their requests onto `m_nvme_sq`.
 
 ### Random LBAs and buffer wrap
 With `RAND_SPAN_REG` > 0, each command goes to a random chunk-aligned LBA within `RAND_SPAN_REG` chunks from `LBA_REG` (free-running xorshift32, slot = rnd × span >> 32); with 0, LBAs are sequential. The buffer address advances one chunk per command and wraps to the base after `BUF_CHUNKS_REG` commands, so a small buffer serves a large LBA range. Commands that reuse a buffer chunk while an earlier one is still in flight are not prevented.
 
 ## Software concepts
 ### `coyote::cThread::initNVMe(bdf, nsid, size)`
-Claims an NVMe SSD identified by its PCI BDF for this vFPGA region. The returned `nvmeInitIoctl` exposes the FPGA `dev_id`, the namespace's `lba_size`, total `nsze`, the reserved LBA range (`lba_offset`/`lba_count`) and the device's `mdts` (which the SW uses to clamp the chunk size). The SQ/CQ doorbell addresses are returned for informational purposes (0 for a PL-connected SSD). The driver claims a host-connected SSD only if its BDF is in the `nvme_allow` driver parameter (see below). A PL-connected setup supports one SSD, which the FPGA sets up itself; there, `nsid` 0 selects the namespace the FPGA set up and the driver returns it in `nsid`.
+Claims an SSD for this vFPGA and reserves `size` bytes of its namespace (0: the whole namespace). It returns an `nvmeInitIoctl` with `dev_id`, `lba_size`, `nsze`, the reserved range (`lba_offset`, `lba_count`), `mdts` (bytes per command, 0 = no limit) and `queue_depth`. HOST: the driver claims only SSDs listed in its `nvme_allow` parameter. PL: `bdf` is ignored, and `nsid` 0 selects the namespace the FPGA set up (returned in `nsid`).
 
 ### `coyote::cThread::closeNVMe(dev_id)`
-Releases the LBA range reserved by `initNVMe()` for this region; a `dev_id` out of range throws. Allocations belong to the vFPGA, so any process using the vFPGA can release them. Commands already submitted are not waited for: keep their buffers mapped until they complete. The SSD stays claimed by the driver, with its I/O queues in place, until the driver is unloaded or the shell is reconfigured.
+Releases the range reserved by `initNVMe()`; a `dev_id` out of range throws. Ranges belong to the vFPGA, so any process using the vFPGA can release them. Commands in flight are not waited for: keep their buffers mapped until they complete. A HOST SSD stays claimed by the driver until the driver is unloaded or the shell is reconfigured.
 
 ### `coyote::cThread::isNVMeRegistered(bdf, nsid)`
-Query used to discover whether a given `(BDF, NSID)` pair is already registered for this region. Useful for idempotent setup paths and for inspecting the in-kernel device table.
+Returns the `nvmeInitIoctl` of a `(BDF, NSID)` already claimed by this vFPGA (`result` 0), or `result` = `-ENOENT`.
+
+## Building the example
+Tested configurations, each followed by `make project && make bitgen` in `examples/14_perf_nvme/hw/build_hw`:
+```bash
+# U55C, one SSD in a host slot
+cmake ../ -DFDEV_NAME=u55c -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DBUILD_OPT=1 -DEN_SHELL_PBLOCK=0
+
+# V80, two SSDs in host slots
+cmake ../ -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DBUILD_OPT=1 -DEN_SHELL_PBLOCK=0 -DPCIE_GEN=5 \
+      -DSCLK_F=400 -DACLK_F=400 -DNVME_NUM_DEVICES=2 -DNVME_QUEUE_DEPTH=256
+
+# V80, one SSD on the MCIO connector
+cmake ../ -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DBUILD_OPT=1 -DEN_SHELL_PBLOCK=0 -DPCIE_GEN=5 \
+      -DSCLK_F=400 -DACLK_F=400 -DNVME_ATTACH=PL -DNVME_QUEUE_DEPTH=256
+```
+For another SSD than the tested KIOXIA CD8P-R on the MCIO connector, set `NVME_PL_KNOWN_CAP` to its CAP register (from `nvme show-regs`), or to 0 to skip the check.
 
 ## Additional information
 ### System requirements and common pitfalls
@@ -84,15 +94,14 @@ Query used to discover whether a given `(BDF, NSID)` pair is already registered 
   ```bash
   echo 0000:01:00.0 | sudo tee /sys/module/coyote_driver/parameters/nvme_allow
   ```
-- A PL-connected build (V80 only) needs `-DNVME_ATTACH=PL -DEN_SHELL_PBLOCK=0`. The optional `NVME_PL_KNOWN_CAP` is the CAP register (BAR0 offset 0) of the target SSD, e.g. from `nvme show-regs` with the SSD in a host slot; elaboration fails if the FPGA setup does not support it, and 0 skips the check. The default is the CAP of the tested KIOXIA CD8P-R. The FPGA also checks the CAP of the plugged SSD when it sets it up. `NVME_PL_MEM_CHAN` (1, 2, 4 or 8, default 1; above 1 needs `HBM_IMPL=unified`) sets the memory channels of the SSD's card memory path.
-- V80 builds run the static flow for now, and CMake switches to it with a warning and `SCLK_F=333`: the shipped static checkpoints lack the PL NVMe pins of the V80 top level. Configure with `-DBUILD_STATIC=1 -DBUILD_SHELL=0` to set `SCLK_F` yourself (default 250).
-- The FPGA sets up a PL-connected SSD with its first active namespace; without `--bdf` the example claims it with NSID 0. With `--bdf` it claims NSID 1.
-- **WARNING:** The write benchmark overwrites the reserved LBA range, which starts at LBA 0 of the namespace for the first claim.
 - Host-connected SSDs exchange commands, completions and card-memory data with the FPGA by PCIe peer-to-peer, so the IOMMU must be off or in passthrough mode.
+- The FPGA sets up a PL-connected SSD with its first active namespace; without `--bdf` the example claims it with NSID 0. With `--bdf` it claims NSID 1.
+- With a PL-connected SSD, buffers must be 64-byte aligned, as `getMem` buffers are.
+- **WARNING:** The write benchmark overwrites the reserved LBA range, which starts at LBA 0 of the namespace for the first claim.
 - On the V80, a buffer has to fit in one card memory block, so `--buffer` must be at most 256 MB.
-- Host-connected SSDs reach card memory through the shell BAR; on the V80 with `HBM_IMPL=unified` the example gives it two HBM channels (`N_PCIE_MEM_CHAN=2`), as one HBM port carries at most 12.8 GB/s.
-- With a PL-connected SSD, buffers must be 64-byte aligned, as `getMem` buffers are. A request on an unaligned buffer fails with local error 3.
+- The software converts `TIMER_REG` cycles to time with a 4 ns period (`CLOCK_PERIOD_NS`), so it assumes a 250 MHz vFPGA clock. With another clock (`ACLK_F`, or `UCLK_F` with `EN_UCLK`), multiply the printed bandwidth by clock / 250 MHz, e.g. by 1.6 at 400 MHz.
 - Many SSDs answer reads of never-written LBAs without a flash access. Write the range sequentially before a random read run.
+- NVMe is not supported in simulation.
 
 ### Command line parameters
 - `[--bdf | -b] <BDF>` PCI BDF of the NVMe SSD to claim. Repeat the flag for multi-device tests. **Required** for a host-connected SSD; ignored for a PL-connected SSD.
@@ -134,4 +143,9 @@ bin/test -b 0000:01:00.0 -a 256G -t 4G -B 1G -o 32 -R -r
 Buffer in HBM, with a data integrity check:
 ```
 bin/test -b 0000:01:00.0 -c 128K -f -V
+```
+
+PL-connected SSD (V80), 128 KB chunks:
+```
+bin/test -c 128K
 ```

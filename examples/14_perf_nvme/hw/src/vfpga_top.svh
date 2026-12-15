@@ -374,7 +374,7 @@ end
 // cq_rsp is {device[15:12], CID[11:4], local error[3:0]} at every queue depth.
 // Successful assignments do not change completion/inflight counters. This
 // counting benchmark does not need a request-to-CID map.
-// Sticky local error capture; keep the existing zero-extended ERROR_REG format.
+// Sticky local error capture, zero-extended to ERROR_REG
 always_ff @(posedge aclk) begin
     if (!aresetn)                                                last_error <= '0;
     else if (go_pulse)                                           last_error <= '0;

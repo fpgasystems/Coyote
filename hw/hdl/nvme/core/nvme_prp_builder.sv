@@ -369,7 +369,7 @@ module nvme_prp_builder #(
         .probe7 (m_nvme_mmu_req.ready),                 // 1
         .probe8 (s_nvme_mmu_rsp.valid),                 // 1
         .probe9 (s_nvme_mmu_rsp.ready),                 // 1
-        .probe10(48'(s_nvme_mmu_rsp.data.paddr)),       // Existing 48-bit ILA address probe
+        .probe10(48'(s_nvme_mmu_rsp.data.paddr)),       // 48
         .probe11(s_nvme_mmu_rsp.data.fault),            // 1
         .probe12(m_nvme_prp_write_req.valid),           // 1
         .probe13(m_nvme_prp_write_req.ready),           // 1

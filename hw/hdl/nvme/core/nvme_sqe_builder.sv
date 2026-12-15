@@ -47,7 +47,7 @@ module nvme_sqe_builder (
     output logic [NVME_QUEUE_BITS-1:0] m_sqe_cid,
     output logic abort_valid,
     output logic [N_NVME_BITS-1:0] abort_dev,
-    metaIntf.m          m_nvme_user_rsp, // packed assignment/error in the existing 16-bit field
+    metaIntf.m          m_nvme_user_rsp, // nvme_user_rsp_t: assignment or error
 
     metaIntf.m          m_nvme_cmd_sqe,   // nvme_sqe_t
     metaIntf.m          m_sq_db_req      // nvme_sq_db_req_t

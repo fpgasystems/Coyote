@@ -62,6 +62,8 @@ module shell_ctrl_cc (
     output logic        nresetn,
     output logic        uclk,
     output logic        uresetn,
+    output logic        vclk,
+    output logic        vresetn,
     output logic        lckresetn,
     input  logic        sys_reset
 );
@@ -307,6 +309,8 @@ design_ctrl inst_design_ctrl (
     .nresetn(nresetn),
     .uclk(uclk),
     .uresetn(uresetn),
+    .vclk(vclk),
+    .vresetn(vresetn),
     .lckresetn(lckresetn),
     .sys_reset(sys_reset)
 );

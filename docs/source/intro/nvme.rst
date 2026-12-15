@@ -1,0 +1,37 @@
+.. _nvme:
+
+NVMe storage
+=====================================
+
+With ``EN_NVME = 1``, user logic in a vFPGA reads and writes NVMe SSDs directly, without the host CPU on the data path.
+The vFPGA sends a read or write command (device, LBA offset, length, buffer address) on ``m_nvme_sq``.
+The shell checks it against the LBA range claimed for the vFPGA, builds the NVMe submission and PRP list, translates the buffer address in the MMU and rings the SSD doorbell.
+The SSD then moves the data to or from the buffer in host or card memory.
+Each command is acknowledged on ``s_nvme_cq_rsp``, and the SSD completion arrives on ``s_nvme_cpl``.
+
+SSDs are attached in one of two ways, chosen with ``NVME_ATTACH``:
+
+* ``HOST`` (default; UltraScale+ and V80): up to 16 SSDs in host PCIe slots, set up by the driver. The driver only claims SSDs listed in its ``nvme_allow`` module parameter.
+
+* ``PL`` (V80 only): one SSD on the V80's own PCIe port, set up by the FPGA after the bitstream is loaded.
+
+Build parameters
+-----------------------------
+
+============================ ==========================================================================
+Parameter                    Description
+============================ ==========================================================================
+``EN_NVME``                  Enables the NVMe service (default 0). Requires ``TLBS_BITS = 12``.
+``NVME_ATTACH``              ``HOST`` (default, requires ``EN_STRM``) or ``PL`` (V80, requires ``EN_SHELL_PBLOCK = 0``).
+``NVME_NUM_DEVICES``         Number of SSDs (default 1; ``HOST``: 1 to 16, ``PL``: 1).
+``NVME_QUEUE_DEPTH``         I/O queue depth per SSD: 64 (default), 128 or 256.
+``EN_VCLK`` / ``VCLK_F``     Separate NVMe clock domain (default 1) and its frequency in MHz (default 250); ``EN_VCLK = 0`` runs the NVMe logic on the shell clock (``ACLK_F``).
+============================ ==========================================================================
+
+Software
+-----------------------------
+
+A ``cThread`` claims an SSD and reserves an LBA range of it for its vFPGA with ``initNVMe(bdf, nsid, size)``, which returns the device ID used by the vFPGA.
+``closeNVMe(dev_id)`` releases the range, and ``isNVMeRegistered(bdf, nsid)`` checks whether an SSD is already claimed.
+
+NVMe is not supported in simulation. For a complete example, including tested build configurations, see *Example 14: NVMe SSD bandwidth*.

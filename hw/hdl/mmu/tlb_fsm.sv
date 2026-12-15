@@ -1070,6 +1070,8 @@ always_comb begin: DP
 			data_l_N = lTlb.data;
             vaddr_delta_L_N = PG_L_SIZE - vaddr_C[PG_L_BITS-1:0];
 `ifdef EN_NVME
+            // NVMe: segments end at 4 KB boundaries (one MMU response per PRP entry)
+            if(nvme_C) vaddr_delta_L_N = PG_S_SIZE - vaddr_C[PG_S_BITS-1:0];
             // Capture is-host from the LARGE entry while lTlb.data is fresh.
             nvme_is_host_N = (lTlb.data[STRM_L_OFFS+:STRM_BITS] == STRM_HOST);
 `endif
@@ -1086,17 +1088,6 @@ always_comb begin: DP
 
 		ST_CALC_LARGE: begin
 			paddr_N =  {data_l_C[PHY_L_OFFS+:PHY_L_BITS], vaddr_C[0+:PG_L_BITS]};
-`ifdef EN_NVME
-			// NVMe: clamp each segment to 4KB (one MMU response per PRP entry)
-			if(nvme_C) begin
-				plen_N = len_C;
-				if((PG_S_SIZE - vaddr_C[PG_S_BITS-1:0]) < plen_N) plen_N = PG_S_SIZE - vaddr_C[PG_S_BITS-1:0];
-				if(vaddr_delta_L_C < plen_N)                      plen_N = vaddr_delta_L_C;
-				len_N   = len_C - plen_N;
-				vaddr_N = vaddr_C + plen_N;
-			end
-			else
-`endif
 			if(len_C > vaddr_delta_L_C) begin
 				plen_N = vaddr_delta_L_C;
 				len_N = len_C - vaddr_delta_L_C;

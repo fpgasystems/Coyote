@@ -28,7 +28,7 @@
 /*
  * Split the PL root-port write stream into ordinary and CQ paths.
  *
- * M_DATA keeps the original decoder (host, HBM, admin, SQ and PRP). M_CQ has
+ * M_DATA goes to the address decoder (host, HBM, admin, SQ and PRP). M_CQ has
  * a dedicated 1:1 SmartConnect for width conversion and CDC. A CQ write is not
  * offered downstream until every earlier M_DATA write has its real B, so a
  * completion never precedes its own data. Later payloads may run while that
@@ -40,7 +40,7 @@
  *
  * After an error B, later CQ writes go out with WSTRB 0 and return SLVERR
  * until reset. Reset must reset both downstream domains and abort/drain the
- * NVMe queue, as for the original interconnect. Reads go to M_DATA (the SSD
+ * NVMe queue. Reads go to M_DATA (the SSD
  * never reads the CQ).
  */
 module nvme_pl_cq_router (

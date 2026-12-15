@@ -62,6 +62,7 @@ set cfg(fplan_path)             ${FPLAN_PATH}
 set cfg(aclk_p)                 ${ACLK_P}
 set cfg(nclk_p)                 ${NCLK_P}
 set cfg(uclk_p)                 ${UCLK_P}
+set cfg(vclk_p)                 ${VCLK_P}
 set cfg(hclk_p)                 ${HCLK_P}
 set cfg(sclk_p)                 ${SCLK_P}
 set cfg(hls_clk_u)              ${HLS_CLOCK_UNCERTAINTY}
@@ -128,9 +129,11 @@ set cfg(stat_probe)             ${STATIC_PROBE}
 set cfg(shell_probe)            ${SHELL_PROBE}
 set cfg(en_nclk)                ${EN_NCLK}
 set cfg(en_uclk)                ${EN_UCLK}
+set cfg(en_vclk)                ${EN_VCLK}
 set cfg(aclk_f)                 ${ACLK_F}
 set cfg(nclk_f)                 ${NCLK_F}
 set cfg(uclk_f)                 ${UCLK_F}
+set cfg(vclk_f)                 ${VCLK_F}
 set cfg(hclk_f)                 ${HCLK_F}
 set cfg(sclk_f)                 ${SCLK_F}
 set cfg(pcie_gen)               ${PCIE_GEN}

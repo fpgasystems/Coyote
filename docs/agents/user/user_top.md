@@ -67,6 +67,7 @@ Present-conditions come from [user_logic_tmplt.txt](../../../hw/templates/common
 | `axis_rx_sniffer`, `axis_tx_sniffer` | `AXI4S.s` (512-bit net) | slave | `EN_SNIFFER` and `SNIFFER_VFPGA_ID == vfid` | raw RX/TX Ethernet frames |
 | `filter_config` | `metaIntf.m` of `logic[63:0]` | master | same | sniffer filter word |
 | `axis_host_networking_rx` / `axis_host_networking_tx` | `AXI4SR.s` / `AXI4SR.m` (512-bit net, no `tid`) | network <-> vFPGA | `EN_HOST_NETWORKING` (all vFPGAs; only vFPGA 0 is connected, the others see `tvalid=0` / `tready=0`) | raw Ethernet frames the offloaded stacks do not take; TX: complete frames ([network.md](../services/network.md#52-host-networking-en_host_networking)) |
+| `m_nvme_sq` / `s_nvme_cq_rsp` / `s_nvme_cpl` | `metaIntf` of `nvme_req_t` / `logic[15:0]` / `nvme_cqe_t` | master / slave / slave | `EN_NVME` | NVMe commands, their responses and SSD completions ([nvme.md](../services/nvme.md#5-vfpga-interface-and-command-flow)) |
 | `aclk`, `aresetn` | `input wire` | | always | **`aclk` is `uclk` when `EN_UCLK=1`** |
 
 Interface definitions ([axi_intf.sv](../../../hw/hdl/pkg/axi_intf.sv), [lynx_intf.sv](../../../hw/hdl/pkg/lynx_intf.sv)):

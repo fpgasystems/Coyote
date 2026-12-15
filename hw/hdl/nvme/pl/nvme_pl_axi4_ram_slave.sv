@@ -38,8 +38,8 @@
 // SmartConnect should convert the PG344 data width to DATA_WIDTH (64 bits by
 // default).  This module accepts INCR bursts, byte strobes, narrow transfers,
 // and one transaction at a time.  Serializing reads and writes is intentional:
-// it provides predictable ownership of one TDP-RAM port and is sufficient for
-// first NVMe bring-up.  AXI IDs are returned unchanged.
+// it provides predictable ownership of one TDP-RAM port.  AXI IDs are returned
+// unchanged.
 //
 // Address behavior is intentionally modulo the RAM size: high address bits
 // are discarded.  Queue/PRP parameters therefore only need page alignment.

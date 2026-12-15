@@ -231,6 +231,8 @@ Specifically, on the V80, one can configure:
 
 - App (vFPGA) clock frequency (UCLK_F; also applicable to UltraScale+ devices)
 
+- NVMe clock frequency (VCLK_F; with EN_NVME and EN_VCLK = 1; also applicable to UltraScale+ devices)
+
 .. note::  Since Coyote provides a static checkpoint of the static layer, SCLK_F can only be set during static build flows, which regenerate the static checkpoint (example below). In shell build flows, which link against the provided static checkpoint, it defaults to 333 MHz.
 
 .. note:: To set the user clock frequency (UCLK_F), user clock domain crossing must be enabled by setting EN_UCLK = 1. Otherwise, the user clock frequency will default to the shell clock frequency (ACLK_F).

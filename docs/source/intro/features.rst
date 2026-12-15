@@ -69,6 +69,12 @@ For many stream-based data preprocessing tasks, such as ML data pre-processing, 
 Another benefit of Coyote compared to commercial platforms lies in the fact that both of the network stacks are completely open-source and can therefore be customized and modified in new ways to test new concepts of high-performance networking. 
 
 
+NVMe storage
+-----------------------------
+Coyote lets vFPGAs read and write NVMe SSDs directly: the vFPGA issues NVMe commands, and the shell submits them to the SSD, which moves the data to or from host or card memory without involving the host CPU.
+The SSDs sit either in host PCIe slots or, on the V80, on the FPGA's own PCIe port. For details, see :ref:`nvme` and *Example 14: NVMe SSD bandwidth*.
+
+
 GPU integration
 -----------------------------
 Recognising the importance of heteregenous computing in the era of big data and AI, Coyote aims simplify the integration of FPGAs with other accelerators and NICs. As stated above, Coyote's RDMA stack is fully RoCEv2-compliant, meaning it can interface directly with off-the-shelf commodity NICs.

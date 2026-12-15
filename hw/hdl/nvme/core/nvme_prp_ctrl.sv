@@ -199,7 +199,7 @@ module nvme_prp_ctrl #(
         .bram_we_a        ()
     );
 
-    // The controller now increments compact byte addresses within each list.
+    // The controller increments compact byte addresses within each list.
     assign b_addr = bram_addr_a[RAM_ADDR_WIDTH-1:BRAM_BYTE_BITS];
 
     // Read data: direct connection (64-bit AXI ↔ 64-bit BRAM)

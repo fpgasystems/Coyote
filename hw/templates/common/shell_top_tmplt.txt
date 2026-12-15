@@ -419,6 +419,8 @@ module shell_top (
     logic nresetn;
     logic uclk;
     logic uresetn;
+    logic vclk;
+    logic vresetn;
     logic hclk;
     logic hresetn;
     logic lckresetn;
@@ -465,6 +467,7 @@ module shell_top (
     dmaIntf dma_pl_host_rd [N_PL_HOST_CLIENTS] ();
     dmaIntf dma_pl_host_wr [N_PL_HOST_CLIENTS] ();
     {% endif %}
+    logic nvme_pl_ready_aclk;
     logic nvme_pl_ready;
     logic nvme_setup_done;
     logic nvme_setup_error;
@@ -526,6 +529,8 @@ module shell_top (
         .uresetn(uresetn),
         .nclk(nclk),
         .nresetn(nresetn),
+        .vclk(vclk),
+        .vresetn(vresetn),
         .lckresetn(lckresetn),
         .sys_reset(1'b0),
 
@@ -552,6 +557,8 @@ module shell_top (
     nvme_pl_design inst_nvme_pl_design (
         .aclk(aclk),
         .aresetn(aresetn),
+        .vclk({{ 'vclk' if cnfg.en_vclk else 'aclk' }}),
+        .vresetn({{ 'vresetn' if cnfg.en_vclk else 'aresetn' }}),
         .pcie_refclk_p(pl_nvme_refclk_p),
         .pcie_refclk_n(pl_nvme_refclk_n),
         .pcie_rxp(pl_nvme_rxp_in),
@@ -564,6 +571,7 @@ module shell_top (
         .m_axi_cq(axi_nvme_cq),
         .m_axi_card(axi_nvme_card_mem),
         .m_axi_host(axi_nvme_host),
+        .nvme_pl_ready_aclk(nvme_pl_ready_aclk),
         .nvme_pl_ready(nvme_pl_ready),
         .nvme_setup_done(nvme_setup_done),
         .nvme_setup_error(nvme_setup_error),
@@ -579,11 +587,11 @@ module shell_top (
 
 {% if cnfg.en_strm %}
     // Convert the BD-local [0, 8 TiB) host window (identity) into ordinary Coyote
-    // host DMA requests. Client 0 is the existing vFPGA path; client 1 is NVMe.
+    // host DMA requests. Client 0 is the vFPGA path; client 1 is NVMe.
     nvme_pl_dma_bridge inst_nvme_pl_dma_bridge (
         .aclk                 (aclk),
         .aresetn              (aresetn),
-        .enable               (nvme_pl_ready),
+        .enable               (nvme_pl_ready_aclk),
         .s_axi                (axi_nvme_host),
         .m_host_dma_rd_req    (dma_pl_host_rd[1]),
         .m_host_dma_wr_req    (dma_pl_host_wr[1]),
@@ -597,8 +605,7 @@ module shell_top (
 {% endif %}
 
 {% if not cnfg.nvme_en_card_mem %}
-    // Card-memory DMA is unavailable when EN_MEM=0, as in the HOST-NVMe flow.
-    // Keep the BD port present but disconnected until card memory is enabled.
+    // Without card memory (EN_MEM=0), the BD card-memory port is tied off.
     always_comb axi_nvme_card_mem.tie_off_s();
 {% endif %}
 {% endif %}
@@ -808,8 +815,7 @@ module shell_top (
 {% endif %}
 
 {% if cnfg.nvme_attach_pl and cnfg.en_strm %}
-    // Share the existing shell host channel without changing the static QDMA
-    // interface or the existing shell_split_data infrastructure.
+    // PL NVMe shares the shell host channel with the vFPGAs.
     nvme_pl_dma_mux #(
         .N_CLIENTS(N_PL_HOST_CLIENTS)
     ) inst_pl_nvme_host_mux (
@@ -1897,6 +1903,10 @@ module shell_top (
 {% endif %}
         .aresetn(aresetn),
         .aclk(aclk),
+{% if cnfg.en_nvme %}
+        .vresetn({{ 'vresetn' if cnfg.en_vclk else 'aresetn' }}),
+        .vclk({{ 'vclk' if cnfg.en_vclk else 'aclk' }}),
+{% endif %}
         .uresetn(uresetn),
         .uclk(uclk)
     );

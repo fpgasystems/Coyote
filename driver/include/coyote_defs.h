@@ -365,8 +365,8 @@ extern bool en_hmm;
 /**
  * @brief PCIe attachment of the NVMe SSDs.
  *
- * Bit 0 of shell_cnfg->nvme_cnfg remains the enable bit. Bit 1 selects this
- * attachment, with zero retaining the existing host-attached behavior.
+ * Bit 0 of shell_cnfg->nvme_cnfg is the enable bit, bit 1 selects this
+ * attachment (0: host).
  */
 enum coyote_nvme_attach {
     COYOTE_NVME_ATTACH_HOST = 0,

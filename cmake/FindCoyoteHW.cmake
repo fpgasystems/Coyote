@@ -176,9 +176,9 @@ set(EN_HOST_NETWORKING 0 CACHE STRING "Enable host networking")
 set(EN_NVME 0 CACHE STRING "Enable NVMe storage access")
 set(NVME_ATTACH "HOST" CACHE STRING "NVMe SSD attachment: HOST (host PCIe) or PL (V80 PL PCIe)")
 set_property(CACHE NVME_ATTACH PROPERTY STRINGS HOST PL)
-set(NVME_QUEUE_DEPTH 64 CACHE STRING "NVMe I/O queue entries (64, 128, or 256); admin queues remain 64")
+set(NVME_QUEUE_DEPTH 64 CACHE STRING "NVMe I/O queue entries (64, 128, or 256); admin queues have 64 entries")
 set_property(CACHE NVME_QUEUE_DEPTH PROPERTY STRINGS 64 128 256)
-set(NVME_NUM_DEVICES 1 CACHE STRING "Number of NVMe device slots instantiated in the shell (HOST: 1..16, PL: 1); device IDs remain 4 bits")
+set(NVME_NUM_DEVICES 1 CACHE STRING "Number of NVMe device slots instantiated in the shell (HOST: 1..16, PL: 1); device IDs are 4 bits")
 # PL-attached NVMe (NVME_ATTACH=PL)
 # X1Y2 uses bank 213 (GTYP_QUAD_X1Y7 in Vivado): lanes 1-4 of the V80 MCIO_2 x8 connector.
 # Block to GT quad: PG343, "GT Quad Locations"; bank to MCIO: DS1013, "Adaptive SoC Bank Allocation".
@@ -226,6 +226,12 @@ set(EN_UCLK 0 CACHE STRING "User clock crossing (300 MHz by default)")
 
 # Target user logic clock crossing, if EN_UCLK=1
 set(UCLK_F 250 CACHE STRING "User clock frequency")
+
+# Enable clock domain crossing for the NVMe core (EN_NVME)
+set(EN_VCLK 1 CACHE STRING "NVMe clock crossing (250 MHz by default)")
+
+# Target NVMe clock crossing, if EN_VCLK=1
+set(VCLK_F 250 CACHE STRING "NVMe clock frequency")
 
 # Static layer clock frequency; only applicable to Versal devices,
 # since it can be dynamically generated from the CIPS
@@ -639,6 +645,7 @@ macro(validation_checks_hw)
         period_calc("1000.0 / ${ACLK_F}" ACLK_P)
         period_calc("1000.0 / ${NCLK_F}" NCLK_P)
         period_calc("1000.0 / ${UCLK_F}" UCLK_P)
+        period_calc("1000.0 / ${VCLK_F}" VCLK_P)
         period_calc("1000.0 / ${HCLK_F}" HCLK_P)
         period_calc("1000.0 / ${SCLK_F}" SCLK_P)
 
@@ -1002,6 +1009,11 @@ macro(validation_checks_hw)
     # NVME_PL_MEM_CHAN is 0 without NVMe PL card memory
     if(NOT (NVME_ATTACH_PL AND NVME_EN_CARD_MEM))
         set(NVME_PL_MEM_CHAN 0)
+    endif()
+
+    # The NVMe core runs on vclk with EN_NVME and EN_VCLK, whatever the frequencies
+    if(NOT EN_NVME)
+        set(EN_VCLK 0)
     endif()
 
 endmacro()

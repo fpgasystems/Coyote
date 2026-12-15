@@ -205,6 +205,10 @@ module design_dynamic_top #(
     // Clock and reset
     input  logic                                aresetn,
     input  logic                                aclk,
+{% if cnfg.en_nvme %}
+    input  logic                                vresetn,
+    input  logic                                vclk,
+{% endif %}
     input  logic                                uresetn,
     input  logic                                uclk
 );
@@ -1329,17 +1333,57 @@ module design_dynamic_top #(
     AXI4S   nvme_db_wr_data (.aclk(aclk));
 {% endif %}
 
-    nvme_top inst_nvme_top (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_nvme_user_req(nvme_req_user),
-        .m_nvme_user_rsp(nvme_rsp_user),
-        .m_nvme_cpl(nvme_cpl_user),
-        .m_nvme_rd_sq(nvme_mmu_req),
-        .s_nvme_rd_rsp(nvme_mmu_rsp),
+    // NVMe clock crossing: the core runs on vclk (aclk without EN_VCLK)
+    metaIntf #(.STYPE(nvme_req_t))       nvme_req_user_v [N_REGIONS] ();
+    metaIntf #(.STYPE(logic [15:0]))     nvme_rsp_user_v [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_cqe_t))       nvme_cpl_user_v [N_REGIONS] ();
+    metaIntf #(.STYPE(nvme_mmu_req_t))   nvme_mmu_req_v ();
+    metaIntf #(.STYPE(nvme_mmu_rsp_t))   nvme_mmu_rsp_v ();
+    AXI4L axi_nvme_cnfg_v ();
 {% if cnfg.nvme_attach_host %}
-        .m_db_wr_req(nvme_db_wr_req),
-        .m_db_wr_data(nvme_db_wr_data),
+    dmaIntf nvme_db_wr_req_v ();
+    AXI4S   nvme_db_wr_data_v (.aclk(vclk));
+{% endif %}
+
+{% if cnfg.en_vclk %}
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+        meta_ccross #(.DATA_BITS($bits(nvme_req_t))) inst_nvme_req_ccross (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(vclk), .m_aresetn(vresetn), .s_meta(nvme_req_user[i]), .m_meta(nvme_req_user_v[i]));
+        meta_ccross #(.DATA_BITS(16)) inst_nvme_rsp_ccross (.s_aclk(vclk), .s_aresetn(vresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_meta(nvme_rsp_user_v[i]), .m_meta(nvme_rsp_user[i]));
+        meta_ccross #(.DATA_BITS($bits(nvme_cqe_t))) inst_nvme_cpl_ccross (.s_aclk(vclk), .s_aresetn(vresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_meta(nvme_cpl_user_v[i]), .m_meta(nvme_cpl_user[i]));
+    end
+    meta_ccross #(.DATA_BITS($bits(nvme_mmu_req_t))) inst_nvme_mmu_req_ccross (.s_aclk(vclk), .s_aresetn(vresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_meta(nvme_mmu_req_v), .m_meta(nvme_mmu_req));
+    meta_ccross #(.DATA_BITS($bits(nvme_mmu_rsp_t))) inst_nvme_mmu_rsp_ccross (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(vclk), .m_aresetn(vresetn), .s_meta(nvme_mmu_rsp), .m_meta(nvme_mmu_rsp_v));
+    axil_ccross inst_nvme_cnfg_ccross (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(vclk), .m_aresetn(vresetn), .s_axi(s_axi_nvme_cnfg), .m_axi(axi_nvme_cnfg_v));
+{% if cnfg.nvme_attach_host %}
+    dma_req_ccross inst_nvme_db_req_ccross (.s_aclk(vclk), .s_aresetn(vresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_req(nvme_db_wr_req_v), .m_req(nvme_db_wr_req));
+    axis_ccross inst_nvme_db_data_ccross (.s_aclk(vclk), .s_aresetn(vresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_axis(nvme_db_wr_data_v), .m_axis(nvme_db_wr_data));
+{% endif %}
+{% else %}
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+        `META_ASSIGN(nvme_req_user[i], nvme_req_user_v[i])
+        `META_ASSIGN(nvme_rsp_user_v[i], nvme_rsp_user[i])
+        `META_ASSIGN(nvme_cpl_user_v[i], nvme_cpl_user[i])
+    end
+    `META_ASSIGN(nvme_mmu_req_v, nvme_mmu_req)
+    `META_ASSIGN(nvme_mmu_rsp, nvme_mmu_rsp_v)
+    `AXIL_ASSIGN(s_axi_nvme_cnfg, axi_nvme_cnfg_v)
+{% if cnfg.nvme_attach_host %}
+    `DMA_REQ_ASSIGN(nvme_db_wr_req_v, nvme_db_wr_req)
+    `AXIS_ASSIGN(nvme_db_wr_data_v, nvme_db_wr_data)
+{% endif %}
+{% endif %}
+
+    nvme_top inst_nvme_top (
+        .aclk(vclk),
+        .aresetn(vresetn),
+        .s_nvme_user_req(nvme_req_user_v),
+        .m_nvme_user_rsp(nvme_rsp_user_v),
+        .m_nvme_cpl(nvme_cpl_user_v),
+        .m_nvme_rd_sq(nvme_mmu_req_v),
+        .s_nvme_rd_rsp(nvme_mmu_rsp_v),
+{% if cnfg.nvme_attach_host %}
+        .m_db_wr_req(nvme_db_wr_req_v),
+        .m_db_wr_data(nvme_db_wr_data_v),
 {% elif cnfg.nvme_attach_pl %}
         .m_axi_nvme_mmio(m_axi_nvme_mmio),
         .nvme_pl_ready(nvme_pl_ready),
@@ -1354,7 +1398,7 @@ module design_dynamic_top #(
         .nvme_discovered_mdts(nvme_discovered_mdts),
         .nvme_mpsmin(nvme_mpsmin),
 {% endif %}
-        .s_nvme_cnfg(s_axi_nvme_cnfg),
+        .s_nvme_cnfg(axi_nvme_cnfg_v),
         .s_nvme_prp(s_axi_nvme_prp),
         .s_nvme_sq(s_axi_nvme_sq),
         .s_nvme_cq(s_axi_nvme_cq)

@@ -578,9 +578,12 @@ proc cr_bd_design_plnvme { parentCell } {
   upvar #0 cfg cnfg
 
   set design_name design_plnvme
-  # The Coyote-facing side follows the configured shell clock. The QDMA-facing
-  # side keeps the PCIe IP's user clock and the SmartConnects provide the CDC.
+  # The bring-up FSM and the BD-local modules run on the QDMA clock (qdma_0/axi_aclk,
+  # the 250 MHz PCIe user clock). The SmartConnects cross the NVMe control ports
+  # (mmio, prp, sq, cq) to vclk (aclk without EN_VCLK) and the data ports to aclk.
   set aclk_freq_hz [expr {int($cnfg(aclk_f) * 1000000)}]
+  set vclk_freq_hz [expr {int(($cnfg(en_vclk) ? $cnfg(vclk_f) : $cnfg(aclk_f)) * 1000000)}]
+  set qdma_freq_hz 250000000
 
   common::send_msg_id "BD_TCL-003" "INFO" "Creating block design <$design_name>..."
   create_bd_design $design_name
@@ -593,7 +596,7 @@ proc cr_bd_design_plnvme { parentCell } {
     xilinx.com:ip:axis_data_fifo:2.0 \
     xilinx.com:ip:qdma:5.1 \
     xilinx.com:ip:smartconnect:1.0 \
-    xilinx.com:ip:xpm_cdc_gen:1.0 \
+    xilinx.com:ip:proc_sys_reset:5.0 \
     xilinx.com:ip:pcie_versal:1.1 \
     xilinx.com:ip:pcie_phy_versal:1.1 \
     xilinx.com:ip:util_ds_buf:2.2 \
@@ -658,7 +661,7 @@ proc cr_bd_design_plnvme { parentCell } {
    CONFIG.AWUSER_WIDTH {0} \
    CONFIG.BUSER_WIDTH {0} \
    CONFIG.DATA_WIDTH {512} \
-   CONFIG.FREQ_HZ $aclk_freq_hz \
+   CONFIG.FREQ_HZ $vclk_freq_hz \
    CONFIG.HAS_BRESP {1} \
    CONFIG.HAS_BURST {1} \
    CONFIG.HAS_CACHE {1} \
@@ -687,7 +690,7 @@ proc cr_bd_design_plnvme { parentCell } {
   set_property -dict [ list \
    CONFIG.ADDR_WIDTH {64} \
    CONFIG.DATA_WIDTH {64} \
-   CONFIG.FREQ_HZ $aclk_freq_hz \
+   CONFIG.FREQ_HZ $vclk_freq_hz \
    CONFIG.NUM_READ_OUTSTANDING {8} \
    CONFIG.NUM_WRITE_OUTSTANDING {8} \
    CONFIG.PROTOCOL {AXI4} \
@@ -697,7 +700,7 @@ proc cr_bd_design_plnvme { parentCell } {
   set_property -dict [ list \
    CONFIG.ADDR_WIDTH {64} \
    CONFIG.DATA_WIDTH {512} \
-   CONFIG.FREQ_HZ $aclk_freq_hz \
+   CONFIG.FREQ_HZ $vclk_freq_hz \
    CONFIG.NUM_READ_OUTSTANDING {8} \
    CONFIG.NUM_WRITE_OUTSTANDING {8} \
    CONFIG.PROTOCOL {AXI4} \
@@ -707,7 +710,7 @@ proc cr_bd_design_plnvme { parentCell } {
   set_property -dict [ list \
    CONFIG.ADDR_WIDTH {64} \
    CONFIG.DATA_WIDTH {128} \
-   CONFIG.FREQ_HZ $aclk_freq_hz \
+   CONFIG.FREQ_HZ $vclk_freq_hz \
    CONFIG.NUM_READ_OUTSTANDING {8} \
    CONFIG.NUM_WRITE_OUTSTANDING {8} \
    CONFIG.PROTOCOL {AXI4} \
@@ -737,11 +740,20 @@ proc cr_bd_design_plnvme { parentCell } {
   # Create ports
   set aclk [ create_bd_port -dir I -type clk -freq_hz $aclk_freq_hz aclk ]
   set_property -dict [ list \
-   CONFIG.ASSOCIATED_BUSIF {axi_nvme_mmio:axi_nvme_prp:axi_nvme_sq:axi_nvme_cq:axi_nvme_card:axi_nvme_host} \
+   CONFIG.ASSOCIATED_BUSIF {axi_nvme_card:axi_nvme_host} \
    CONFIG.ASSOCIATED_RESET {aresetn} \
  ] $aclk
   set aresetn [ create_bd_port -dir I -type rst aresetn ]
   set_property CONFIG.POLARITY {ACTIVE_LOW} $aresetn
+  set vclk [ create_bd_port -dir I -type clk -freq_hz $vclk_freq_hz vclk ]
+  set_property -dict [ list \
+   CONFIG.ASSOCIATED_BUSIF {axi_nvme_mmio:axi_nvme_prp:axi_nvme_sq:axi_nvme_cq} \
+   CONFIG.ASSOCIATED_RESET {vresetn} \
+ ] $vclk
+  set vresetn [ create_bd_port -dir I -type rst vresetn ]
+  set_property CONFIG.POLARITY {ACTIVE_LOW} $vresetn
+  # QDMA clock of the bring-up outputs below
+  create_bd_port -dir O -type clk qdma_aclk
   set nvme_setup_done [ create_bd_port -dir O nvme_setup_done ]
   set nvme_setup_error [ create_bd_port -dir O nvme_setup_error ]
   set nvme_setup_error_code [ create_bd_port -dir O -from 7 -to 0 nvme_setup_error_code ]
@@ -774,7 +786,7 @@ proc cr_bd_design_plnvme { parentCell } {
     CONFIG.PCIE_TARGET_MPS $cnfg(nvme_pl_pcie_target_mps) \
     CONFIG.IO_QUEUE_DEPTH  $cnfg(nvme_queue_depth) \
     CONFIG.KNOWN_CAP       [plnvme_hex64 $cnfg(nvme_pl_known_cap)] \
-    CONFIG.LINK_SETTLE_CYCLES [expr {$aclk_freq_hz / 10}] \
+    CONFIG.LINK_SETTLE_CYCLES [expr {$qdma_freq_hz / 10}] \
   ] $nvme_pl_top_0
 
   # Create instance: qdma_0, and set properties. pf0_bar0 is the root-port BAR0
@@ -814,7 +826,7 @@ proc cr_bd_design_plnvme { parentCell } {
   # Create instance: smartconnect_1, and set properties
   set smartconnect_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_1 ]
   set_property -dict [list \
-    CONFIG.NUM_CLKS {2} \
+    CONFIG.NUM_CLKS {1} \
     CONFIG.NUM_SI {1} \
   ] $smartconnect_1
 
@@ -822,7 +834,7 @@ proc cr_bd_design_plnvme { parentCell } {
   # Create instance: smartconnect_2, and set properties
   set smartconnect_2 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_2 ]
   set_property -dict [list \
-    CONFIG.NUM_CLKS {2} \
+    CONFIG.NUM_CLKS {1} \
     CONFIG.NUM_SI {1} \
   ] $smartconnect_2
 
@@ -841,30 +853,14 @@ proc cr_bd_design_plnvme { parentCell } {
   # Create instance: smartconnect_3, and set properties
   set smartconnect_3 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_3 ]
   set_property -dict [list \
-    CONFIG.NUM_CLKS {2} \
+    CONFIG.NUM_CLKS {3} \
     CONFIG.NUM_MI {5} \
     CONFIG.NUM_SI {1} \
   ] $smartconnect_3
 
 
-  # Create instance: xpm_cdc_gen_0, and set properties
-  set xpm_cdc_gen_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xpm_cdc_gen:1.0 xpm_cdc_gen_0 ]
-  set_property -dict [list \
-    CONFIG.CDC_TYPE {xpm_cdc_single} \
-    CONFIG.INIT_SYNC_FF {false} \
-    CONFIG.SIM_ASSERT_CHK {true} \
-    CONFIG.SRC_INPUT_REG {true} \
-  ] $xpm_cdc_gen_0
-
-
-  # Create instance: xpm_cdc_gen_1, and set properties
-  set xpm_cdc_gen_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xpm_cdc_gen:1.0 xpm_cdc_gen_1 ]
-  set_property CONFIG.CDC_TYPE {xpm_cdc_single} $xpm_cdc_gen_1
-
-
-  # Create instance: xpm_cdc_gen_2, and set properties
-  set xpm_cdc_gen_2 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xpm_cdc_gen:1.0 xpm_cdc_gen_2 ]
-  set_property CONFIG.CDC_TYPE {xpm_cdc_single} $xpm_cdc_gen_2
+  # FSM reset: the shell reset synchronized to the QDMA clock
+  create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_q
 
 
   # Create interface connections
@@ -906,9 +902,9 @@ proc cr_bd_design_plnvme { parentCell } {
   connect_bd_net -net plnvme_reset_deasserted [get_bd_pins ilconstant_0/dout] \
     [get_bd_pins qdma_0_support/sys_reset]
 
-  # Export the setup result to Coyote. These values are synchronous to aclk and
-  # remain stable after the setup FSM reaches its terminal state. Coyote adds a
-  # pipeline before using them at the shell/dynamic boundary.
+  # Export the setup result to Coyote. These values are synchronous to qdma_aclk
+  # and remain stable after the setup FSM reaches its terminal state. Coyote
+  # crosses them to its clocks (nvme_pl_design).
   connect_bd_net -net plnvme_setup_done [get_bd_pins nvme_pl_top_0/setup_done] \
     [get_bd_ports nvme_setup_done]
   connect_bd_net -net plnvme_setup_error [get_bd_pins nvme_pl_top_0/setup_error] \
@@ -930,55 +926,44 @@ proc cr_bd_design_plnvme { parentCell } {
   connect_bd_net -net plnvme_cap [get_bd_pins nvme_pl_top_0/nvme_cap] \
     [get_bd_ports nvme_cap]
 
-  connect_bd_net -net proc_sys_reset_0_peripheral_aresetn  [get_bd_ports aresetn] \
+  connect_bd_net [get_bd_ports aresetn] [get_bd_pins proc_sys_reset_q/ext_reset_in]
+  connect_bd_net -net proc_sys_reset_0_peripheral_aresetn  [get_bd_pins proc_sys_reset_q/peripheral_aresetn] \
   [get_bd_pins smartconnect_1/aresetn] \
   [get_bd_pins smartconnect_2/aresetn] \
-  [get_bd_pins smartconnect_0/aresetn] \
   [get_bd_pins nvme_pl_top_0/aresetn]
   connect_bd_net -net qdma_0_axi_aclk  [get_bd_pins qdma_0/axi_aclk] \
+  [get_bd_ports qdma_aclk] \
+  [get_bd_pins proc_sys_reset_q/slowest_sync_clk] \
   [get_bd_pins qdma_0_w_fifo/aclk] \
   [get_bd_pins nvme_cq_router/aclk] \
   [get_bd_pins smartconnect_cq/aclk] \
   [get_bd_pins smartconnect_0/aclk1] \
-  [get_bd_pins smartconnect_1/aclk1] \
-  [get_bd_pins smartconnect_2/aclk1] \
-  [get_bd_pins smartconnect_3/aclk]
+  [get_bd_pins smartconnect_1/aclk] \
+  [get_bd_pins smartconnect_2/aclk] \
+  [get_bd_pins smartconnect_3/aclk] \
+  [get_bd_pins nvme_pl_top_0/aclk]
   connect_bd_net -net qdma_0_axi_aresetn  [get_bd_pins qdma_0/axi_aresetn] \
   [get_bd_pins qdma_0_w_fifo/aresetn] \
   [get_bd_pins nvme_cq_router/aresetn] \
   [get_bd_pins smartconnect_cq/aresetn] \
   [get_bd_pins smartconnect_3/aresetn]
+  # Link status: the PCIe user clock is qdma_0/axi_aclk
   connect_bd_net -net qdma_0_csr_prog_done  [get_bd_pins qdma_0/csr_prog_done] \
-  [get_bd_pins xpm_cdc_gen_2/src_in]
+  [get_bd_pins nvme_pl_top_0/csr_prog_done]
   connect_bd_net -net qdma_0_support_phy_rdy_out  [get_bd_pins qdma_0_support/phy_rdy_out] \
   [get_bd_pins qdma_0/phy_rdy_out_sd] \
-  [get_bd_pins xpm_cdc_gen_1/src_in]
+  [get_bd_pins nvme_pl_top_0/phy_ready]
   connect_bd_net -net qdma_0_support_user_clk  [get_bd_pins qdma_0_support/user_clk] \
-  [get_bd_pins xpm_cdc_gen_1/src_clk] \
-  [get_bd_pins xpm_cdc_gen_0/src_clk] \
-  [get_bd_pins xpm_cdc_gen_2/src_clk] \
   [get_bd_pins qdma_0/user_clk_sd]
   connect_bd_net -net qdma_0_support_user_lnk_up  [get_bd_pins qdma_0_support/user_lnk_up] \
   [get_bd_pins qdma_0/user_lnk_up_sd] \
-  [get_bd_pins xpm_cdc_gen_0/src_in]
+  [get_bd_pins nvme_pl_top_0/user_lnk_up]
   connect_bd_net -net qdma_0_support_user_reset  [get_bd_pins qdma_0_support/user_reset] \
   [get_bd_pins qdma_0/user_reset_sd]
-  connect_bd_net -net versal_cips_0_pl0_ref_clk  [get_bd_ports aclk] \
-  [get_bd_pins xpm_cdc_gen_0/dest_clk] \
-  [get_bd_pins xpm_cdc_gen_1/dest_clk] \
-  [get_bd_pins xpm_cdc_gen_2/dest_clk] \
-  [get_bd_pins smartconnect_0/aclk] \
-  [get_bd_pins smartconnect_1/aclk] \
-  [get_bd_pins smartconnect_2/aclk] \
-  [get_bd_pins smartconnect_3/aclk1] \
-  [get_bd_pins smartconnect_cq/aclk1] \
-  [get_bd_pins nvme_pl_top_0/aclk]
-  connect_bd_net -net xpm_cdc_gen_0_dest_out  [get_bd_pins xpm_cdc_gen_0/dest_out] \
-  [get_bd_pins nvme_pl_top_0/user_lnk_up]
-  connect_bd_net -net xpm_cdc_gen_1_dest_out  [get_bd_pins xpm_cdc_gen_1/dest_out] \
-  [get_bd_pins nvme_pl_top_0/phy_ready]
-  connect_bd_net -net xpm_cdc_gen_2_dest_out  [get_bd_pins xpm_cdc_gen_2/dest_out] \
-  [get_bd_pins nvme_pl_top_0/csr_prog_done]
+  # Control ports (smartconnect_0 S01, smartconnect_3 M01/M02, smartconnect_cq M00) on vclk, data ports on aclk
+  connect_bd_net -net versal_cips_0_pl0_ref_clk [get_bd_ports aclk] [get_bd_pins smartconnect_3/aclk1]
+  connect_bd_net [get_bd_ports vclk] [get_bd_pins smartconnect_0/aclk] [get_bd_pins smartconnect_3/aclk2] [get_bd_pins smartconnect_cq/aclk1]
+  connect_bd_net [get_bd_ports vresetn] [get_bd_pins smartconnect_0/aresetn]
 
   # Monitor SSD-initiated transactions at the QDMA bridge master, before the
   # CQ router and SmartConnect decode them.
@@ -999,7 +984,7 @@ proc cr_bd_design_plnvme { parentCell } {
   # which the RTL uses and the BD cannot read. The map is fixed; never change
   # one side only.
   # The router decodes the 16-TiB root-port aperture internally; its two
-  # independent master spaces retain all original destination addresses.
+  # independent master spaces keep the destination addresses.
   assign_bd_address -offset 0x000000000000 -range 0x100000000000 -target_address_space [get_bd_addr_spaces qdma_0/M_AXI_BRIDGE] [get_bd_addr_segs nvme_cq_router/S_AXI/reg0] -force
   assign_bd_address -offset 0x100000000000 -range 0x100000000000 -target_address_space [get_bd_addr_spaces nvme_pl_top_0/m_axi_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR0] -force
   assign_bd_address -offset 0x80000000 -range 0x00100000 -target_address_space [get_bd_addr_spaces nvme_pl_top_0/m_axi_mmio] [get_bd_addr_segs qdma_0/S_AXI_BRIDGE/BAR1] -force

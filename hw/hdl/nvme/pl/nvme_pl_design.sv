@@ -33,11 +33,15 @@ import lynxTypes::*;
  *
  * The block design holds the PCIe Root Port, the SSD bring-up and the queue
  * memories. Its AXI masters have no ID and REGION signals, which are tied to
- * zero here. The bring-up status is registered on its way to the vFPGAs.
+ * zero here. The bring-up status leaves the block design on the QDMA clock and
+ * is crossed to vclk (nvme_top) and, for nvme_pl_ready, to aclk (DMA bridge).
  */
 module nvme_pl_design (
     input  logic        aclk,
     input  logic        aresetn,
+    // NVMe clock (aclk without EN_VCLK): doorbell, PRP, SQ, CQ and bring-up status
+    input  logic        vclk,
+    input  logic        vresetn,
 
     // PCIe link to the SSD
     input  logic        pcie_refclk_p,
@@ -58,6 +62,7 @@ module nvme_pl_design (
     AXI4.m              m_axi_host,
 
     // Bring-up status
+    output logic        nvme_pl_ready_aclk,
     output logic        nvme_pl_ready,
     output logic        nvme_setup_done,
     output logic        nvme_setup_error,
@@ -81,6 +86,10 @@ module nvme_pl_design (
     logic [31:0]  raw_nvme_discovered_lba_bytes;
     logic [7:0]   raw_nvme_discovered_mdts;
     logic [63:0]  raw_nvme_cap;
+    logic         qdma_aclk;
+    logic         status_send = 1'b0;
+    logic         status_rcv;
+    logic [151:0] status_v;
     logic [151:0] nvme_status;
 
     assign m_axi_prp.arid      = '0;
@@ -119,6 +128,9 @@ module nvme_pl_design (
     design_plnvme inst_design_plnvme (
         .aclk                         (aclk),
         .aresetn                      (aresetn),
+        .vclk                         (vclk),
+        .vresetn                      (vresetn),
+        .qdma_aclk                    (qdma_aclk),
         .nvme_setup_done              (raw_nvme_setup_done),
         .nvme_setup_error             (raw_nvme_setup_error),
         .nvme_setup_error_code        (raw_nvme_setup_error_code),
@@ -346,15 +358,34 @@ module nvme_pl_design (
         .axi_nvme_host_rready         (m_axi_host.rready)
     );
 
-    // Keep the BD discovery bundle aligned and register it before the long
-    // shell-to-dynamic route. CAP.MPSMIN is sufficient to convert the Identify
-    // Controller MDTS exponent into the byte count used by the driver ABI.
-    logic_reg_array #(.N_STAGES(4), .DATA_BITS(152)) inst_nvme_status_reg (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .s_data({raw_nvme_setup_done, raw_nvme_setup_error, raw_nvme_setup_error_code, raw_nvme_namespace_info_valid,
+    // Cross the BD discovery bundle to vclk as a whole: a free-running handshake
+    // delivers consistent snapshots, and the values are static once setup_done is set.
+    // CAP.MPSMIN is sufficient to convert the Identify Controller MDTS exponent into
+    // the byte count used by the driver ABI.
+    always_ff @(posedge qdma_aclk) status_send <= !status_rcv;
+
+    xpm_cdc_handshake #(
+        .DEST_EXT_HSK(0),
+        .INIT_SYNC_FF(1),
+        .WIDTH(152)
+    ) inst_nvme_status_cdc (
+        .src_clk(qdma_aclk),
+        .src_in({raw_nvme_setup_done, raw_nvme_setup_error, raw_nvme_setup_error_code, raw_nvme_namespace_info_valid,
                  raw_nvme_target_nsid_found, raw_nvme_discovered_nsid, raw_nvme_discovered_nsze,
                  raw_nvme_discovered_lba_bytes, raw_nvme_discovered_mdts, raw_nvme_cap[51:48]}),
+        .src_send(status_send),
+        .src_rcv(status_rcv),
+        .dest_clk(vclk),
+        .dest_req(),
+        .dest_ack(1'b0),
+        .dest_out(status_v)
+    );
+
+    // Register the bundle before the long shell-to-dynamic route
+    logic_reg_array #(.N_STAGES(4), .DATA_BITS(152)) inst_nvme_status_reg (
+        .aclk(vclk),
+        .aresetn(vresetn),
+        .s_data(status_v),
         .m_data(nvme_status)
     );
 
@@ -362,5 +393,15 @@ module nvme_pl_design (
             nvme_target_nsid_found, nvme_discovered_nsid, nvme_discovered_nsze,
             nvme_discovered_lba_bytes, nvme_discovered_mdts, nvme_mpsmin} = nvme_status;
     assign nvme_pl_ready = nvme_setup_done && !nvme_setup_error && nvme_namespace_info_valid && nvme_target_nsid_found;
+
+    // nvme_pl_ready on aclk
+    xpm_cdc_single #(
+        .SRC_INPUT_REG(1)
+    ) inst_nvme_ready_cdc (
+        .src_clk(qdma_aclk),
+        .src_in(raw_nvme_setup_done && !raw_nvme_setup_error && raw_nvme_namespace_info_valid && raw_nvme_target_nsid_found),
+        .dest_clk(aclk),
+        .dest_out(nvme_pl_ready_aclk)
+    );
 
 endmodule

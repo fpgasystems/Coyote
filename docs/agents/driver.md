@@ -128,6 +128,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 | 17 | `SHELL_NET_STATS` | -> 10 values (REG-14); needs `en_net` | `shell_cnfg->net_debug[]`. SW name is `IOCTL_NET_STATS` (same number) |
 | 18 | `SET_NOTIFICATION_PROCESSED` | `[0]=ctid` | `vfpga_release_notification()`: `up()` on `user_notifier_lock[vfid][ctid]` only if `notification_pending` is set |
 | 19 | `GET_NOTIFICATION_VALUE` | `[0]=ctid` -> `[0]=value` | reads `interrupt_value[vfid][ctid]` (copies 4 bytes) |
+| 20-22 | `NVME_INIT`, `NVME_CLOSE`, `NVME_IS_REGISTERED` | `struct nvme_init_ioctl` (in/out); `CLOSE`: `[0]=dev_id` | [coyote_nvme.c](../../driver/src/coyote_nvme.c); needs `en_nvme`; see [services/nvme.md](services/nvme.md#6-driver-and-software) |
 
 ### Reconfiguration device (`'P'`) - [reconfig_dev_ioctl](../../driver/src/reconfig/reconfig_ops.c)
 

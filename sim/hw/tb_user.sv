@@ -153,6 +153,18 @@ module tb_user;
     AXI4SR axis_tcp_send[N_TCP_AXI](.*);
 `endif
 
+`ifdef EN_NVME // No NVMe backend in simulation
+    metaIntf #(.STYPE(nvme_req_t)) nvme_sq(.*);
+    metaIntf #(.STYPE(logic [15:0])) nvme_cq_rsp(.*);
+    metaIntf #(.STYPE(nvme_cqe_t)) nvme_cpl(.*);
+
+    initial begin
+        nvme_sq.tie_off_s();
+        nvme_cq_rsp.tie_off_m();
+        nvme_cpl.tie_off_m();
+    end
+`endif
+
     //
     // DUT
     //
@@ -186,6 +198,11 @@ module tb_user;
     `ifdef EN_TCP
         .axis_tcp_recv(axis_tcp_recv),
         .axis_tcp_send(axis_tcp_send),
+    `endif
+    `ifdef EN_NVME
+        .m_nvme_sq(nvme_sq),
+        .s_nvme_cq_rsp(nvme_cq_rsp),
+        .s_nvme_cpl(nvme_cpl),
     `endif
         .aclk(aclk),
         .aresetn(aresetn)

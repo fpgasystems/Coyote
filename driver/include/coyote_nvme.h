@@ -25,7 +25,7 @@
  *
  * Host-connected devices use per-device PCI discovery, controller
  * initialization, admin/I/O queue setup, and per-region LBA permission
- * management. PL-connected devices retain the same public ABI and permission
+ * management. PL-connected devices use the same public ABI and permission
  * model, but their controller lifecycle belongs to design_plnvme. The driver
  * reads the BD-discovered namespace parameters through the FPGA config window.
  *

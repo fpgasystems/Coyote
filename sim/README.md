@@ -3,7 +3,7 @@ The Coyote testbench helps to simplify the usage of Coyote by allowing the user 
 With the simulation target, the exact software code that is used for the hardware can be compiled to use this testbench environment in the background.
 If the software code uses the hardware or the simulation in the background is completely transparent.
 The testbench currently supports the simulation of the host and card memory, AXI4L control (register), and notify (interrupt) interfaces.
-The network (RDMA and TCP/IP) interfaces are not yet supported.
+The network (RDMA and TCP/IP) interfaces are not yet supported. NVMe (Example 14) is not supported either: its ports are tied off.
 
 The simulation supports randomization of the valid signal of master interfaces and the ready signal of slave interfaces that go into and out of the vFPGA, which can be enabled by declaring a SystemVerilog define with the name ```EN_RANDOMIZATION```.
 Randomization may randomly insert low cycles into the corresponding valid and ready signals which is an established approach to uncover errors with the handshaking logic of valid-ready interfaces.

@@ -42,7 +42,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - When editing software files, ensure the driver compiles without any new warnings or errors. 
 
 ### Examples
-- Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6) and reconfiguration (Example 5) are unsupported in sim.
+- Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6), reconfiguration (Example 5) and NVMe (Example 14) are unsupported in sim.
 
 ## Gotchas
 - The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`.
