@@ -54,7 +54,7 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
             *target_block = device->id * device->bd_data->n_card_axi + mem_block;
 
             // Find correct HBM pseudo-channel by applying spacing transformation from cr_hbm.tcl
-            *target_block = DIV_ROUND_CLOSEST(N_MEM_BLOCKS * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
+            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
 
         } else {
             // No memory block specified; throw error
@@ -65,7 +65,7 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
         // Unified implementation, allows access to entire memory as well as fine-grained allocations
         if (mem_block != -1) {
             *target_block = device->id * device->bd_data->n_card_axi + mem_block;
-            *target_block = DIV_ROUND_CLOSEST(N_MEM_BLOCKS * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
+            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
         } else {
             *target_block = -1;
         }

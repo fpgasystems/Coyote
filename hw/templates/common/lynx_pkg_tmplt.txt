@@ -372,6 +372,9 @@ package lynxTypes;
     localparam integer PMTU_TCP = {{ cnfg.pmtu_tcp }};
     
     localparam longint MEM_OFFSET = 64'd{{ cnfg.mem_offset }};
+    localparam longint MEM_START = 64'd{{ cnfg.mem_start }};
+    localparam integer N_MEM_BLOCKS = {{ cnfg.n_mem_blocks }};
+    localparam integer MEM_BLOCK_BITS = {{ cnfg.mem_block_bits }};
     localparam integer DDR_SIZE = {{ cnfg.ddr_size }};
     localparam integer HBM_SIZE = {{ cnfg.hbm_size }};
     localparam integer MC_SIZE = {{ cnfg.mc_size }};
@@ -391,7 +394,8 @@ package lynxTypes;
     localparam integer BPSS_FLOW = 1;
     localparam integer WB_FLOW = {{ cnfg.en_wb }};
     localparam integer STRM_FLOW = {{ cnfg.en_strm }};
-    localparam integer MEM_FLOW = {{ cnfg.en_mem }};
+    localparam integer HBM_FLOW = {{ cnfg.en_mem and cnfg.en_hcard }};
+    localparam integer DDR_FLOW = {{ cnfg.en_mem and cnfg.en_dcard }};
     localparam integer RDMA_FLOW = {{ cnfg.en_rdma }};
     localparam integer TCP_FLOW = {{ cnfg.en_tcp }};
     localparam integer N_WBS = {{ cnfg.n_wbs }};
@@ -402,7 +406,7 @@ package lynxTypes;
     localparam integer N_RDMA_AXI = {{ cnfg.n_rdma_axi }};
     localparam integer N_TCP_AXI  = {{ cnfg.n_tcp_axi  }};
 
-    {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_mem %}
+    {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_mem and cnfg.en_hcard %}
     localparam integer BLOCK_MEM_IMPL_EN = 1;
     {% else %}
     localparam integer BLOCK_MEM_IMPL_EN = 0;

@@ -61,7 +61,7 @@ driver/
             platform/*.c   reconfig/*.c   vfpga/*.c
   LEGACY/   eci/ hmm/   (reference only)
 ```
-Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-versal-summary)): `pci_xdma.c` / `pci_qdma.c` both define the same symbols (`pci_init/exit`, `pci_probe`, `irq_setup`, `shell_pci_init/remove`, ...); exactly one is linked. Everything else is platform-neutral except `#ifdef PLATFORM_*` blocks in `coyote_defs.h` (card memory geometry, `bus_driver_data` fields) and `vfpga_gup.c`/`vfpga_hw.c` (memory-block selection).
+Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-versal-summary)): `pci_xdma.c` / `pci_qdma.c` both define the same symbols (`pci_init/exit`, `pci_probe`, `irq_setup`, `shell_pci_init/remove`, ...); exactly one is linked. Everything else is platform-neutral except `#ifdef PLATFORM_*` blocks in `coyote_defs.h` (`bus_driver_data` fields) and `vfpga_gup.c` (`get_card_target_block`, memory-block selection); the card-memory layout is read from the shell.
 
 ## Probe and remove flow
 
@@ -174,7 +174,7 @@ Global tables (module-wide, one slice per card, indexed by `dev_id` (< `MAX_FPGA
 | Struct | RTL | Notes |
 |---|---|---|
 | `cyt_stat_cnfg_regs` (32-bit regs at BAR0; struct covers regs 0-17 of the RTL's `N_REGS`=32) | [static_slave.sv](../../hw/hdl/static/static_slave.sv) (`PROBE_REG`=0, `PR_CTRL`=1, `PR_STAT`=2, `PR_CNT`=3, `PR_ADDR_LOW/HIGH`=4/5, `PR_LEN`=6, `PR_EOST`=7, `PR_EOST_RESET`=8, `PR_DCPL_SET/CLR`=9/10, `hdma_debug[6]`=11..16, `QDMA_PFCH_TAG`=17) | 32 registers total |
-| `cyt_shell_cnfg_regs` (64-bit regs at BAR2+0) | [shell_slave.sv](../../hw/hdl/shell/shell_slave.sv): probe, n_chan, n_regions, ctrl_cnfg, mem_cnfg, pr_cnfg, shell_pblock_cnfg, rdma_cnfg, tcp_cnfg, `dcpl_app_set/clr` (regs 0-10); `net_ip`=32, `net_mac`=33, `tcp_offs`=34, `rdma_offs`=35; `hdma_debug[12]`=64..75; `net_debug[10]`=96.. | padding arrays (`reserved_*`) encode the gaps |
+| `cyt_shell_cnfg_regs` (64-bit regs at BAR2+0) | [shell_slave.sv](../../hw/hdl/shell/shell_slave.sv): probe, n_chan, n_regions, ctrl_cnfg, mem_cnfg, pr_cnfg, shell_pblock_cnfg, rdma_cnfg, tcp_cnfg, `dcpl_app_set/clr`, `mem_start` (regs 0-11); `net_ip`=32, `net_mac`=33, `tcp_offs`=34, `rdma_offs`=35; `hdma_debug[12]`=64..75; `net_debug[10]`=96.. | padding arrays (`reserved_*`) encode the gaps |
 | `vfpga_cnfg_regs` (64-bit fields) | [cnfg_slave_avx.sv](../../hw/hdl/shell/cnfg_slave_avx.sv) and [cnfg_slave.sv](../../hw/hdl/shell/cnfg_slave.sv) | **Same byte layout for both**: AVX regs are 32 B wide (reg n at `32n`), legacy regs 8 B (reg `4n` at `32n`). `ctrl`@0 `vaddr_rd`@8 `ctrl_2`@16 `vaddr_wr`@24 \| `isr_ctrl`@32 (16-bit; `isr_meta_1`=type@34, `meta_2`@36, `meta_3`=stream/wr@38) `isr_pid`@40 `isr_vaddr`@48 `isr_len`@56 \| `stat_sent[4]`@64 \| `stat_irq[4]`@96 \| `wback[4]`@128 \| `offl_ctrl/host_offs/card_offs/len`@160 \| `offl_stat`@192 \| `sync_ctrl/...`@224 |
 
 Changing a register in RTL requires the matching struct edit here and the `CnfgAvxRegs`/`CnfgLegRegs` enums in [cDefs.hpp](../../sw/include/coyote/cDefs.hpp).
@@ -222,7 +222,7 @@ Changing a register in RTL requires the matching struct edit here and the `CnfgA
 ## Shell registers
 
 **RTL counterpart**: [shell/shell_top.md](shell/shell_top.md) (`shell_slave.sv`, `cnfg_slave*.sv`, address map `shell_ctrl`).
-- `read_shell_config` decodes `shell_cnfg->ctrl_cnfg` ([coyote_defs.h](../../driver/include/coyote_defs.h) `*_MASK`/`*_SHIFT`): `en_avx` bit0, `en_wb` bit3, small TLB order[7:4]/assoc[11:8], large TLB order[15:12]/assoc[19:16], small page shift [25:20] (must equal `PAGE_SHIFT`, `BUG_ON` otherwise), large page shift [31:26]; `mem_cnfg`: `en_strm` bit0, `en_mem` bit1, `n_host_axi` [7:2], `n_card_axi` [13:8], `en_block_mem` bit14; `pr_cnfg` bit0; `shell_pblock_cnfg` bit0; `rdma_cnfg` bit0 + `qsfp` bit1; `tcp_cnfg` bit0.
+- `read_shell_config` decodes `shell_cnfg->ctrl_cnfg` ([coyote_defs.h](../../driver/include/coyote_defs.h) `*_MASK`/`*_SHIFT`): `en_avx` bit0, `en_wb` bit3, small TLB order[7:4]/assoc[11:8], large TLB order[15:12]/assoc[19:16], small page shift [25:20] (must equal `PAGE_SHIFT`, `BUG_ON` otherwise), large page shift [31:26]; `mem_cnfg`: `en_strm` bit0, `en_mem` = bit1 (HBM) or bit2 (DDR), `n_host_axi` [8:3], `n_card_axi` [14:9], `en_block_mem` bit15, `n_mem_blocks` [39:32], log2 `mem_block_size` [45:40]; `mem_start` (whole register); `pr_cnfg` bit0; `shell_pblock_cnfg` bit0; `rdma_cnfg` bit0 + `qsfp` bit1; `tcp_cnfg` bit0.
 - Per-vFPGA data-path registers are driven **directly from user space** through the mmapped CNFG region: `ctrl` (command post), `stat_*`, writeback, RDMA ctx/conn, ARP. The driver itself uses `vfpga_cnfg_regs` only for ISR handling (`isr_*`), offload/sync (`offl_*`, `sync_*`), and writeback base programming.
 - Command encoding (SW `postCmd`) and the invoke path: [user/user_top.md §7.1](user/user_top.md#71-invoke---registers---hardware).
 - sysfs `cyt_attr_cnfg` dumps the parsed config. `read_shell_config` re-applies the `eost` module param on every shell re-init, discarding a value set via sysfs (REC-07 for the `stlb_meta`/`ltlb_meta` leak).
@@ -245,17 +245,12 @@ Changing a register in RTL requires the matching struct edit here and the `CnfgA
 ## Card memory
 
 **RTL counterpart**: [services/memory.md](services/memory.md) (HBM/DDR, striping, `hw/hdl/cdma`, `hw/hdl/stripe`).
-- Only if `en_mem`. Allocators created in `allocate_card_resources` ([coyote_setup.c](../../driver/src/coyote_setup.c)); `card_sblocks[]`/`card_lblocks[]` are arrays of `N_MEM_BLOCKS` `memory_partition`, each a circular list of `N_SMALL_CHUNKS`/`N_LARGE_CHUNKS` 4 KB `chunk`s.
+- Only if `en_mem`. Allocators created in `allocate_card_resources` ([coyote_setup.c](../../driver/src/coyote_setup.c)); `card_sblocks[]`/`card_lblocks[]` are arrays of `n_mem_blocks` `memory_partition`, each a circular list of `n_small_chunks`/`n_large_chunks` 4 KB `chunk`s.
+- The layout comes from the shell (no driver constants): `read_shell_config` sets `bd_data->mem_start` (`MEM_START_REG`), `n_mem_blocks` and `mem_block_size = 1 << MEM_BLOCK_BITS` (`MEM_CNFG_REG`), and `n_small_chunks = n_large_chunks = mem_block_size / 2 / PAGE_SIZE` (first half of each block regular pages, second half huge pages). Values per board: [services/memory.md](services/memory.md) section 8.
 
-| | US+ | Versal |
-|---|---|---|
-| `N_MEM_BLOCKS` | 1 | 64 (HBM pseudo-channel ports) |
-| `MEM_START` | 256 MB | 256 GB |
-| chunks per partition (small / large) | 1 Mi / 1 Mi (4 GB each) | 64 Ki / 64 Ki (256 MB each) |
-| `MEM_BLOCK_SIZE` | unused | 512 MB |
-
-- Address = `(chunk_id << 12) + (card_reg_offs=0 | card_huge_offs=N_SMALL_CHUNKS*4KB) + block*MEM_BLOCK_SIZE + MEM_START` (`alloc_card_memory` in [vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)). Huge-page buffers are also allocated as 4 KB chunks (n_pages is always in 4 KB units). The block search and allocation run under `card_lock`; allocation walks the chunk ring from `alloc`, skipping used chunks, and `free_card_memory` moves `alloc` back to the first freed chunk.
-- `mem_block` (ioctl arg `[3]`, `CoyoteAlloc.mem_block`): ignored on US+. Versal: must be `-1` or in `[0, n_card_axi)` (`get_card_target_block`, checked at map time); `en_block_mem` => required; remapped `target = DIV_ROUND_CLOSEST(N_MEM_BLOCKS*(vfid*n_card_axi+mem_block+1), n_regions*n_card_axi+1) - 1` (mirrors the PC spacing in `cr_hbm.tcl`); unified mode allows `-1` (first partition with free chunks).
+- Address = `(chunk_id << 12) + (card_reg_offs=0 | card_huge_offs=n_small_chunks*4KB) + block*mem_block_size + mem_start` (`alloc_card_memory` in [vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)). Huge-page buffers are also allocated as 4 KB chunks (n_pages is always in 4 KB units). The block search and allocation run under `card_lock`; allocation walks the chunk ring from `alloc`, skipping used chunks, and `free_card_memory` moves `alloc` back to the first freed chunk.
+- `free_card_memory` finds the block as `(paddr - mem_start) / mem_block_size` (always 0 on US+, which has one block).
+- `mem_block` (ioctl arg `[3]`, `CoyoteAlloc.mem_block`): ignored on US+. Versal: must be `-1` or in `[0, n_card_axi)` (`get_card_target_block`, checked at map time); `en_block_mem` => required; remapped `target = DIV_ROUND_CLOSEST(n_mem_blocks*(vfid*n_card_axi+mem_block+1), n_regions*n_card_axi+1) - 1` (mirrors the PC spacing in `cr_hbm.tcl`); unified mode allows `-1` (first partition with free chunks).
 - Guard: `card_lock` spinlock.
 - SW: `CoyoteAlloc.mem_block`, `LOCAL_OFFLOAD/LOCAL_SYNC`, `STRM_CARD` -> [software.md#card-memory](software.md#card-memory).
 
@@ -340,4 +335,4 @@ For the reconfig device use magic `'P'` and `reconfig_dev_ioctl`.
 
 **Add an interrupt type**: new `IRQ_*` in `lynx_pkg_tmplt.txt` and `coyote_defs.h`, RTL sets `TYPE_MISS` in `cnfg_slave*.sv`, add a `case` in `vfpga_isr` (fast path inline, slow path via a new workqueue/`work_struct`), remember `clear_irq` happens after the switch.
 
-**New platform/board**: new PCI IDs in `pci_ids[]`; BAR layout must keep `BAR_STAT_CONFIG/DMA_CONFIG/SHELL_CONFIG` order; adjust `MEM_START`/chunk constants in `coyote_defs.h`.
+**New platform/board**: new PCI IDs in `pci_ids[]`; BAR layout must keep `BAR_STAT_CONFIG/DMA_CONFIG/SHELL_CONFIG` order; the card-memory layout (`MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS`) is set in the board's CMake device block and reported by the shell.

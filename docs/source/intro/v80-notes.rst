@@ -16,7 +16,7 @@ In short, the new features for the V80 are:
 .. note::  Coyote aims to provide a program once, run anywhere environment for supported devices. This means that applications developed and tested on one device (e.g., U55C) can also run on another device, such as the V80, without modifications.
 
 
-Networking support will be added shortly. Additionally, as needed, a future pull request can also include support for DDR memory (currently, the V80 is only configured to use HBM). 
+Networking support will be added shortly. By default, the V80 uses HBM as card memory; the on-board DDR4 can be used instead (see DDR configuration below).
 
 The following table summarises the examples/features supported on the V80:
 
@@ -197,6 +197,16 @@ On the V80, Coyote has been tested up to 32 HBM_NMUs. More channels can be used 
 clock frequencies (`SCLK_F`, `ACLK_F`, `HCLK_F`), tuning number of outstanding transaction (`N_OUTSTANDING`) and packetization size (`PMTU_CARD`), which affect data FIFO depths, 
 and/or disabling the shell floorplan (see section on tuning clock frequency and timing closure below).
 Designs with many HBM_NMUs can also try other implementation directives per step (see the note on `BUILD_OPT` below).
+
+DDR configuration
+------------------------------------------
+Instead of HBM, a shell can use the V80's on-board 4 GB DDR4 memory (the DIMM slot is not supported). The card memory type is set with `CARD_MEM` (`auto`, the default, selects HBM on the V80):
+
+.. code-block:: bash
+
+    cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0
+
+The prebuilt static layer has no DDR pins and the DDR memory controller is outside the shell floorplan, so DDR shells are built with the static layer, without the shell pblock and without `EN_PR` (no shell or vFPGA reconfiguration).
 
 Dynamic reconfiguration
 ------------------------------------------

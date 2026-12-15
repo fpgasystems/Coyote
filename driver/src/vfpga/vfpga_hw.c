@@ -207,7 +207,7 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
     BUG_ON(!bus_data);
 
     // Check memory block is within range
-    if (mem_block != -1 && mem_block >= N_MEM_BLOCKS) {
+    if (mem_block != -1 && mem_block >= bus_data->n_mem_blocks) {
         pr_warn("requested invalid memory block\n");
         return -EINVAL;
     }
@@ -223,7 +223,7 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
     // Otherwise, use user-requested memory block
     int32_t target_block = mem_block;
     if (target_block == -1) {
-        for (int i = 0; i < N_MEM_BLOCKS; i++) {
+        for (int i = 0; i < bus_data->n_mem_blocks; i++) {
             if (blocks[i].free_chunks >= n_pages) {
                 target_block = i;
                 break;
@@ -248,7 +248,7 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
             partition->alloc = partition->alloc->next;
         }
 
-        card_physical_address[i] = (partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * MEM_BLOCK_SIZE) + MEM_START;
+        card_physical_address[i] = ((uint64_t) partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * bus_data->mem_block_size) + bus_data->mem_start;
 
         partition->free_chunks--;
         partition->alloc->used = true;
@@ -272,16 +272,10 @@ void free_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
     if (huge) {
         for (int i = n_pages - 1; i >= 0; i--) {
             // Find the block to which the page was stored 
-            #ifdef PLATFORM_ULTRASCALE_PLUS
-                int32_t target_block = 0;
-            #endif
-            
-            #ifdef PLATFORM_VERSAL
-                int32_t target_block = (card_physical_address[i] - MEM_START) / MEM_BLOCK_SIZE;
-            #endif
+            int32_t target_block = (card_physical_address[i] - bus_data->mem_start) / bus_data->mem_block_size;
 
             // Mark free
-            int32_t tmp_id = (card_physical_address[i] - bus_data->card_huge_offs - (target_block * MEM_BLOCK_SIZE) - MEM_START) >> bus_data->stlb_meta->page_shift;
+            int32_t tmp_id = (card_physical_address[i] - bus_data->card_huge_offs - (target_block * bus_data->mem_block_size) - bus_data->mem_start) >> bus_data->stlb_meta->page_shift;
             if (bus_data->card_lblocks[target_block].chunks[tmp_id].used) {
                 bus_data->card_lblocks[target_block].free_chunks++;
                 bus_data->card_lblocks[target_block].chunks[tmp_id].used = false;
@@ -293,16 +287,10 @@ void free_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
     } else {
         for (int i = n_pages - 1; i >= 0; i--) {
             // Find the block to which the page was stored 
-            #ifdef PLATFORM_ULTRASCALE_PLUS
-                int32_t target_block = 0;
-            #endif
-            
-            #ifdef PLATFORM_VERSAL
-                int32_t target_block = (card_physical_address[i] - MEM_START) / MEM_BLOCK_SIZE;
-            #endif
+            int32_t target_block = (card_physical_address[i] - bus_data->mem_start) / bus_data->mem_block_size;
             
             // Mark free
-            int32_t tmp_id = (card_physical_address[i] - bus_data->card_reg_offs - (target_block * MEM_BLOCK_SIZE) - MEM_START) >> bus_data->stlb_meta->page_shift;
+            int32_t tmp_id = (card_physical_address[i] - bus_data->card_reg_offs - (target_block * bus_data->mem_block_size) - bus_data->mem_start) >> bus_data->stlb_meta->page_shift;
             if (bus_data->card_sblocks[target_block].chunks[tmp_id].used) {
                 bus_data->card_sblocks[target_block].free_chunks++;
                 bus_data->card_sblocks[target_block].chunks[tmp_id].used = false;

@@ -107,6 +107,9 @@ set(HBM_IMPL "unified" CACHE STRING "HBM implementation on Versal devices, avail
 # row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; both apply to either HBM_IMPL; see hw/bd/versal/cr_hbm.tcl
 set(HBM_ADDR_MAP "auto" CACHE STRING "Versal HBM address map, available: auto, coyote_block or row_bank_column_bgo")
 
+# Card memory type: auto (HBM if the board has it, else DDR), hbm or ddr
+set(CARD_MEM "auto" CACHE STRING "Card memory type: auto, hbm or ddr")
+
 set(DATA_DEST_BITS 4 CACHE STRING "Number of bits used to address the coyote stream index.")
 set(VADDR_BITS 48 CACHE STRING "Bits of a virtual address used e.g. in the MMU.")
 
@@ -410,6 +413,8 @@ macro(validation_checks_hw)
         ## the addresses start from 0x4000000000, so keep track of the variable using MEM_OFFSET
         ## When using Coyote's stripe module (axi_stripe), it's necessary to know the memory size
         ## per channel (memory controller), stored in the variable MC_SIZE
+        ## The driver allocates card memory in N_MEM_BLOCKS blocks of 2^MEM_BLOCK_BITS bytes from MEM_START;
+        ## the shell reports these values in MEM_START_REG and MEM_CNFG_REG (shell_slave.sv)
         ##
         
         # u55c
@@ -430,6 +435,11 @@ macro(validation_checks_hw)
             set(MC_SIZE 29)
             set(N_STRIPE_CHAN 32)
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # u200
         elseif(FDEV_NAME STREQUAL "u200")
@@ -449,6 +459,11 @@ macro(validation_checks_hw)
             set(MC_SIZE ${DDR_SIZE}) 
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # u250
         elseif(FDEV_NAME STREQUAL "u250")
@@ -468,6 +483,11 @@ macro(validation_checks_hw)
             set(MC_SIZE ${DDR_SIZE}) 
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # u280
         elseif(FDEV_NAME STREQUAL "u280")
@@ -487,6 +507,11 @@ macro(validation_checks_hw)
             set(MC_SIZE ${DDR_SIZE}) 
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
+
+            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
+            set(MEM_START 268435456)
+            set(N_MEM_BLOCKS 1)
+            set(MEM_BLOCK_BITS 33)
         
         # v80
         elseif(FDEV_NAME STREQUAL "v80")
@@ -494,18 +519,30 @@ macro(validation_checks_hw)
             set(FPGA_ARCH "versal")
             set(FPGA_PART xcv80-lsva4737-2MHP-e-S CACHE STRING "FPGA Part" FORCE)
         
-            # TODO (Versal): The V80 also includes DDR memory, which we could support in the future
-            set(DDR_SIZE 0)
-            set(N_DDR_CHAN 0)
+            # DDR configuration: the 4 GiB on-board DDR4 component (DDR_CH1); the DIMM slot is not supported
+            set(DDR_SIZE 32)
+            set(N_DDR_CHAN 1)
             
             # HBM configuration
             set(HCLK_F 400)
             set(HBM_SIZE 35)
             
-            # Striping for unified HBM implementation
-            set(MC_SIZE 30)
-            set(N_STRIPE_CHAN 32)
-            set(MEM_OFFSET 274877906944) # 0x4000000000 ~ 256 GiB
+            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address
+            if(CARD_MEM STREQUAL "ddr")
+                set(MC_SIZE ${DDR_SIZE})
+                set(N_STRIPE_CHAN ${N_DDR_CHAN})
+                set(MEM_OFFSET 5497558138880) # 0x50000000000
+                set(MEM_START ${MEM_OFFSET})
+                set(N_MEM_BLOCKS ${N_DDR_CHAN})
+                set(MEM_BLOCK_BITS ${DDR_SIZE})
+            else()
+                set(MC_SIZE 30)
+                set(N_STRIPE_CHAN 32)
+                set(MEM_OFFSET 274877906944) # 0x4000000000 ~ 256 GiB
+                set(MEM_START ${MEM_OFFSET})
+                set(N_MEM_BLOCKS 64) # 32 PCs x 2 ports
+                set(MEM_BLOCK_BITS 29) # 512 MiB per port
+            endif()
 
             if (BUILD_SHELL OR BUILD_APP) 
                 message(" ** V80 with BUILD_SHELL=1 or BUILD_APP=1 selected, ignoring static layer clock frequency setting (SCLK_F) and defaulting to 333 MHz")
@@ -522,25 +559,16 @@ macro(validation_checks_hw)
         set(N_HCHAN 3)
 
         ##
-        ## DDR and HBM support
-        ## ! u280 has both DDR and HBM, HBM enabled by default; if DDR is required add u280 in DDR_DEV and remove it from HBM_DEV
-        ## ! v80 has both DDR and HBM, HBM is enabled by default and supported; DDR not supported yet
+        ## Card memory: one type per shell; boards with both (u280, v80) use HBM unless CARD_MEM=ddr
         ##
-        set(DDR_DEV "u200" "u250")
-        set(HBM_DEV "u55c" "u280" "v80")
-
-        list(FIND DDR_DEV ${FDEV_NAME} TMP_DEV)
-        if(NOT TMP_DEV EQUAL -1)
+        set(AV_HBM 0)
+        set(AV_DDR 0)
+        if((CARD_MEM STREQUAL "auto" OR CARD_MEM STREQUAL "hbm") AND HBM_SIZE GREATER 0)
+            set(AV_HBM 1)
+        elseif((CARD_MEM STREQUAL "auto" OR CARD_MEM STREQUAL "ddr") AND DDR_SIZE GREATER 0)
             set(AV_DDR 1)
         else()
-            set(AV_DDR 0)
-        endif()
-
-        list(FIND HBM_DEV ${FDEV_NAME} TMP_DEV)
-        if(NOT TMP_DEV EQUAL -1)
-            set(AV_HBM 1)
-        else()
-            set(AV_HBM 0)
+            message(FATAL_ERROR "CARD_MEM=${CARD_MEM} is not supported on ${FDEV_NAME}.")
         endif()
 
         ##
@@ -719,6 +747,12 @@ macro(validation_checks_hw)
             set(EN_CARD 0)
         endif()
 
+        # The prebuilt V80 static checkpoints have no DDR pins, the shell pblock has no DDR controller
+        # and the app reconfiguration flow (flow_dyn_versal) does not add the DDR constraints
+        if(EN_DCARD AND FDEV_NAME STREQUAL "v80" AND (NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR))
+            message(FATAL_ERROR "DDR on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
+        endif()
+
         if(FPGA_ARCH STREQUAL "versal" AND HBM_SPLIT EQUAL 1)
             message(WARNING "Versal device selected, HBM splitting not supported yet; building with default HBM interface")
             set(HBM_SPLIT 0)
@@ -781,7 +815,7 @@ macro(validation_checks_hw)
         endif()
 
         # To reduce PC collisions, striping is enabled on Versal devices with 'unified' HBM implementation
-        if(FPGA_ARCH STREQUAL "versal" AND HBM_IMPL STREQUAL "unified")
+        if((FPGA_ARCH STREQUAL "versal") AND (NOT EN_DCARD) AND (HBM_IMPL STREQUAL "unified"))
             set(EN_MEM_STRIPE 1)
         endif()
 

@@ -78,7 +78,7 @@ int read_shell_config(struct bus_driver_data *data) {
     data->n_pages_in_huge = 1 << data->dif_order_page_shift;
 
     data->en_strm = (data->shell_cnfg->mem_cnfg & EN_STRM_MASK) >> EN_STRM_SHIFT; 
-    data->en_mem = (data->shell_cnfg->mem_cnfg & EN_MEM_MASK) >> EN_MEM_SHIFT;
+    data->en_mem = (data->shell_cnfg->mem_cnfg & (EN_HBM_MASK | EN_DDR_MASK)) != 0;
     dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_strm, data->en_mem);
 
     data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_STRM_AXI_MASK) >> N_STRM_AXI_SHIFT;
@@ -92,8 +92,17 @@ int read_shell_config(struct bus_driver_data *data) {
     data->en_block_mem = (data->shell_cnfg->mem_cnfg & EN_BLOCK_MEM_MASK) >> EN_BLOCK_MEM_SHIFT;
     dbg_info("enabled block memory implementation (Versal only): %d\n", data->en_block_mem);
 
+    // Card memory layout, as reported by the shell: n_mem_blocks blocks of mem_block_size from mem_start;
+    // the first half of each block holds regular pages, the second half huge pages, both in regular-page (4 KiB) chunks
+    data->mem_start = data->shell_cnfg->mem_start;
+    data->n_mem_blocks = (data->shell_cnfg->mem_cnfg & N_MEM_BLOCKS_MASK) >> N_MEM_BLOCKS_SHIFT;
+    data->mem_block_size = 1UL << ((data->shell_cnfg->mem_cnfg & MEM_BLOCK_BITS_MASK) >> MEM_BLOCK_BITS_SHIFT);
+    data->n_small_chunks = data->mem_block_size / 2 / data->stlb_meta->page_size;
+    data->n_large_chunks = data->mem_block_size / 2 / data->stlb_meta->page_size;
+    dbg_info("card memory: %d blocks of %llu bytes from 0x%llx\n", data->n_mem_blocks, data->mem_block_size, data->mem_start);
+
     data->card_reg_offs = 0;
-    data->card_huge_offs = N_SMALL_CHUNKS * data->stlb_meta->page_size;
+    data->card_huge_offs = data->n_small_chunks * data->stlb_meta->page_size;
 
     data->en_shell_pblock = (data->shell_cnfg->shell_pblock_cnfg & EN_SHELL_PBLOCK_MASK) >> EN_SHELL_PBLOCK_SHIFT;
     dbg_info("enabled shell pblock %d\n", data->en_shell_pblock);
@@ -144,12 +153,12 @@ int allocate_card_resources(struct bus_driver_data *data) {
     }
 
     // Allocate memory to hold metadata for each of the memory blocks
-    data->card_lblocks = vzalloc(N_MEM_BLOCKS * sizeof(struct memory_partition));
+    data->card_lblocks = vzalloc(data->n_mem_blocks * sizeof(struct memory_partition));
     if (!data->card_lblocks) {
         pr_err("failed to allocated memory for card_lblocks\n");
         goto err_alloc_lblocks;
     }
-    data->card_sblocks = vzalloc(N_MEM_BLOCKS * sizeof(struct memory_partition));
+    data->card_sblocks = vzalloc(data->n_mem_blocks * sizeof(struct memory_partition));
     if (!data->card_sblocks) {
         pr_err("failed to allocated memory for card_sblocks\n");
         goto err_alloc_sblocks;
@@ -158,21 +167,21 @@ int allocate_card_resources(struct bus_driver_data *data) {
     // The chunk struct (defined in coyote_defs.h) is used to keep track of the next chunk to use for allocation, no. of free chunks etc.
     // Separate allocations for large and small chunks, corresponding to regular and huge pages
     int i;
-    for (i = 0; i < N_MEM_BLOCKS; i++) {
+    for (i = 0; i < data->n_mem_blocks; i++) {
         // All chunks are initially free
-        data->card_lblocks[i].free_chunks = N_LARGE_CHUNKS;
-        data->card_sblocks[i].free_chunks = N_SMALL_CHUNKS;
+        data->card_lblocks[i].free_chunks = data->n_large_chunks;
+        data->card_sblocks[i].free_chunks = data->n_small_chunks;
 
         // Set-up huge pages region
-        data->card_lblocks[i].chunks = vzalloc(N_LARGE_CHUNKS * sizeof(struct chunk));
+        data->card_lblocks[i].chunks = vzalloc(data->n_large_chunks * sizeof(struct chunk));
         if (!data->card_lblocks[i].chunks) {
             pr_err("card memory regison for huge pages could not obtained\n");
             goto err_alloc_lchunks;
         }
-        for (int j = 0; j < N_LARGE_CHUNKS; j++) {
+        for (int j = 0; j < data->n_large_chunks; j++) {
             data->card_lblocks[i].chunks[j].id = j;
             data->card_lblocks[i].chunks[j].used = false;
-            if (j == N_LARGE_CHUNKS - 1) {
+            if (j == data->n_large_chunks - 1) {
                 data->card_lblocks[i].chunks[j].next = &data->card_lblocks[i].chunks[0];
             } else {
                 data->card_lblocks[i].chunks[j].next = &data->card_lblocks[i].chunks[j + 1];
@@ -180,15 +189,15 @@ int allocate_card_resources(struct bus_driver_data *data) {
         }
 
         // Set-up regular pages region
-        data->card_sblocks[i].chunks = vzalloc(N_SMALL_CHUNKS * sizeof(struct chunk));
+        data->card_sblocks[i].chunks = vzalloc(data->n_small_chunks * sizeof(struct chunk));
         if (!data->card_sblocks[i].chunks) {
             pr_err("card memory regison for regular pages could not obtained\n");
             goto err_alloc_schunks;
         }
-        for (int j = 0; j < N_SMALL_CHUNKS; j++) {
+        for (int j = 0; j < data->n_small_chunks; j++) {
             data->card_sblocks[i].chunks[j].id = j;
             data->card_sblocks[i].chunks[j].used = false;
-            if (j == N_SMALL_CHUNKS - 1) {
+            if (j == data->n_small_chunks - 1) {
                 data->card_sblocks[i].chunks[j].next = &data->card_sblocks[i].chunks[0];
             } else {
                 data->card_sblocks[i].chunks[j].next = &data->card_sblocks[i].chunks[j + 1];
@@ -225,7 +234,7 @@ end:
 void free_card_resources(struct bus_driver_data *data) {
     // Free the dynamically allocated card memory structs from allocate_card_resources
     if (data->en_mem) {
-        for (int i = 0; i < N_MEM_BLOCKS; i++) {
+        for (int i = 0; i < data->n_mem_blocks; i++) {
             vfree(data->card_lblocks[i].chunks);
             vfree(data->card_sblocks[i].chunks);
         }
