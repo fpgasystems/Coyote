@@ -26,3 +26,8 @@
 
 # PCIe bifurcation (PCIE_BIFURCATED=1): reference clock of the second QDMA (CPM PCIE0)
 create_clock -period 10.000 -name pcie_ref_clk_1 [get_ports pcie_clk_1_clk_p];
+
+# Each shell has its own debug hub (axi_dbg_hub_0, cr_ctrl.tcl), so Vivado does not connect the debug cores (ILA, VIO) automatically at link_design
+# Connect the debug cores of each shell to the hub of that shell. Implementation only (ignored in static synthesis); -quiet: no error if a shell has no debug cores
+connect_debug_cores -quiet -master [get_cells -quiet inst_shell/inst_shell_ctrl_cc/inst_design_ctrl/axi_dbg_hub_0] -slaves [get_cells -quiet -hierarchical -filter {NAME =~ inst_shell/* && DEBUG_CORE_INFO =~ "*x_ipIsDebugCore=true*" && DEBUG_CORE_INFO !~ "*x_ipName=axi_dbg_hub*"}]
+connect_debug_cores -quiet -master [get_cells -quiet inst_shell_1/inst_shell_ctrl_cc/inst_design_ctrl/axi_dbg_hub_0] -slaves [get_cells -quiet -hierarchical -filter {NAME =~ inst_shell_1/* && DEBUG_CORE_INFO =~ "*x_ipIsDebugCore=true*" && DEBUG_CORE_INFO !~ "*x_ipName=axi_dbg_hub*"}]
