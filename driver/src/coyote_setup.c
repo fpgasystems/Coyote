@@ -117,13 +117,6 @@ int read_shell_config(struct bus_driver_data *data) {
     data->en_net = data->en_rdma | data->en_tcp;
     if(data->en_net) {
         long tmp;
-        if (data->dev_id >= MAX_FPGA_DEVICES) {
-            pr_warn(
-                "coyote: device id %d exceeds MAX_FPGA_DEVICES (%d), cannot assign network addresses\n",
-                data->dev_id, MAX_FPGA_DEVICES
-            );
-            return -EINVAL;
-        }
         char *dev_ip = ip_addr[data->dev_id] ? ip_addr[data->dev_id] : ip_addr[0];
         char *dev_mac = mac_addr[data->dev_id] ? mac_addr[data->dev_id] : mac_addr[0];
         ret_val = kstrtol(dev_ip, 16, &tmp);
