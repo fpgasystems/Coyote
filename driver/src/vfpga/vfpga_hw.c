@@ -248,7 +248,7 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
             partition->alloc = partition->alloc->next;
         }
 
-        card_physical_address[i] = (partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * bus_data->mem_block_size) + bus_data->mem_start;
+        card_physical_address[i] = ((uint64_t) partition->alloc->id << bus_data->stlb_meta->page_shift) + card_offs + (target_block * bus_data->mem_block_size) + bus_data->mem_start;
 
         partition->free_chunks--;
         partition->alloc->used = true;
