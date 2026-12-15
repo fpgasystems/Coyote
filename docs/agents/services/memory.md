@@ -179,7 +179,7 @@ CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg
 | *(board-set)* `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | see section 8 | `mem_start`, `n_mem_blocks`, `mem_block_bits` / same names in lynx_pkg | driver card-memory allocator layout, reported in `MEM_START_REG`/`MEM_CNFG_REG`; set in the per-board block |
 | `EN_MEM_STRIPE`, `N_MEM_CHAN`, `N_NET_CHAN`, `CARD_CHAN`, `EN_DCARD`, `EN_HCARD` | derived (`EN_MEM_STRIPE` user-overridable) | | see sections 2/4.2 |
 
-Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] HBM_FLOW` (`EN_VIRT_CARD_MEM` with HBM), `[2] DDR_FLOW` (`EN_VIRT_CARD_MEM` with DDR), `[14:9] N_VIRT_CARD_AXI`, `[15] BLOCK_MEM_IMPL_EN`, `[39:32] N_MEM_BLOCKS`, `[45:40] MEM_BLOCK_BITS`; `MEM_START_REG` (reg 11) = `MEM_START`.
+Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] HBM_FLOW` (`EN_VIRT_CARD_MEM` with HBM), `[2] DDR_FLOW` (`EN_VIRT_CARD_MEM` with DDR), `[4] BLOCK_MEM_IMPL_EN`, `[21:16] N_VIRT_CARD_AXI`, `[39:32] N_MEM_BLOCKS`, `[45:40] MEM_BLOCK_BITS`; `MEM_START_REG` (reg 11) = `MEM_START`.
 
 ## 7. Per-board table
 Values from [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (per-board `if(FDEV_NAME ...)` block).
