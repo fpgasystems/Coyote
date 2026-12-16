@@ -283,7 +283,7 @@ TLB geometry hand-off: shell reg `CTRL_CNFG_REG` (see `shell_slave.sv`) -> `coyo
 | `PRM` | reconfig memory | not MMU; see [reconfig.md](../static/reconfig.md) |
 | `GPU` | `hipMalloc` / `cuMemAlloc` + dma-buf | see flow 6 |
 
-`CoyoteAlloc.mem_block` selects the card memory block (Versal block-HBM only; `-1` = driver picks / ignored on UltraScale+).
+`CoyoteAlloc.mem_block` selects the card memory block on HBM shells without striping (`-1` = any free memory; any other value is rejected with striping, [memory.md](memory.md) section 8).
 
 ## Config knobs
 
@@ -307,8 +307,8 @@ BRAM cost: per TLB `N_ASSOC * 2^ORDER * 104 b` plus 2 x 1-bit RAMs per way.
 Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#ultrascale-vs-versal-summary). MMU-specific:
 
 - **`hw/hdl/mmu/*` has no platform ifdefs**; the MMU is identical. Differences are around it (host DMA behind `m_{rd,wr}_HDMA_*`, [host_dma.md](../static/host_dma.md)).
-- Card memory: US+ DDR/HBM presented as one space (`N_MEM_BLOCKS=1`, `MEM_START=512 MiB`, nothing at or above `MEM_END` handed out); Versal `BLOCK_MEM_IMPL_EN` is exposed in `MEM_CNFG_REG` bit 4 -> `bd_data->en_block_mem`; V80 HBM `N_MEM_BLOCKS=64` blocks of 512 MiB from `MEM_START=256 GiB`. The shell reports the layout (`MEM_START_REG`, `MEM_END_REG`, `MEM_CNFG_REG`; [memory.md](memory.md) section 8).
-- Driver `#ifdef PLATFORM_ULTRASCALE_PLUS` / `PLATFORM_VERSAL` in [vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) (`tlb_get_user_pages`, `p2p_attach_dma_buf`): on Versal block-HBM `mem_block == -1` -> `-EINVAL`; user `mem_block` is first made vFPGA-relative (`blk = id*n_virt_card_axi + mem_block`) and then mapped with `DIV_ROUND_CLOSEST(n_mem_blocks*(blk+1), n_regions*n_virt_card_axi+1)-1`; on US+ `mem_block` ignored. `free_card_memory` derives the block from the physical address (always 0 on US+).
+- Card memory: US+ DDR/HBM presented as one space (`N_MEM_BLOCKS=1`, `MEM_START=512 MiB`), US+ HBM without striping as 31 (u55c) / 30 (u280) blocks, one per HBM port, from `MEM_START=512 MiB`; nothing at or above `MEM_END` is handed out; `MEM_STRIPE_EN` (`EN_MEM_STRIPE`) is exposed in `MEM_CNFG_REG` bit 4 -> `bd_data->en_mem_stripe`; V80 HBM `N_MEM_BLOCKS=64` blocks of 512 MiB from `MEM_START=256 GiB`. The shell reports the layout (`MEM_START_REG`, `MEM_CNFG_REG`; [memory.md](memory.md) section 8).
+- Driver `get_card_target_block` in [vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) (used by `tlb_get_user_pages`, `p2p_attach_dma_buf`; same on both archs): with `en_mem_stripe` `mem_block != -1` -> `-EINVAL`; otherwise a user `mem_block` is first made vFPGA-relative (`blk = id*n_virt_card_axi + mem_block`) and then mapped to a block as in [memory.md](memory.md) 8. `free_card_memory` derives the block from the physical address (always 0 with one block).
 
 ## Gotchas / invariants
 

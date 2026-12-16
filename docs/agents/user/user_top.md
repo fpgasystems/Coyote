@@ -174,7 +174,7 @@ Pass `cThread` by reference (copying -> UB; it owns fds/mmaps).
 |---|---|
 | ctor `cThread(vfid, hpid, device, uisr)` | open `/dev/coyote_fpga_<device>_v<vfid>` (`O_RDWR|O_SYNC`); `IOCTL_REGISTER_CTID(hpid)` -> `ctid`; `IOCTL_READ_SHELL_CONFIG` -> `fpgaCnfg` (en_avx/wb/strm/mem/pr/rdma/tcp, TLB page bits); if `uisr`: `eventfd`s + `event_thread` + `IOCTL_REGISTER_EVENTFD`; if `en_rdma`: build local QP (`qpn=(vfid<<6)|ctid`, random PSN, `rkey=0`, IP from driver); `mmapFpga()` (cnfg/ctrl/wback); `clearCompleted()`; opens named mutex `mutex_dev_<device>_vfpa_<vfid>` |
 | dtor | unlock if held, `freeMem` all, `munmapFpga`, (if `uisr`) `IOCTL_UNREGISTER_EVENTFD` + write `terminate_efd` + join `event_thread` + close efds, then `IOCTL_UNREGISTER_CTID`, then `closeConn()` if RDMA connected, `close(fd)`; the driver releases a pending notification on unregister |
-| `getMem(CoyoteAlloc&&)` / `freeMem(p)` | `REG` (mmap 4 KiB pages), `THP` (`posix_memalign` 2 MiB), `HPF` (`MAP_HUGETLB` with `pg_l_bits` from the shell TLB config), `GPU` (needs `EN_ROCM`/`EN_CUDA`); `PRM` is not handled by `getMem` (returns the null mapping); each -> `userMap` -> `IOCTL_MAP_USER_MEM`. `CoyoteAlloc{alloc,size,remote,gpu_dev_id,gpu_dmabuf_fd,mem_block,lazy_card_alloc,mem}`: `remote=true` also stores the buffer in the local QP (used by `initRDMA`); `mem_block` = card memory block (Versal only, `-1`=any); `lazy_card_alloc` = allocate card memory on the first migration to the card instead of at map time |
+| `getMem(CoyoteAlloc&&)` / `freeMem(p)` | `REG` (mmap 4 KiB pages), `THP` (`posix_memalign` 2 MiB), `HPF` (`MAP_HUGETLB` with `pg_l_bits` from the shell TLB config), `GPU` (needs `EN_ROCM`/`EN_CUDA`); `PRM` is not handled by `getMem` (returns the null mapping); each -> `userMap` -> `IOCTL_MAP_USER_MEM`. `CoyoteAlloc{alloc,size,remote,gpu_dev_id,gpu_dmabuf_fd,mem_block,lazy_card_alloc,mem}`: `remote=true` also stores the buffer in the local QP (used by `initRDMA`); `mem_block` = card memory block (`-1` = any; without striping, `j` = the block local to card stream `j`; rejected with striping); `lazy_card_alloc` = allocate card memory on the first migration to the card instead of at map time |
 | `userMap/userUnmap(vaddr,len[,mem_block])` | map externally allocated buffers (GPU pointers auto-detected -> `IOCTL_MAP_DMABUF`); unmapped addresses still work via page faults (slower) |
 | `setCSR(val, idx)` / `getCSR(idx)` | `ctrl_reg[idx]` (`volatile uint64_t*`, `MMAP_CTRL`) -> `axi_ctrl` |
 | `invoke(oper, syncSg)` | `LOCAL_OFFLOAD/LOCAL_SYNC` -> `IOCTL_OFFLOAD_REQ/IOCTL_SYNC_REQ`; blocking; requires `en_virt_card_mem`; not counted by `checkCompleted` |
@@ -316,7 +316,7 @@ Deploy: program bitstream, `insmod coyote_driver.ko`, run (see [examples/README.
 | `EN_SHELL_PBLOCK` (1) | shell floorplan/reconfigurability; must be 0 on Versal with `EN_PR=1` |
 | `PMTU_BYTES` (4096), `N_OUTSTANDING` (8) | request split size, outstanding reads (sizes the data FIFOs) |
 | `EN_WB` (1), `EN_AVX` (1) | completion via host writeback vs. register polling; AVX command interface |
-| `HBM_IMPL` (`unified`) | Versal HBM mapping; with `block`, `dest` MUST equal the `mem_block` of the buffer or the transfer stalls ([v80-notes](../../source/intro/v80-notes.rst)) |
+| `EN_MEM_STRIPE` (1 with HBM) | card-memory striping; `0`: one HBM port and block per card stream, `dest = mem_block` is the fast case ([memory.md](../services/memory.md) 8) |
 | `LOAD_APPS` | internal, set by `load_apps` |
 
 ## 11. UltraScale+ vs Versal
@@ -325,7 +325,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 
 | Aspect | UltraScale+ | Versal |
 |---|---|---|
-| `mem_block` / `HBM_IMPL=block` | ignored (`mem_block` not used) | per-pseudo-channel allocation; `dest` must match block in `block` mode; `BLOCK_MEM_IMPL_EN` in `lynxTypes` |
+| HBM without striping (`EN_MEM_STRIPE=0`, `MEM_STRIPE_EN=0` in `lynxTypes`) | one block per HBM port (31 on the u55c, 30 on the u280), `mem_block` selects one | 64 blocks of 512 MiB, `mem_block` selects one |
 | User debug in wrapper | `debug_bridge_user` + BSCAN ports (`S_BSCAN_*`, `dclk`) | `debug_hub_user` + AXI debug-hub ports only if `EN_PR` |
 | User synthesis | normal | `-mode out_of_context` (set only for Versal in [cr_user.tcl.in](../../../scripts/cr_prjcts/cr_user.tcl.in)); resource reports may show black boxes |
 | `user_clk` xdc | `dclk` 100 MHz + debug-core properties | only if `EN_PR`: `dclk` at `sclk_p`, `CLOCK_BUFFER_TYPE NONE`; otherwise only the `aclk` clock |
@@ -358,7 +358,7 @@ All SW example CMake files accept `-DEN_SIM=ON` to build against the simulator (
 - **`last=false`** (SW `invoke(..., false)` or `req.last=0`): no `tlast`, no ack, no counter increment; the *last* request of a sequence must have `last=1`.
 - **Request limits:** HW `len` 28 bit; SW throws above 128 MiB; requests are split at `PMTU_BYTES`. SW `localSg.len` is `uint32_t`.
 - **`pid`/`ctid`:** vFPGA-issued requests must carry a registered `ctid` (pass it via CSR, example 07); invalid `pid` -> page fault resolved against wrong/none host process. The wrapper does not enforce isolation.
-- **`dest` range:** keep `dest < N_*_AXI`. `dest_req_mux` forwards a request only to the queue whose index equals `dest`; for an out-of-range `dest` no queue's `valid` is set and `req_ready[dest]` indexes out of bounds (X in simulation; the request may stall or alias, behaviour undefined). Still unguarded. In Versal `block` HBM mode `dest` must equal `mem_block`.
+- **`dest` range:** keep `dest < N_*_AXI`. `dest_req_mux` forwards a request only to the queue whose index equals `dest`; for an out-of-range `dest` no queue's `valid` is set and `req_ready[dest]` indexes out of bounds (X in simulation; the request may stall or alias, behaviour undefined). Still unguarded. On HBM without striping, `dest = mem_block` is the local, fast case; another `dest` reaches the buffer through the HBM switch (US+) or the horizontal NoC (V80).
 - **Fixed interface per shell:** all vFPGAs/configs share `EN_*`/`N_*_AXI`; apps must declare the same ports.
 - **`EN_AVX` (one-directional rule):** an `EN_AVX` SW build (default) adapts to either shell at run time; a SW build without `EN_AVX` fails against an AVX shell ([driver.md](../driver.md#device-nodes-ioctls-and-mmap)).
 - **Completion counters mix sources:** counters are per `ctid` and include vFPGA-initiated requests with the same `pid`; call `clearCompleted()` between phases. `checkCompleted(LOCAL_TRANSFER)` reports writes only.

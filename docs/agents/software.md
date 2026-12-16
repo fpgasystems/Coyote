@@ -200,7 +200,7 @@ RTL: [services/memory.md](services/memory.md); driver: [driver.md#card-memory](d
 
 | SW | Ioctl / field | Driver | RTL path |
 |---|---|---|---|
-| `CoyoteAlloc.mem_block` (Versal HBM pseudo-channel selector; `-1` = any; ignored on US+) | `userMap` `tmp[3]` | `alloc_card_memory` ([vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)), `mem_block` remap in `get_card_target_block` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)) | HBM/DDR ports per vFPGA |
+| `CoyoteAlloc.mem_block` (HBM block selector without striping, `EN_MEM_STRIPE=0`; `-1` = any free memory, the only value accepted with striping) | `userMap` `tmp[3]` | `alloc_card_memory` ([vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)), `mem_block` remap in `get_card_target_block` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)) | HBM/DDR ports per vFPGA |
 | `CoyoteAlloc.lazy_card_alloc` (allocate card memory on the first migration to the card; default `false`) | `userMap` `tmp[4]` | `alloc_user_card_pages` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)) | `LOCAL_OFFLOAD`, `STRM_CARD` |
 | `invoke(LOCAL_OFFLOAD/LOCAL_SYNC, syncSg)` | `OFFLOAD_REQ` / `SYNC_REQ` | `offload_user_pages` / `sync_user_pages` -> `trigger_dma_{offload,sync}` (`offl_*`/`sync_*` regs) | card DMA (`hw/hdl/cdma`) between host and card memory |
 | `localSg.stream = STRM_CARD` (0) in `invoke(LOCAL_READ/WRITE/TRANSFER)` | command `strm` field | page fault with CARD access: driver migrates to card and maps with `host=0` | vFPGA `axis_card_*` streams via striping |

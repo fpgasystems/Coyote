@@ -120,11 +120,10 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_HOST_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
 | `EN_VIRT_CARD_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
 | `CARD_MEM` | `auto` | `auto`/`hbm`/`ddr` | Card-memory type; `auto` = HBM if the board has it (u55c/u280/v80), else DDR (u200/u250) ([memory.md](../services/memory.md) section 1) | type must exist on the board (u280, v80: both); V80 DDR needs `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` |
-| `N_VIRT_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
+| `N_VIRT_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; HBM without striping: `.dest` = `mem_block` of the buffer is the local, fast case | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
-| `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
-| `HBM_ADDR_MAP` | `auto` (`unified` → `row_bank_column_bgo`, `block` → `coyote_block`) | `auto` / `coyote_block` (Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG`) / `row_bank_column_bgo` (Vivado's `ROW_BANK_COLUMN_BGO`) | The HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), independent of `HBM_IMPL` (NoC topology), for both implementations (`cr_hbm.tcl`); the positions of `SID` and `RA0` set the stride at which small strided accesses start to conflict ([memory.md](../services/memory.md#52-versal-hbm-v80---cr_hbmtcl)) | Versal only; a non-`auto` value elsewhere is fatal |
-| `EN_MEM_STRIPE` | *derived* (§4.2) | unset, or `0`; `1` only where the derived value is already 1 (fatal otherwise) | Coyote striping (`axi_stripe`); a user value overrides the derived one, e.g. `0` for Versal `unified` HBM without striping. Stays in the CMake cache: clear with `-UEN_MEM_STRIPE` | Forcing `1` elsewhere (one memory channel, `block` HBM, US+ HBM) would send fragments outside the reachable memory |
+| `HBM_ADDR_MAP` | `auto` (striping → `row_bank_column_bgo`, no striping → `coyote_block`) | `auto` / `coyote_block` (Coyote's user-defined `1BG-15RA-1SID-2BA-5CA-1BG`) / `row_bank_column_bgo` (Vivado's `ROW_BANK_COLUMN_BGO`) | The HBM memory controller's internal address map (how an address is split into row/bank/`SID`/column within a pseudo-channel), with and without striping (`cr_hbm.tcl`); the positions of `SID` and `RA0` set the stride at which small strided accesses start to conflict ([memory.md](../services/memory.md#52-versal-hbm-v80---cr_hbmtcl)) | Versal only; a non-`auto` value elsewhere is fatal |
+| `EN_MEM_STRIPE` | 1 with HBM or several US+ DDR channels, else 0 (§4.2) | unset, `0`, or `1` where the default is 1 | Card-memory striping (US+ HBM: RAMA; else `axi_stripe`); `0` gives each card stream its own HBM port and block (SW `mem_block`, [memory.md](../services/memory.md) 8). Stays in the cache (`-UEN_MEM_STRIPE`). Deprecated: `HBM_IMPL=block` = 0 | `1` on one DDR channel or `0` with `HBM_SPLIT=1` is fatal |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
 | `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_VIRT_CARD_AXI + 1` (if `EN_VIRT_CARD_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
@@ -171,10 +170,10 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `FPGA_PART` (cache, FORCE) | u55c `xcu55c-fsvh2892-2L-e`; u250 `xcu250-figd2104-2L-e`; u200 `xcu200-fsgd2104-2-e`; u280 `xcu280-fsvh2892-2L-e`; v80 `xcv80-lsva4737-2MHP-e-S` |
 | `DDR_SIZE`/`HBM_SIZE` (log2 bytes) | u55c: 0/34 (16 GiB HBM); u250, u200: 34/0 (1 DDR chan); u280: 34/33; v80: 32/35 (4 GiB DDR, 32 GiB HBM). A non-zero size means the board has that memory type |
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944), with `CARD_MEM=ddr` 32/1/`0x50000000000` |
-| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 512 MiB (536870912)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
+| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 512 MiB (536870912)/1/33, u55c/u280 HBM with `EN_MEM_STRIPE=0` 512 MiB/31/29 (u55c) or 512 MiB/30/28 (u280); v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
 | `AV_DDR`/`AV_HBM` | from `CARD_MEM`: `hbm` (or `auto`) needs `HBM_SIZE > 0`, `ddr` (or `auto` without HBM) needs `DDR_SIZE > 0`; exactly one is 1 |
 | `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_VIRT_CARD_MEM` **or** `EN_TCP`/`EN_RDMA`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
-| `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal without DDR card memory and `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
+| `EN_MEM_STRIPE` | default: 1 with HBM (`AV_HBM`) or US+ DDR with >1 channel. A user value can force it to 0 (§4.1). The `EN_MEM_STRIPE` macro of `lynx_pkg` (`axi_stripe`) is only defined on Versal and DDR; US+ HBM stripes in RAMA |
 | `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_HOST_MEM + EN_VIRT_CARD_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
 | `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
@@ -189,7 +188,9 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
-- User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
+- Deprecated `HBM_IMPL` not `unified`/`block`, or `block` with `EN_MEM_STRIPE=1`.
+- User-given `EN_MEM_STRIPE` not 0/1, or 1 where the default is 0; `EN_MEM_STRIPE=0` with `HBM_SPLIT=1`.
+- US+ HBM: `N_MEM_CHAN` > 32 (16 with `HBM_SPLIT`); more vFPGA card streams (`N_REGIONS * N_VIRT_CARD_AXI`) than HBM ports above `MEM_START` (31 u55c, 30 u280).
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1), not a user parameter.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
@@ -337,7 +338,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 | `STATIC_PROBE` | `STAT_PROBE` | static cfg reg 0 ([static_slave.sv](../../../hw/hdl/static/static_slave.sv)) -> `probe_stat` |
 | `SHELL_PROBE`, `N_CHAN`, `N_REGIONS` | `SHELL_PROBE`, `N_CHAN`, `N_REGIONS` | shell cfg regs 0-2 ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)) -> `probe_shell`, `n_fpga_chan`, `n_fpga_reg` |
 | `EN_AVX`, `EN_WB`, `TLBS_*`, `TLBL_*` | `AVX_FLOW`, `WB_FLOW`, TLB orders/assoc/page shift | `ctrl_cnfg` -> `en_avx`, `en_wb`, `stlb_meta`, `ltlb_meta` |
-| `EN_HOST_MEM`, `EN_VIRT_CARD_MEM`, `CARD_MEM`, `N_HOST_AXI`, `N_VIRT_CARD_AXI`, `HBM_IMPL=block`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `STRM_FLOW`, `HBM_FLOW`, `DDR_FLOW`, ..., `BLOCK_MEM_IMPL_EN`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `mem_cnfg` -> `en_host_mem`, `en_virt_card_mem` (HBM or DDR bit), `n_host_axi`, `n_virt_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` (+ chunk counts) |
+| `EN_HOST_MEM`, `EN_VIRT_CARD_MEM`, `CARD_MEM`, `N_HOST_AXI`, `N_VIRT_CARD_AXI`, `EN_MEM_STRIPE`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `STRM_FLOW`, `HBM_FLOW`, `DDR_FLOW`, ..., `MEM_STRIPE_EN`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `mem_cnfg` -> `en_host_mem`, `en_virt_card_mem` (HBM or DDR bit), `n_host_axi`, `n_virt_card_axi`, `en_mem_stripe`, `n_mem_blocks`, `mem_block_size` (+ chunk counts) |
 | `MEM_START` | `MEM_START` | shell cfg reg 11 `MEM_START_REG` -> `mem_start` |
 | `MEM_END` | `MEM_END` | shell cfg reg 12 `MEM_END_REG` -> `mem_end` |
 | `EN_PR`, `EN_SHELL_PBLOCK`, `EOS_TIME` | `PR_FLOW`, `SHELL_PBLOCK_EN`, `RECONFIG_EOS_TIME` | `pr_cnfg`, `shell_pblock_cnfg` -> `en_pr`, `en_shell_pblock` (driver writes `reconfig_eost` from its `eost` module param) |
