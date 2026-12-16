@@ -154,6 +154,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (per-vFPGA reset, to `dynamic_top.s_reset_sw`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid` and `1ULL << (32 + vfid)`) |
 | 10 (0x50) | `CTRL_DP_REG_CLR` | W1C | clears bits of reg 9 | `reconfig_dcpl_app_clr` (`reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`) |
 | 11 (0x58) | `MEM_START_REG` | R | `MEM_START`: first card-memory address the driver hands out (64 bit) | `mem_start` -> `bd_data->mem_start` |
+| 12 (0x60) | `MEM_END_REG` | R | `MEM_END`: first address past the card memory (64 bit); the driver hands out nothing at or above it | `mem_end` -> `bd_data->mem_end` |
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
 | 34 (0x110) | `TCP_OFFS_REG` | RW | DDR/HBM offset for TCP buffers -> `m_ddr_offset_addr_tcp` | `tcp_offs` |
@@ -299,7 +300,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | `axi_main` source | XDMA bypass AXI | CPM bridge; interrupts via `qdma_interrupt_wrapper`; QDMA queues > `3*N_OUTSTANDING` constraint |
 | Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead |
 | HBM | `design_hbm` BD (+RAMA IP striping); `hclk` from the HBM reference pins via `IBUFDS`, `hresetn = lckresetn`, `hclk`/`hresetn`/`dclk` into `design_hbm` | `clk_gen_hbm` + per-channel `hbm_cc_dwc` (dwc 512->256 + CDC) + `design_hbm` NoC; `BLOCK_MEM_IMPL_EN` in `MEM_CNFG_REG[4]` |
-| Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 4 GiB from 5 TiB (CMake device block, [memory.md](../services/memory.md) section 8) |
+| Card-memory layout (`MEM_START_REG`, `MEM_END_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 512 MiB (below: network buffers), cut at `MEM_END` | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 4 GiB from 5 TiB (CMake device block, [memory.md](../services/memory.md) section 8) |
 
 ---
 

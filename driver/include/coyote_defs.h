@@ -539,7 +539,8 @@ struct cyt_shell_cnfg_regs {
     uint64_t reconfig_dcpl_app_set;
     uint64_t reconfig_dcpl_app_clr;
     uint64_t mem_start;
-    uint64_t reserved_0[20];
+    uint64_t mem_end;
+    uint64_t reserved_0[19];
     uint64_t net_ip;
     uint64_t net_mac; 
     uint64_t tcp_offs; 
@@ -1153,6 +1154,7 @@ struct bus_driver_data {
     int n_mem_blocks;                       /* Card memory: number of blocks */
     uint64_t mem_block_size;                /* Card memory: block size [B] */
     uint64_t mem_start;                     /* Card memory: first physical address handed out */
+    uint64_t mem_end;                       /* Card memory: first address past the card memory, never handed out */
     uint64_t n_small_chunks;                /* Card memory: 4 KiB chunks for regular pages, per block */
     uint64_t n_large_chunks;                /* Card memory: 4 KiB chunks for huge pages, per block */
     int en_pr;                              /* vFPGA partial reconfiguration is enabled */

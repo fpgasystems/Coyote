@@ -171,7 +171,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `FPGA_PART` (cache, FORCE) | u55c `xcu55c-fsvh2892-2L-e`; u250 `xcu250-figd2104-2L-e`; u200 `xcu200-fsgd2104-2-e`; u280 `xcu280-fsvh2892-2L-e`; v80 `xcv80-lsva4737-2MHP-e-S` |
 | `DDR_SIZE`/`HBM_SIZE` (log2 bytes) | u55c: 0/34 (16 GiB HBM); u250, u200: 34/0 (1 DDR chan); u280: 34/33; v80: 32/35 (4 GiB DDR, 32 GiB HBM). A non-zero size means the board has that memory type |
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944), with `CARD_MEM=ddr` 32/1/`0x50000000000` |
-| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 256 MiB (268435456)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
+| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 512 MiB (536870912)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
 | `AV_DDR`/`AV_HBM` | from `CARD_MEM`: `hbm` (or `auto`) needs `HBM_SIZE > 0`, `ddr` (or `auto` without HBM) needs `DDR_SIZE > 0`; exactly one is 1 |
 | `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_VIRT_CARD_MEM` **or** `EN_TCP`/`EN_RDMA`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
 | `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal without DDR card memory and `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
@@ -339,6 +339,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 | `EN_AVX`, `EN_WB`, `TLBS_*`, `TLBL_*` | `AVX_FLOW`, `WB_FLOW`, TLB orders/assoc/page shift | `ctrl_cnfg` -> `en_avx`, `en_wb`, `stlb_meta`, `ltlb_meta` |
 | `EN_HOST_MEM`, `EN_VIRT_CARD_MEM`, `CARD_MEM`, `N_HOST_AXI`, `N_VIRT_CARD_AXI`, `HBM_IMPL=block`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `STRM_FLOW`, `HBM_FLOW`, `DDR_FLOW`, ..., `BLOCK_MEM_IMPL_EN`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | `mem_cnfg` -> `en_host_mem`, `en_virt_card_mem` (HBM or DDR bit), `n_host_axi`, `n_virt_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` (+ chunk counts) |
 | `MEM_START` | `MEM_START` | shell cfg reg 11 `MEM_START_REG` -> `mem_start` |
+| `MEM_END` | `MEM_END` | shell cfg reg 12 `MEM_END_REG` -> `mem_end` |
 | `EN_PR`, `EN_SHELL_PBLOCK`, `EOS_TIME` | `PR_FLOW`, `SHELL_PBLOCK_EN`, `RECONFIG_EOS_TIME` | `pr_cnfg`, `shell_pblock_cnfg` -> `en_pr`, `en_shell_pblock` (driver writes `reconfig_eost` from its `eost` module param) |
 | `EN_RDMA`/`EN_TCP`, `QSFP` | `RDMA_FLOW`, `TCP_FLOW`, `QSFP` | `rdma_cnfg`/`tcp_cnfg` -> `en_rdma`, `en_tcp`, `qsfp` (IP/MAC come from driver module params) |
 

@@ -428,8 +428,9 @@ macro(validation_checks_hw)
         ## the addresses start from 0x4000000000, so keep track of the variable using MEM_OFFSET
         ## When using Coyote's stripe module (axi_stripe), it's necessary to know the memory size
         ## per channel (memory controller), stored in the variable MC_SIZE
-        ## The driver allocates card memory in N_MEM_BLOCKS blocks of 2^MEM_BLOCK_BITS bytes from MEM_START;
-        ## the shell reports these values in MEM_START_REG and MEM_CNFG_REG (shell_slave.sv)
+        ## The driver allocates card memory in N_MEM_BLOCKS blocks of 2^MEM_BLOCK_BITS bytes from MEM_START, below MEM_END
+        ## (the end of the card memory, set below); the shell reports these values in MEM_START_REG, MEM_END_REG and MEM_CNFG_REG (shell_slave.sv).
+        ## On UltraScale+, the first 512 MiB belong to the network stacks (TCP buffers at 0, RDMA buffers at 256 MiB; shell_slave.sv)
         ##
         
         # u55c
@@ -451,8 +452,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN 32)
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -475,8 +476,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -499,8 +500,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -523,8 +524,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB (with HBM, the driver stops at its end, MEM_END)
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -584,6 +585,13 @@ macro(validation_checks_hw)
             set(AV_DDR 1)
         else()
             message(FATAL_ERROR "CARD_MEM=${CARD_MEM} is not supported on ${FDEV_NAME}.")
+        endif()
+
+        # End of the card memory (first address past it); the driver never hands out an address at or above it
+        if(AV_HBM)
+            MATH(EXPR MEM_END "${MEM_OFFSET} + (1 << ${HBM_SIZE})")
+        else()
+            MATH(EXPR MEM_END "${MEM_OFFSET} + ${N_DDR_CHAN} * (1 << ${DDR_SIZE})")
         endif()
 
         ##
@@ -789,6 +797,18 @@ macro(validation_checks_hw)
         endif()
         if(EN_TCP OR EN_RDMA)
             MATH(EXPR N_MEM_CHAN "${N_NET_CHAN} + ${N_MEM_CHAN}")
+        endif()
+
+        # UltraScale+ HBM: each memory channel needs its own HBM port (two with HBM_SPLIT)
+        if(FPGA_ARCH STREQUAL "ultrascale_plus" AND EN_HCARD)
+            if(HBM_SPLIT)
+                set(MAX_MEM_CHAN 16)
+            else()
+                set(MAX_MEM_CHAN 32)
+            endif()
+            if(N_MEM_CHAN GREATER MAX_MEM_CHAN)
+                message(FATAL_ERROR "${FDEV_NAME} HBM supports at most ${MAX_MEM_CHAN} memory channels (32 HBM ports, two per channel with HBM_SPLIT=1; vFPGA card streams, sync/offload and network channels count); this configuration has ${N_MEM_CHAN}.")
+            endif()
         endif()
 
         # Most boards only up to 4

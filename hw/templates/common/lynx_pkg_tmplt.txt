@@ -375,6 +375,7 @@ package lynxTypes;
     
     localparam longint MEM_OFFSET = 64'd{{ cnfg.mem_offset }};
     localparam longint MEM_START = 64'd{{ cnfg.mem_start }};
+    localparam longint MEM_END = 64'd{{ cnfg.mem_end }};
     localparam integer N_MEM_BLOCKS = {{ cnfg.n_mem_blocks }};
     localparam integer MEM_BLOCK_BITS = {{ cnfg.mem_block_bits }};
     localparam integer DDR_SIZE = {{ cnfg.ddr_size }};

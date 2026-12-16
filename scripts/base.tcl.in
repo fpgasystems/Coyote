@@ -77,6 +77,7 @@ set cfg(en_host_mem)            ${EN_HOST_MEM}
 set cfg(en_virt_card_mem)       ${EN_VIRT_CARD_MEM}
 set cfg(mem_offset)             ${MEM_OFFSET}
 set cfg(mem_start)              ${MEM_START}
+set cfg(mem_end)                ${MEM_END}
 set cfg(n_mem_blocks)           ${N_MEM_BLOCKS}
 set cfg(mem_block_bits)         ${MEM_BLOCK_BITS}
 set cfg(ddr_size)               ${DDR_SIZE}

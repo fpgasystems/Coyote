@@ -176,10 +176,10 @@ CMake (defaults in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake); `cfg
 | `PMTU_BYTES` | 4096 | `pmtu` | request size; NoC `avg_burst` |
 | `ACLK_F` | 250 | `aclk_f` | CDMA/stripe/memory-interface clock |
 | *(board-set, not user-overridable)* `HCLK_F`, `HBM_SIZE`, `DDR_SIZE`, `N_DDR_CHAN`, `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | see table 7 | `hclk_f`, `hbm_size`, `ddr_size`, `n_ddr_chan`, `mc_size`, `n_stripe_chan`, `mem_offset` | set in the per-board `if(FDEV_NAME ...)` block |
-| *(board-set)* `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | see section 8 | `mem_start`, `n_mem_blocks`, `mem_block_bits` / same names in lynx_pkg | driver card-memory allocator layout, reported in `MEM_START_REG`/`MEM_CNFG_REG`; set in the per-board block |
+| *(board-set)* `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS`; `MEM_END` | see section 8 | `mem_start`, `n_mem_blocks`, `mem_block_bits`, `mem_end` / same names in lynx_pkg | driver card-memory allocator layout, reported in `MEM_START_REG`/`MEM_CNFG_REG`; set in the per-board block. `MEM_END` = `MEM_OFFSET` + memory size (HBM `2^HBM_SIZE`, DDR `N_DDR_CHAN * 2^DDR_SIZE`), computed for every board, reported in `MEM_END_REG` |
 | `EN_MEM_STRIPE`, `N_MEM_CHAN`, `N_NET_CHAN`, `CARD_CHAN`, `EN_DCARD`, `EN_HCARD` | derived (`EN_MEM_STRIPE` user-overridable) | | see sections 2/4.2 |
 
-Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] HBM_FLOW` (`EN_VIRT_CARD_MEM` with HBM), `[2] DDR_FLOW` (`EN_VIRT_CARD_MEM` with DDR), `[4] BLOCK_MEM_IMPL_EN`, `[21:16] N_VIRT_CARD_AXI`, `[39:32] N_MEM_BLOCKS`, `[45:40] MEM_BLOCK_BITS`; `MEM_START_REG` (reg 11) = `MEM_START`.
+Runtime (HW-reported to SW): `MEM_CNFG_REG` bits (`MEM_CNFG_REG` in `shell_slave.sv`): `[1] HBM_FLOW` (`EN_VIRT_CARD_MEM` with HBM), `[2] DDR_FLOW` (`EN_VIRT_CARD_MEM` with DDR), `[4] BLOCK_MEM_IMPL_EN`, `[21:16] N_VIRT_CARD_AXI`, `[39:32] N_MEM_BLOCKS`, `[45:40] MEM_BLOCK_BITS`; `MEM_START_REG` (reg 11) = `MEM_START`; `MEM_END_REG` (reg 12) = `MEM_END`.
 
 ## 7. Per-board table
 Values from [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (per-board `if(FDEV_NAME ...)` block).
@@ -212,28 +212,29 @@ Flow (see [../software.md](../software.md), [../driver.md](../driver.md), [mmu.m
 | HW/driver/SW item | RTL counterpart | Driver accessor | SW accessor |
 |---|---|---|---|
 | Card streams (HBM, DDR), #card AXI, block impl | `MEM_CNFG_REG` ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)) | `en_virt_card_mem` (bit 1 or 2), `n_virt_card_axi`, `en_block_mem` ([coyote_setup.c](../../../driver/src/coyote_setup.c), masks `EN_HBM_MASK`, `EN_DDR_MASK`, `N_VIRT_CARD_AXI_MASK`, `EN_BLOCK_MEM_MASK` in coyote_defs.h) | `fcnfg.en_virt_card_mem` (cDefs.hpp; SW sees neither the memory type nor `n_virt_card_axi`). Path: HW bits 1/2 of `MEM_CNFG_REG` -> driver `en_virt_card_mem` -> `IOCTL_READ_SHELL_CONFIG` repacks it to bit 3 (`IOCTL_READ_SHELL_CONFIG` in vfpga_ops.c) -> `parseCnfg` `(cnfg >> 3) & 1` (cDefs.hpp) |
-| Card-memory layout | `MEM_START_REG`, `MEM_CNFG_REG[45:32]` (`MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` in lynx_pkg) | `bd_data` `mem_start`, `n_mem_blocks`, `mem_block_size`, `n_small/large_chunks` (`read_shell_config`) | - |
+| Card-memory layout | `MEM_START_REG`, `MEM_END_REG`, `MEM_CNFG_REG[45:32]` (`MEM_START`, `MEM_END`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` in lynx_pkg) | `bd_data` `mem_start`, `mem_end`, `n_mem_blocks`, `mem_block_size`, `n_small/large_chunks` (`read_shell_config`) | - |
 | Card physical address of a page | TLB entry (`host=0`), `mmu_*`, `cdma` `paddr` | `alloc_card_memory`, `card_{s,l}blocks`, `bd_data` `mem_start`/`mem_block_size`/`n_mem_blocks` | `CoyoteAlloc.mem_block`, `userMap(..., mem_block)` |
 | Offload/sync registers `OFFL_*`, `SYNC_*` | non-AVX: [cnfg_slave.sv](../../../hw/hdl/shell/cnfg_slave.sv) (64-bit word idx `OFFL_CTRL/HOST/CARD`=20/21/22, `SYNC_*`=28/29/30). AVX (`EN_AVX`): [cnfg_slave_avx.sv](../../../hw/hdl/shell/cnfg_slave_avx.sv) (`OFFL_CTRL_REG=5`, `SYNC_CTRL_REG=7`; host/card offsets packed in the same 512-bit word at bits 64/128) | `cnfg_regs->offl_*`/`sync_*` (coyote_defs.h; `cnfg_regs` is ioremapped onto the AVX window when `en_avx`, coyote_setup.c, same word offsets 20-22/28-30) | `invoke(LOCAL_OFFLOAD/SYNC)` |
 | Sync/offload CDMA | `inst_cdma_sync`, `mmu_arbiter_isr` | `trigger_dma_offload/sync`, ISR flags | - |
 | Card stream index | `axis_card_*[dest]`, `rd/wr_CDMA_card[i*N_VIRT_CARD_AXI+dest]` | - | `localSg.dest` |
 | Memory block placement (Versal) | NMU location formula (`hbm_nmu_gap` in `cr_hbm.tcl`) | `tlb_get_user_pages` DIV_ROUND_CLOSEST | `mem_block` |
 
-Card-memory layout: set per board in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (device block), reported by the shell (`MEM_START_REG`, `MEM_CNFG_REG[39:32]`/`[45:40]`) and read by `read_shell_config` into `bd_data`: `mem_start`, `n_mem_blocks`, `mem_block_size = 1 << MEM_BLOCK_BITS`, `n_small_chunks = n_large_chunks = mem_block_size/2/4KiB` (first half of each block regular pages, second half huge pages). The driver has no per-board constants, so one driver serves every board and memory type (also across shell reconfiguration):
+Card-memory layout: set per board in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (device block), reported by the shell (`MEM_START_REG`, `MEM_END_REG`, `MEM_CNFG_REG[39:32]`/`[45:40]`) and read by `read_shell_config` into `bd_data`: `mem_start`, `mem_end`, `n_mem_blocks`, `mem_block_size = 1 << MEM_BLOCK_BITS`, `n_small_chunks = n_large_chunks = mem_block_size/2/4KiB` (first half of each block regular pages, second half huge pages). `allocate_card_resources` marks every chunk at or above `mem_end` used, so no address past the card memory is handed out. The driver has no per-board constants, so one driver serves every board and memory type (also across shell reconfiguration):
 | | US+ (HBM or DDR) | Versal HBM | Versal DDR |
 |---|---|---|---|
 | `N_MEM_BLOCKS` | 1 | 64 (32 PCs x 2 ports) | 1 (`N_DDR_CHAN`) |
 | `MEM_BLOCK_BITS` (block size) | 33 (8 GiB) | 29 (512 MiB) | 32 (4 GiB, `DDR_SIZE`) |
-| `MEM_START` | 256 MiB (first 256 MiB never handed out; being non-zero guarantees no page has card address 0, which `trigger_dma_offload` treats as "skip") | 256 GiB (= `MEM_OFFSET`) | 5 TiB = `0x500_0000_0000` (= `MEM_OFFSET`) |
+| `MEM_START` | 512 MiB; below it the network buffers (TCP at 0, RDMA at 256 MiB; MEM-12). Non-zero, so no page has card address 0 (`trigger_dma_offload` skips 0) | 256 GiB (= `MEM_OFFSET`) | 5 TiB = `0x500_0000_0000` (= `MEM_OFFSET`) |
+| `MEM_END` | 16 GiB (u55c, u250, u200, u280 DDR), 8 GiB (u280 HBM) | 288 GiB | 5 TiB + 4 GiB |
 | `n_small_chunks` / `n_large_chunks` | 1 Mi x 4 KiB = 4 GiB each | 64 Ki x 4 KiB = 256 MiB each per block | 512 Ki x 4 KiB = 2 GiB each |
 | `card_reg_offs` / `card_huge_offs` | 0 / 4 GiB | 0 / 256 MiB (within each 512 MiB block) | 0 / 2 GiB |
 
-On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the memory size (u55c: 16 GiB HBM, of which 8 GiB are handed out; u280 HBM: MEM-07).
+On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the memory size (u55c: 16 GiB HBM, of which 8 GiB are handed out; u280 HBM: the block ends at 8.5 GiB, so `MEM_END` leaves 4 GiB of regular and 3.5 GiB of huge-page chunks).
 
 ## 9. Gotchas
 - **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The statement "channel 0 = sync/offload" holds on Versal only (no net).
 - **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_VIRT_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
-- **`MEM_START` is only an allocator offset on US+** (it differs from `MEM_OFFSET`=0 and is not used by the address path): the first 256 MiB are never allocated to user buffers.
+- **`MEM_START` is only an allocator offset on US+** (it differs from `MEM_OFFSET`=0 and is not used by the address path): the first 512 MiB are never allocated to user buffers; they hold the network buffers.
 - **Stripe fragment must divide transfers sensibly:** requests are split at `STRIPE_FRAG_SIZE`-aligned boundaries; very small `STRIPE_FRAG_SIZE` raises outstanding counts (`NUM_*_OUTSTANDING = N_OUTSTANDING*PMTU/FRAG` on Versal) and FIFO depth.
 - **Striped address != contiguous physical address.** Block-mode `mem_block` windows are only meaningful without striping; under `unified` the "block" is just an address window that `axi_stripe` then spreads over all PCs.
 - **Block mode capacity:** each card stream owns exactly one 512 MiB block (256 MiB regular + 256 MiB huge-page chunks, `n_small/large_chunks=64Ki`); allocations beyond that fail with `-ENOMEM` even if other blocks are free.
@@ -248,5 +249,5 @@ Known defects in this area: [known_issues.md](../known_issues.md) (`MEM-*`, `DOC
 - **Change the V80 DDR NoC topology:** NMU sites, MC ports and QoS are in the connection loop of `cr_bd_design_ddr` ([cr_ddr.tcl](../../../hw/bd/versal/cr_ddr.tcl)); the driver does not depend on them (one block).
 - **Change NMU placement:** edit the `hbm_nmu_gap` formula (`cr_hbm.tcl`) **and** the identical formula in `tlb_get_user_pages` / `p2p_attach_dma_buf` (vfpga_gup.c).
 - **Use a different CDMA:** swap the directory in `cr_shell.tcl.in` (`add_files .../cdma/cdma_u`); keep the `cdma` port list and `rsp.done` semantics.
-- **Change the card capacity the driver hands out:** edit `MEM_START`/`N_MEM_BLOCKS`/`MEM_BLOCK_BITS` in the board's CMake device block and rebuild the shell; the driver needs no change.
+- **Change the card capacity the driver hands out:** edit `MEM_START`/`N_MEM_BLOCKS`/`MEM_BLOCK_BITS` in the board's CMake device block and rebuild the shell; the driver needs no change. `MEM_END` follows from the memory size.
 - **More than 16 vFPGA card channels on v80:** possible only by lowering `ACLK_F`/`HCLK_F`, `N_OUTSTANDING`, `PMTU_BYTES` (tested to 32 NMUs; [v80-notes.rst](../../source/intro/v80-notes.rst)).
