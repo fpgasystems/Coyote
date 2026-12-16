@@ -49,6 +49,8 @@ set(FPLAN_PATH "${CMAKE_SOURCE_DIR}/floorplans/example_fplan_u55c.xdc")
 # set(FDEV_NAME "v80")
 # set(EN_SHELL_PBLOCK 0)
 # set(FPLAN_PATH "${CMAKE_SOURCE_DIR}/floorplans/example_fplan_v80.xdc")
+# With PCIe bifurcation (PCIE_BIFURCATED=1, static flow, a configuration per shell; see docs/source/intro/v80-notes.rst):
+# set(FPLAN_PATH "${CMAKE_SOURCE_DIR}/floorplans/example_fplan_v80_bifurcated.xdc")
 
 # Load the vector similarity kernels; note the C0_0, corresponding to Config 0, Region 0 and C1_0, corresponding to Config 1, Region 0
 validation_checks_hw()
