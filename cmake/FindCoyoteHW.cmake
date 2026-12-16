@@ -867,10 +867,7 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "PCIE_BIFURCATED=1 requires the static flow (BUILD_STATIC=1, BUILD_SHELL=0); there is no prebuilt static checkpoint.")
             endif()
             if(EN_SHELL_PBLOCK)
-                message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support shell reconfiguration; set EN_SHELL_PBLOCK=0.")
-            endif()
-            if(EN_PR)
-                message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support application reconfiguration; set EN_PR=0.")
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support shell reconfiguration; set EN_SHELL_PBLOCK=0 (vFPGA reconfiguration, EN_PR=1, is supported).")
             endif()
             if(EN_DCARD)
                 message(FATAL_ERROR "PCIE_BIFURCATED=1 supports only HBM as card memory.")
@@ -1687,7 +1684,7 @@ macro(gen_targets)
                 add_custom_command(
                     OUTPUT ${DEP_DCP_LIST_DYN}
                     ${DYN_CMD}
-                    DEPENDS ${DEP_DCP_LIST_SYNTH_USER}
+                    DEPENDS ${DEP_DCP_LIST_SYNTH_USER} ${DEP_DCP_LIST_SYNTH_USER_1}
                 )
             endif()
         endif()
