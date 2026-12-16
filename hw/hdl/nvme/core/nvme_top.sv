@@ -304,7 +304,7 @@ module nvme_top (
         assign cpl_dev[i] = m_nvme_cpl[i].data.dev_id;
     end
     // Consume unexpected/duplicate CIDs without notifying a region or freeing
-    // an aliased live CID. Full CID and SQID remain visible in CQ ILA probes.
+    // an aliased live CID.
     assign cqe_strm.ready = !cqe_owned || cpl_fin_rdy[cpl_region];
 
     // The SQE builder serializes success, lookup error and preparation error
@@ -373,6 +373,34 @@ module nvme_top (
                     + ((grant_fire && (arb_id == r)) ? 1'b1 : 1'b0)
                     - (rsp_acc[r] ? 1'b1 : 1'b0);
         end
+    end
+`endif
+
+    // Region busy: from the admission of a command until its response and, once
+    // stored in the SQ, its completion are delivered (or dropped by a queue reset)
+    logic [N_REGIONS-1:0] region_busy;
+`ifdef MULT_REGIONS
+    always_comb begin
+        for (int r = 0; r < N_REGIONS; r++) begin
+            region_busy[r] = (rsp_cnt[r] != 0);
+            for (int d = 0; d < NVME_NUM_DEVICES; d++)
+                if (credit_cnt[r][d] != 0) region_busy[r] = 1'b1;
+        end
+    end
+`else
+    // Commands without a delivered response; at most the request queue, the
+    // pipeline and the response FIFO
+    logic [7:0] req_cnt;
+    always_ff @(posedge aclk) begin
+        if (!aresetn) req_cnt <= '0;
+        else req_cnt <= req_cnt
+            + ((s_nvme_user_req[0].valid && s_nvme_user_req[0].ready) ? 1'b1 : 1'b0)
+            - (rsp_acc[0] ? 1'b1 : 1'b0);
+    end
+    always_comb begin
+        region_busy[0] = (req_cnt != 0) || m_nvme_cpl[0].valid;
+        for (int d = 0; d < NVME_NUM_DEVICES; d++)
+            if (cid_live[d] != 0) region_busy[0] = 1'b1;
     end
 `endif
 
@@ -515,6 +543,7 @@ module nvme_top (
 `endif
         .m_update_tbl      (update_tbl),
         .m_perm_update     (perm_update),
+        .region_busy       (region_busy),
         .fpga_bar_base     (fpga_bar_base)
     );
 

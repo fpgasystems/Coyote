@@ -56,15 +56,11 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
     struct vfpga_dev *device = container_of(inode->i_cdev, struct vfpga_dev, cdev);
     BUG_ON(!device);
 
-    // Traverse all Coyote threads for this vFPGA device and free their resources
+    // Traverse all Coyote threads for this vFPGA device and free their resources, once the
+    // vFPGA's NVMe commands have finished; otherwise they stay until a later release
     mutex_lock(&device->pid_lock);
-    if(--device->ref_cnt == 0) {
+    if(--device->ref_cnt == 0 && vfpga_nvme_release_region(device)) {
         struct hlist_node *tmp_h_next;
-
-        // Revoke the NVMe LBA ranges of this vFPGA before unpinning its pages;
-        // commands already submitted are not waited for (known_issues.md, NVME-01)
-        vfpga_nvme_release_region(device);
-
         mutex_lock(&device->mmu_lock);
         hash_for_each_safe(hpid_ctid_map[device->bd_data->dev_id][device->id], bkt, tmp_h_next, tmp_h_entry, entry) {
             list_for_each_safe(l_p, l_n, &tmp_h_entry->ctid_list) {

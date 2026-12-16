@@ -48,7 +48,7 @@ module nvme_pl_top_wrapper #(
     input  wire                           phy_ready,
     input  wire                           csr_prog_done,
 
-    // Enumeration status. The BD uses nvme_cap; the rest are for an ILA.
+    // Enumeration status. The BD uses nvme_cap; the rest are for debugging.
     output wire                           enum_busy,
     output wire                           enum_done,
     output wire                           enum_error,
@@ -169,7 +169,7 @@ module nvme_pl_top_wrapper #(
     input  wire                           m_axi_mmio_rvalid,
     output wire                           m_axi_mmio_rready,
 
-    // Setup and DMA status. Outputs the BD leaves open are for an ILA.
+    // Setup and DMA status. Outputs the BD leaves open are for debugging.
     output wire                           setup_started,
     output wire                           setup_busy,
     output wire                           queues_ready,

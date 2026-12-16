@@ -81,6 +81,8 @@
 #define NVME_ADMIN_TIMEOUT_MS   2000
 /* Controller enable / disable poll timeout, in milliseconds */
 #define NVME_CTRL_TIMEOUT_MS    5000
+/* Wait for a region's commands (REGION_BUSY) on close and release, in milliseconds */
+#define NVME_DRAIN_TIMEOUT_MS   30000
 
 /* PL-NVMe discovery/status register fields (nvme_cnfg_slave offsets 0x68+). */
 #define PL_NVME_SETUP_TIMEOUT_MS        30000
@@ -194,21 +196,46 @@ static int nvme_find_free_lba(struct nvme_manager *mgr, uint32_t dev_id, uint64_
     return 0;
 }
 
-/* Revoke the region's permission for dev_id and free its LBA range */
-static void nvme_release_alloc(volatile struct nvme_fpga_cnfg_regs *cnfg, struct nvme_manager *mgr,
-                               uint32_t region_id, uint32_t dev_id) {
-    struct nvme_region_alloc *alloc = &mgr->region_allocs[region_id][dev_id];
+/*
+ * Revoke the region's permissions on devices [dev_first, dev_last), wait until the region
+ * has no NVMe commands in flight (REGION_BUSY), then free its LBA ranges. Takes mgr->lock,
+ * but not while waiting. Returns false on timeout; the ranges then stay allocated.
+ */
+static bool nvme_release_allocs(struct bus_driver_data *bd, uint32_t region_id,
+                                uint32_t dev_first, uint32_t dev_last) {
+    struct nvme_manager *mgr = bd->nvme_mgr;
+    volatile struct nvme_fpga_cnfg_regs *cnfg = bd->nvme_cnfg_regs;
+    struct nvme_region_alloc *alloc;
+    unsigned long deadline;
+    uint32_t i;
 
-    if (!alloc->active) {
-        return;
+    mutex_lock(&mgr->lock);
+    for (i = dev_first; i < dev_last; i++) {
+        if (mgr->region_allocs[region_id][i].active) {
+            nvme_revoke_permission(cnfg, region_id, i);
+        }
     }
-    if (cnfg) {
-        nvme_revoke_permission(cnfg, region_id, dev_id);
+    mutex_unlock(&mgr->lock);
+
+    deadline = jiffies + msecs_to_jiffies(NVME_DRAIN_TIMEOUT_MS);
+    while (readq((const volatile void __iomem *)&cnfg->region_busy) & BIT_ULL(region_id)) {
+        if (time_after(jiffies, deadline)) {
+            return false;
+        }
+        usleep_range(1000, 2000);
     }
 
-    dbg_info("released region=%u, dev=%u, offset=%llu, count=%llu LBAs\n",
-             region_id, dev_id, alloc->lba_offset, alloc->lba_count);
-    memset(alloc, 0, sizeof(*alloc));
+    mutex_lock(&mgr->lock);
+    for (i = dev_first; i < dev_last; i++) {
+        alloc = &mgr->region_allocs[region_id][i];
+        if (alloc->active) {
+            dbg_info("released region=%u, dev=%u, offset=%llu, count=%llu LBAs\n",
+                     region_id, i, alloc->lba_offset, alloc->lba_count);
+            memset(alloc, 0, sizeof(*alloc));
+        }
+    }
+    mutex_unlock(&mgr->lock);
+    return true;
 }
 
 /* ============================================================
@@ -1107,8 +1134,6 @@ static long vfpga_nvme_init_pl(struct vfpga_dev *device,
     req->nsze              = ds->ctx.nsze;
     req->lba_offset        = lba_offset;
     req->lba_count         = lba_count;
-    req->sq_doorbell_addr  = 0;  /* formed by the FPGA */
-    req->cq_doorbell_addr  = 0;
     req->mdts              = ds->ctx.mdts;
     req->queue_depth       = bd->nvme_queue_depth;
 
@@ -1150,8 +1175,6 @@ static long vfpga_nvme_is_registered_pl(struct vfpga_dev *device,
     req->nsze             = ds->ctx.nsze;
     req->lba_offset       = alloc->lba_offset;
     req->lba_count        = alloc->lba_count;
-    req->sq_doorbell_addr = 0;  /* formed by the FPGA */
-    req->cq_doorbell_addr = 0;
     req->mdts             = ds->ctx.mdts;
     req->queue_depth      = device->bd_data->nvme_queue_depth;
     mutex_unlock(&mgr->lock);
@@ -1358,9 +1381,6 @@ long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req) {
     req->nsze              = ds->ctx.nsze;
     req->lba_offset        = lba_offset;
     req->lba_count         = lba_count;
-    req->sq_doorbell_addr  = ds->ctx.db_iova + NVME_REG_DOORBELL
-                             + (2 * ds->io_qid * ds->ctx.db_stride);
-    req->cq_doorbell_addr  = req->sq_doorbell_addr + ds->ctx.db_stride;
     req->mdts              = ds->ctx.mdts;
     req->queue_depth       = bd->nvme_queue_depth;
 
@@ -1394,7 +1414,8 @@ err_pci:
 }
 
 /* ============================================================
- * IOCTL: revoke this region's permission on one device and free its LBA range.
+ * IOCTL: revoke this region's permission on one device, wait for the region's
+ * commands and free its LBA range.
  * Allocations belong to the vFPGA, so any process that opened it may close them.
  * ============================================================ */
 long vfpga_nvme_close(struct vfpga_dev *device, uint32_t dev_id) {
@@ -1418,9 +1439,11 @@ long vfpga_nvme_close(struct vfpga_dev *device, uint32_t dev_id) {
         return -EINVAL;
     }
 
-    mutex_lock(&mgr->lock);
-    nvme_release_alloc(bd->nvme_cnfg_regs, mgr, region_id, dev_id);
-    mutex_unlock(&mgr->lock);
+    if (!nvme_release_allocs(bd, region_id, dev_id, dev_id + 1)) {
+        pr_err("vFPGA %d: NVMe commands still in flight after %d ms, its range on dev_id=%u stays allocated\n",
+               region_id, NVME_DRAIN_TIMEOUT_MS, dev_id);
+        return -EBUSY;
+    }
 
     dbg_info("cleared allocations for region %d, dev_id=%u\n", region_id, dev_id);
     return 0;
@@ -1470,9 +1493,6 @@ long vfpga_nvme_is_registered(struct vfpga_dev *device, struct nvme_init_ioctl *
         req->nsze             = ds->ctx.nsze;
         req->lba_offset       = alloc->lba_offset;
         req->lba_count        = alloc->lba_count;
-        req->sq_doorbell_addr = ds->ctx.db_iova + NVME_REG_DOORBELL
-                                + (2 * ds->io_qid * ds->ctx.db_stride);
-        req->cq_doorbell_addr = req->sq_doorbell_addr + ds->ctx.db_stride;
         req->mdts             = ds->ctx.mdts;
         req->queue_depth      = bd->nvme_queue_depth;
     } else {
@@ -1485,26 +1505,24 @@ long vfpga_nvme_is_registered(struct vfpga_dev *device, struct nvme_init_ioctl *
 }
 
 /* ============================================================
- * vFPGA release: free every allocation of this region
+ * vFPGA release: free every allocation of this region once its commands have finished
  * ============================================================ */
-void vfpga_nvme_release_region(struct vfpga_dev *device) {
+bool vfpga_nvme_release_region(struct vfpga_dev *device) {
     struct bus_driver_data *bd;
-    struct nvme_manager *mgr;
-    int i;
 
     if (!device) {
-        return;
+        return true;
     }
 
     bd  = device->bd_data;
-    mgr = bd->nvme_mgr;
-    if (!bd->en_nvme || !mgr || device->id < 0 || device->id >= MAX_N_REGIONS) {
-        return;
+    if (!bd->en_nvme || !bd->nvme_mgr || device->id < 0 || device->id >= MAX_N_REGIONS) {
+        return true;
     }
 
-    mutex_lock(&mgr->lock);
-    for (i = 0; i < MAX_NVME_DEVICES; i++) {
-        nvme_release_alloc(bd->nvme_cnfg_regs, mgr, device->id, i);
+    if (!nvme_release_allocs(bd, device->id, 0, MAX_NVME_DEVICES)) {
+        pr_err("vFPGA %d: NVMe commands still in flight after %d ms, its pages stay pinned and "
+               "its LBA ranges allocated until a later release\n", device->id, NVME_DRAIN_TIMEOUT_MS);
+        return false;
     }
-    mutex_unlock(&mgr->lock);
+    return true;
 }

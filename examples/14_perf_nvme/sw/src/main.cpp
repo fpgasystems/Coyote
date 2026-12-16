@@ -40,12 +40,14 @@
 #include <coyote/cThread.hpp>
 
 // Constants
-#define CLOCK_PERIOD_NS 4
 #define DEFAULT_VFPGA_ID 0
 #define DEFAULT_NSID 1
 
 // Number of device FSMs in the vFPGA (BENCH_MAX_DEVS in vfpga_top.svh)
 #define BENCH_MAX_DEVS 4
+
+// vFPGA clock that TIMER_REG counts, in MHz (--clock-mhz)
+static uint32_t clock_mhz;
 
 // CSR register map; must match perf_nvme_axi_ctrl_parser
 enum class BenchmarkRegisters : uint32_t {
@@ -137,7 +139,7 @@ static uint16_t run_bench(
 
     const uint64_t cycles      = coyote_thread.getCSR(static_cast<uint32_t>(BenchmarkRegisters::TIMER_REG));
     const uint16_t err         = coyote_thread.getCSR(static_cast<uint32_t>(BenchmarkRegisters::ERROR_REG)) & 0xFFFF;
-    const double   seconds     = (double) cycles * (double) CLOCK_PERIOD_NS * 1e-9;
+    const double   seconds     = (double) cycles / (clock_mhz * 1e6);
     const uint64_t total_bytes = (uint64_t) n_reps * chunk_size * n_active_devs;
     const double   agg_bw      = (double) total_bytes / seconds;
     const double   iops        = (double) n_reps * n_active_devs / seconds;
@@ -184,7 +186,8 @@ int main(int argc, char* argv[]) {
         ("write-only,w",  po::bool_switch(&write_only),                                         "Run the WRITE benchmark only")
         ("fpga-mem,f",    po::bool_switch(&use_fpga_mem),                                        "Place the buffer in FPGA HBM (SSD DMAs to/from HBM); default is host memory")
         ("mem-block,m",   po::value<int32_t>(&mem_block)->default_value(-1),                     "Card memory block of the buffer (V80 only); default: chosen by the driver")
-        ("verify,V",      po::bool_switch(&do_verify),                                            "Data integrity check: write pattern -> clear buffer -> read back -> memcmp");
+        ("verify,V",      po::bool_switch(&do_verify),                                            "Data integrity check: write pattern -> clear buffer -> read back -> memcmp")
+        ("clock-mhz",     po::value<uint32_t>(&clock_mhz)->default_value(250),                   "vFPGA clock in MHz that TIMER_REG counts: ACLK_F, or UCLK_F with EN_UCLK");
 
     po::variables_map command_line_arguments;
     po::store(po::parse_command_line(argc, argv, runtime_options), command_line_arguments);
@@ -260,7 +263,6 @@ int main(int argc, char* argv[]) {
     // The vFPGA drives device IDs 0 .. BENCH_MAX_DEVS - 1 only
     for (const auto& dev : devs) {
         if (dev.dev_id >= BENCH_MAX_DEVS) {
-            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
             throw std::runtime_error(
                 "dev_id " + std::to_string(dev.dev_id) + " is not driven by this vFPGA (IDs 0-" +
                 std::to_string(BENCH_MAX_DEVS - 1) + " only)"
@@ -271,7 +273,6 @@ int main(int argc, char* argv[]) {
     // The shell queues at most queue_depth - 1 commands per device
     for (const auto& dev : devs) {
         if (max_outstanding > dev.queue_depth - 1) {
-            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
             throw std::runtime_error(
                 "max_outstanding " + std::to_string(max_outstanding) +
                 " exceeds NVME_QUEUE_DEPTH - 1 = " + std::to_string(dev.queue_depth - 1) +
@@ -296,7 +297,6 @@ int main(int argc, char* argv[]) {
             actual_chunk = dev.mdts;
         }
         if (actual_chunk < dev.lba_size || (actual_chunk % dev.lba_size) != 0) {
-            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
             throw std::runtime_error(
                 "chunk size " + std::to_string(actual_chunk) +
                 " is not a multiple of LBA size " + std::to_string(dev.lba_size) +
@@ -308,7 +308,6 @@ int main(int argc, char* argv[]) {
     // Every run transfers --total bytes in n_reps commands; the buffer wraps after whole chunks
     if (total_size < actual_chunk || (total_size % actual_chunk) != 0 ||
         buf_size < actual_chunk || (buf_size % actual_chunk) != 0) {
-        for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
         throw std::runtime_error(
             "total size " + std::to_string(total_size) + " and buffer size " + std::to_string(buf_size) +
             " must be multiples of the chunk size " + std::to_string(actual_chunk)
@@ -317,7 +316,6 @@ int main(int argc, char* argv[]) {
     // Sequential LBAs start at the allocation's first LBA, so the transfer must fit the allocation
     for (const auto& dev : devs) {
         if (!random_lbas && total_size > dev.lba_count * dev.lba_size) {
-            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
             throw std::runtime_error(
                 "total size " + formatSize(total_size) + " exceeds the allocation of dev " +
                 std::to_string(dev.dev_id) + "; increase --alloc or use --random"
@@ -326,7 +324,6 @@ int main(int argc, char* argv[]) {
     }
     // SENT_REG and DONE_REG count all devices in 32 bits
     if (total_size / actual_chunk * n_active_devs > UINT32_MAX) {
-        for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
         throw std::runtime_error("too many commands: reduce --total or increase --chunk");
     }
     const uint32_t n_reps = (uint32_t)(total_size / actual_chunk);
@@ -339,7 +336,6 @@ int main(int argc, char* argv[]) {
             rand_span = std::min<uint64_t>(rand_span, dev.lba_count * dev.lba_size / actual_chunk);
         }
         if (rand_span == 0) {
-            for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
             throw std::runtime_error("the allocated LBA range is smaller than one chunk");
         }
         std::cout << "Random span: " << formatSize(rand_span * actual_chunk) << " per device" << std::endl;
@@ -350,7 +346,6 @@ int main(int argc, char* argv[]) {
     buf_alloc.mem_block = mem_block;
     void* buf = coyote_thread.getMem(std::move(buf_alloc));
     if (!buf) {
-        for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
         throw std::runtime_error("could not allocate host buffer");
     }
     std::memset(buf, 0xAB, buf_size);

@@ -10,7 +10,7 @@
 | [hw/hdl/nvme/common/](../../../hw/hdl/nvme/common/) | `nvme_cnfg_axil_split` (NVMe registers in `axi_cnfg`), `nvme_doorbell_arb` (doorbell DMA merge) |
 | [hw/hdl/nvme/pl/](../../../hw/hdl/nvme/pl/) | PL only: `nvme_pl_design` (wrapper of `design_plnvme`), `nvme_pl_top_wrapper` (`nvme_pl_enum_fsm`, `nvme_pl_setup_fsm`), `nvme_pl_cq_router`, `nvme_pl_doorbell_writer`, `nvme_pl_dma_bridge`, `nvme_pl_dma_mux` |
 | [cr_plpcie_nvme.tcl](../../../hw/bd/versal/cr_plpcie_nvme.tcl) | PL block design `design_plnvme`: root port (`qdma_0`), bring-up FSM, queue RAMs, SmartConnects |
-| `cr_ctrl.tcl` ([US+](../../../hw/bd/ultrascale_plus/cr_ctrl.tcl), [Versal](../../../hw/bd/versal/cr_ctrl.tcl)) | HOST: `axi_nvme_prp/sq/cq` masters of `axi_main` and their address segments; `vclk` |
+| `cr_ctrl.tcl` ([US+](../../../hw/bd/ultrascale_plus/cr_ctrl.tcl), [Versal](../../../hw/bd/versal/cr_ctrl.tcl)) | HOST: `axi_nvme_prp/sq/cq` masters of `axi_main` and their address segments; `vclk` (`EN_VCLK`) |
 | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt), [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) | `nvme_top`, vclk crossings, HOST doorbell merge; PL design, host-DMA mux, card memory channels |
 | [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `nvme_req_t`, `nvme_cqe_t`, `nvme_mmu_req_t`/`nvme_mmu_rsp_t`, `NVME_*` constants, PL address map `NVME_PL_*` |
 | [coyote_nvme.c](../../../driver/src/coyote_nvme.c), [coyote_nvme.h](../../../driver/include/coyote_nvme.h) | Driver: SSD bring-up (HOST), LBA allocation, permissions, `nvme_allow` |
@@ -29,7 +29,7 @@
 | SQ, CQ, PRP lists | FPGA BRAM, read by the SSD through the shell BAR (section 4) | RAMs in `design_plnvme`, behind the root-port BAR0 window |
 | Doorbells | DMA writes of the host write channel to the SSD's BAR0 (peer to peer): `nvme_top` merges SQ and CQ doorbells (`inst_dma_req_mux`), `dynamic_top` merges them with the vFPGA host writes (`inst_nvme_host_arb`) | AXI writes `m_axi_nvme_mmio` -> `design_plnvme` (`nvme_pl_doorbell_writer`, 8 writes outstanding) |
 | Host-memory buffers | The SSD accesses host memory itself | `nvme_pl_dma_bridge` + `nvme_pl_dma_mux` turn SSD accesses into host DMA requests on the stream channel (`EN_STRM`; 64-byte aligned buffers) |
-| Card-memory buffers (`EN_MEM`) | Card memory range of the shell BAR (`NVME_CARD_WINDOW`, [memory.md](memory.md)) | `axi_nvme_card` -> last `NVME_PL_MEM_CHAN` memory channels ([memory.md](memory.md#2-memory-channel-numbering-important)) |
+| Card-memory buffers (`EN_MEM`) | Card memory range of the shell BAR (`EN_PCIE_MEM`, `NVME_CARD_WINDOW`, [memory.md](memory.md)); without `EN_PCIE_MEM` card buffers fail with error 3 | `axi_nvme_card` -> last `NVME_PL_MEM_CHAN` memory channels ([memory.md](memory.md#2-memory-channel-numbering-important)) |
 | Requirements | `EN_STRM=1`; IOMMU off or passthrough (NVME-03); V80: at most 16 control interconnect masters | `NVME_NUM_DEVICES=1`, `EN_SHELL_PBLOCK=0` |
 
 ## 2. Configuration (CMake)
@@ -46,11 +46,11 @@
 | `NVME_PL_MEM_CHAN` | 1 | 1, 2, 4 or 8 (above 1 needs `EN_MEM_STRIPE`) |
 | `EN_VCLK`, `VCLK_F` | 1, 250 | NVMe core clock, see section 3 and [build_top.md](../build/build_top.md#41-user-facing) |
 
-Derived in `validation_checks_hw()`: `NVME_ATTACH_HOST`/`NVME_ATTACH_PL`, `NVME_EN_CARD_MEM` (= `EN_MEM`), `NVME_CARD_WINDOW` (HOST with card memory). The driver reads the configuration from `NVME_CNFG_REG` ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)): bit 0 enable, bit 1 PL, bit 2 card window, `[16:8]` queue depth, `[24:20]` device slots (`NVME_*_MASK` in [coyote_defs.h](../../../driver/include/coyote_defs.h), `read_shell_config`).
+Derived in `validation_checks_hw()`: `NVME_ATTACH_HOST`/`NVME_ATTACH_PL`, `NVME_EN_CARD_MEM` (`EN_MEM`; HOST also `EN_PCIE_MEM`), `NVME_CARD_WINDOW` (HOST with card memory). The driver reads the configuration from `NVME_CNFG_REG` ([shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)): bit 0 enable, bit 1 PL, bit 2 card window, `[16:8]` queue depth, `[24:20]` device slots (`NVME_*_MASK` in [coyote_defs.h](../../../driver/include/coyote_defs.h), `read_shell_config`).
 
 ## 3. Clocks
 
-- `nvme_top` runs on `vclk` whenever `EN_NVME` and `EN_VCLK` are set, whatever the frequencies; with `-DEN_VCLK=0` `shell_top` feeds `aclk` to the `vclk` ports of `dynamic_top` and `nvme_pl_design`, the `dynamic_top` crossings below are wire assigns and the HOST masters stay on `aclk`. Source of `vclk` (clock wizard, or `xclk` with a Versal single clock): [shell_top.md](../shell/shell_top.md#6-clock-domains-and-cdc).
+- `nvme_top` runs on `vclk` whenever `EN_NVME` and `EN_VCLK` are set, whatever the frequencies; with `-DEN_VCLK=0` `shell_ctrl` drives `vclk` = `aclk` (no clock-wizard output), the `dynamic_top` crossings below are wire assigns and the HOST masters stay on `aclk`. Source of `vclk` (clock wizard, or `xclk` with a Versal single clock): [shell_top.md](../shell/shell_top.md#6-clock-domains-and-cdc).
 - Crossings at every `nvme_top` boundary, on the `aclk` side, in `dynamic_top` (`meta_ccross`, `axil_ccross`, `dma_req_ccross`, `axis_ccross`): user request, response and completion per region (after the `uclk` crossing of `EN_UCLK`); MMU request and response; NVMe registers after `nvme_cnfg_axil_split`; HOST doorbell DMA before `inst_nvme_host_arb`. The `axi_nvme_prp/sq/cq` slaves are crossed by the control interconnect (HOST) or the PL SmartConnects.
 - PL: `nvme_pl_top_0` and the other modules of `design_plnvme` run on the QDMA clock (`qdma_0/axi_aclk`, 250 MHz); the FSM reset is the shell `aresetn` synchronized there (`proc_sys_reset_q`), so a shell reset restarts bring-up. The SmartConnects put the control ports (`axi_nvme_mmio/prp/sq/cq`) on `vclk` and the data ports (`axi_nvme_card/host`) on `aclk`. `nvme_pl_design` crosses the bring-up status to `vclk` (`xpm_cdc_handshake`) and `nvme_pl_ready` to `aclk` (`nvme_pl_ready_aclk`, `xpm_cdc_single`) for the DMA bridge.
 
@@ -79,7 +79,7 @@ Ports of the user logic (present with `EN_NVME`, [user_logic_tmplt.txt](../../..
 | `s_nvme_cq_rsp` | `metaIntf.s`, 16 bit | One response per accepted request, in request order per region: `[15:12]` device, `[11:4]` CID, `[3:0]` local error |
 | `s_nvme_cpl` | `metaIntf.s`, `nvme_cqe_t` | SSD completions (`dev_id`, `cid`, `status`, `phase`), any order |
 
-Local errors: 0 success, 1 `NVME_NO_DEVICE` (no such device or namespace), 3 PRP preparation failed (`nvme_sqe_builder`: MMU fault, more than 33 pages, or PL buffer outside a window or not 64-byte aligned), 6 `NVME_PERMISSION_DENIED` (range outside the region's allocation). A success response is no completion: the shell rings the SQ doorbell before it sends the response, so a completion can arrive first, and a CID can be reused while older notifications are still queued.
+Local errors: 0 success, 1 `NVME_NO_DEVICE` (no such device or namespace), 3 `NVME_PRP_FAULT` (PRP preparation failed, `nvme_sqe_builder`: MMU fault, more than 33 pages, a card buffer without `NVME_EN_CARD_MEM`, or PL buffer outside a window or not 64-byte aligned), 6 `NVME_PERMISSION_DENIED` (range outside the region's allocation). A success response is no completion: the shell rings the SQ doorbell before it sends the response, so a completion can arrive first, and a CID can be reused while older notifications are still queued.
 
 Pipeline in `nvme_top` (one for all regions):
 ```
@@ -100,11 +100,13 @@ SSD CQE -> nvme_cq_ctrl (CQ BRAM, polled) -> CID -> region map -> per-region FIF
 | SW ([cThread.hpp](../../../sw/include/coyote/cThread.hpp)) | IOCTL | Driver ([coyote_nvme.c](../../../driver/src/coyote_nvme.c)) |
 |---|---|---|
 | `initNVMe(bdf, nsid, size)` -> `nvmeInitIoctl` | `IOCTL_NVME_INIT` (20) | `vfpga_nvme_init`. HOST: SSD must be in `nvme_allow` (else `-EPERM`) and unbound; on first claim `nvme_open_pci` (CAP.DSTRD = 0 and CAP.MPSMIN = 0 required), admin queue in host memory, controller enable (`nvme_wait_ready`, CAP.TO), Identify (NSID 1..15, no metadata), I/O CQ and SQ in the FPGA windows, device info to `nvme_fpga_cnfg_regs`. PL (`vfpga_nvme_init_pl`): BDF ignored, NSID 0 = the namespace the FPGA set up; waits for setup (`PL_NVME_SETUP_TIMEOUT_MS`) and reads the discovery registers. Both: first-fit LBA range (`size` 0 = whole namespace), permission write |
-| `closeNVMe(dev_id)` | `IOCTL_NVME_CLOSE` (21) | `vfpga_nvme_close`: revokes the permission, frees the range; does not wait for commands (NVME-01) |
+| `closeNVMe(dev_id)` | `IOCTL_NVME_CLOSE` (21) | `vfpga_nvme_close`: revokes the permission, waits for the region's commands (below), frees the range; `-EBUSY` on timeout, the range stays allocated |
 | `isNVMeRegistered(bdf, nsid)` -> `nvmeInitIoctl` | `IOCTL_NVME_IS_REGISTERED` (22) | `vfpga_nvme_is_registered`: `result` = `-ENOENT` if not registered |
 
-- `initNVMe` and `isNVMeRegistered` return the ioctl struct (`dev_id`, `lba_size`, `nsze`, `lba_offset`, `lba_count`, doorbell addresses (0 for PL), `mdts` in bytes, `queue_depth`); `nvmeInitIoctl` mirrors `struct nvme_init_ioctl`.
-- Allocations belong to the vFPGA (one range per device and region); the last release of the vFPGA device frees them (`vfpga_nvme_release_region`). A HOST SSD stays claimed, with its queues, until `free_nvme_resources` (driver removal or shell reconfiguration).
+- `initNVMe` and `isNVMeRegistered` return the ioctl struct (`dev_id`, `lba_size`, `nsze`, `lba_offset`, `lba_count`, `mdts` in bytes, `queue_depth`); `nvmeInitIoctl` mirrors `struct nvme_init_ioctl`.
+- `REGION_BUSY` (`nvme_cnfg_slave` 0x08, `region_busy` in `struct nvme_fpga_cnfg_regs`, read-only, HOST and PL): bit r = region r has NVMe commands admitted and not finished, on any device. `nvme_release_allocs` revokes, polls the region's bit (1 ms steps, `NVME_DRAIN_TIMEOUT_MS` = 30 s, without `mgr->lock`), then frees the ranges.
+- Allocations belong to the vFPGA (one range per device and region); the last release of the vFPGA device frees them (`vfpga_nvme_release_region`) before `vfpga_dev_release` unpins the region's pages. On timeout it frees nothing: pages stay pinned and ranges allocated until a later release (`pr_err`). A HOST SSD stays claimed, with its queues, until `free_nvme_resources` (driver removal or shell reconfiguration).
+- Ranges are not cleared on release: the next region that gets the range can read the previous data, so isolation does not cover data at rest. The permission belongs to the vFPGA device and survives app reconfiguration, so a new app in the region inherits its range.
 - The simulator has the ports but no NVMe backend; the sim `cThread` asserts in these calls ([simulation.md](../simulation.md)).
 
 ## 7. UltraScale+ vs Versal
@@ -113,4 +115,4 @@ HOST builds on both: `cr_ctrl.tcl` of each architecture adds the three NVMe mast
 
 ## 8. Known issues
 
-[known_issues.md](../known_issues.md#nvme): NVME-01 (no wait for in-flight commands on revoke or unmap), NVME-02 (PL CQ router latch), NVME-03 (one `fpga_bar_base` for all SSDs), NVME-04 (link loss after setup).
+[known_issues.md](../known_issues.md#nvme): NVME-01 (no wait for in-flight commands on unmap or migration), NVME-02 (PL CQ router latch), NVME-03 (one `fpga_bar_base` for all SSDs), NVME-04 (link loss after setup).

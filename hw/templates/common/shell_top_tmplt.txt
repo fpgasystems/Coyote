@@ -487,7 +487,7 @@ module shell_top (
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
 
-{% if cnfg.en_mem %}
+{% if cnfg.en_pcie_mem %}
     // Card memory split (axi_main is on xclk)
     AXI4 s_axi_main_r ();
     AXI4 axi_main_ctrl ();
@@ -538,7 +538,7 @@ module shell_top (
         .axi_debug_hub(s_axi_debug_hub),
         {% endif %}
 
-{% if cnfg.en_mem %}
+{% if cnfg.en_pcie_mem %}
         .axi_main(axi_main_ctrl),
 {% else %}
         .axi_main(s_axi_main),
@@ -557,8 +557,8 @@ module shell_top (
     nvme_pl_design inst_nvme_pl_design (
         .aclk(aclk),
         .aresetn(aresetn),
-        .vclk({{ 'vclk' if cnfg.en_vclk else 'aclk' }}),
-        .vresetn({{ 'vresetn' if cnfg.en_vclk else 'aresetn' }}),
+        .vclk(vclk),
+        .vresetn(vresetn),
         .pcie_refclk_p(pl_nvme_refclk_p),
         .pcie_refclk_n(pl_nvme_refclk_n),
         .pcie_rxp(pl_nvme_rxp_in),
@@ -1116,7 +1116,7 @@ module shell_top (
     // ================-----------------------------------------------------------------
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
-{% if cnfg.en_mem %}
+{% if cnfg.en_pcie_mem %}
 
     // PCIe memory channels, before the NVMe PL channels
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_pcie_mem_chan [N_PCIE_MEM_CHAN] ();
@@ -1904,8 +1904,8 @@ module shell_top (
         .aresetn(aresetn),
         .aclk(aclk),
 {% if cnfg.en_nvme %}
-        .vresetn({{ 'vresetn' if cnfg.en_vclk else 'aresetn' }}),
-        .vclk({{ 'vclk' if cnfg.en_vclk else 'aclk' }}),
+        .vresetn(vresetn),
+        .vclk(vclk),
 {% endif %}
         .uresetn(uresetn),
         .uclk(uclk)

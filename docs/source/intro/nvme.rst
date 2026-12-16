@@ -25,6 +25,7 @@ Parameter                    Description
 ``NVME_ATTACH``              ``HOST`` (default, requires ``EN_STRM``) or ``PL`` (V80, requires ``EN_SHELL_PBLOCK = 0``).
 ``NVME_NUM_DEVICES``         Number of SSDs (default 1; ``HOST``: 1 to 16, ``PL``: 1).
 ``NVME_QUEUE_DEPTH``         I/O queue depth per SSD: 64 (default), 128 or 256.
+``EN_PCIE_MEM``              Card memory in the shell BAR (default 0; requires ``EN_MEM``). ``HOST`` reaches buffers in card memory only with it; ``PL`` does not need it.
 ``EN_VCLK`` / ``VCLK_F``     Separate NVMe clock domain (default 1) and its frequency in MHz (default 250); ``EN_VCLK = 0`` runs the NVMe logic on the shell clock (``ACLK_F``).
 ============================ ==========================================================================
 
@@ -32,6 +33,11 @@ Software
 -----------------------------
 
 A ``cThread`` claims an SSD and reserves an LBA range of it for its vFPGA with ``initNVMe(bdf, nsid, size)``, which returns the device ID used by the vFPGA.
-``closeNVMe(dev_id)`` releases the range, and ``isNVMeRegistered(bdf, nsid)`` checks whether an SSD is already claimed.
+``closeNVMe(dev_id)`` revokes the vFPGA's access, waits until the vFPGA has no NVMe commands in flight and releases the range.
+``isNVMeRegistered(bdf, nsid)`` checks whether an SSD is already claimed.
+The driver does the same for all ranges of a vFPGA when the last process closes it, before it unpins the vFPGA's buffers.
+
+LBA ranges are not cleared on release: the next vFPGA that gets a range can read the previous data, so isolation does not cover data at rest.
+A range belongs to the vFPGA, not to its application: after app reconfiguration, the new application in the vFPGA inherits it.
 
 NVMe is not supported in simulation. For a complete example, including tested build configurations, see *Example 14: NVMe SSD bandwidth*.

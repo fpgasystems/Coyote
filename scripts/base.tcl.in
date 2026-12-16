@@ -81,6 +81,7 @@ set cfg(ddr_size)               ${DDR_SIZE}
 set cfg(hbm_size)               ${HBM_SIZE}
 set cfg(mc_size)                ${MC_SIZE}
 set cfg(n_mem_chan)             ${N_MEM_CHAN}
+set cfg(en_pcie_mem)            ${EN_PCIE_MEM}
 set cfg(n_pcie_mem_chan)        ${N_PCIE_MEM_CHAN}
 set cfg(hbm_split)              ${HBM_SPLIT}
 set cfg(hbm_impl)               ${HBM_IMPL}

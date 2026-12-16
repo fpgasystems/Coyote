@@ -63,7 +63,7 @@ With `RAND_SPAN_REG` > 0, each command goes to a random chunk-aligned LBA within
 Claims an SSD for this vFPGA and reserves `size` bytes of its namespace (0: the whole namespace). It returns an `nvmeInitIoctl` with `dev_id`, `lba_size`, `nsze`, the reserved range (`lba_offset`, `lba_count`), `mdts` (bytes per command, 0 = no limit) and `queue_depth`. HOST: the driver claims only SSDs listed in its `nvme_allow` parameter. PL: `bdf` is ignored, and `nsid` 0 selects the namespace the FPGA set up (returned in `nsid`).
 
 ### `coyote::cThread::closeNVMe(dev_id)`
-Releases the range reserved by `initNVMe()`; a `dev_id` out of range throws. Ranges belong to the vFPGA, so any process using the vFPGA can release them. Commands in flight are not waited for: keep their buffers mapped until they complete. A HOST SSD stays claimed by the driver until the driver is unloaded or the shell is reconfigured.
+Releases the range reserved by `initNVMe()`; a `dev_id` out of range throws. Ranges belong to the vFPGA, so any process using the vFPGA can release them. It returns once the vFPGA has no NVMe commands in flight. A HOST SSD stays claimed by the driver until the driver is unloaded or the shell is reconfigured.
 
 ### `coyote::cThread::isNVMeRegistered(bdf, nsid)`
 Returns the `nvmeInitIoctl` of a `(BDF, NSID)` already claimed by this vFPGA (`result` 0), or `result` = `-ENOENT`.
@@ -99,7 +99,7 @@ For another SSD than the tested KIOXIA CD8P-R on the MCIO connector, set `NVME_P
 - With a PL-connected SSD, buffers must be 64-byte aligned, as `getMem` buffers are.
 - **WARNING:** The write benchmark overwrites the reserved LBA range, which starts at LBA 0 of the namespace for the first claim.
 - On the V80, a buffer has to fit in one card memory block, so `--buffer` must be at most 256 MB.
-- The software converts `TIMER_REG` cycles to time with a 4 ns period (`CLOCK_PERIOD_NS`), so it assumes a 250 MHz vFPGA clock. With another clock (`ACLK_F`, or `UCLK_F` with `EN_UCLK`), multiply the printed bandwidth by clock / 250 MHz, e.g. by 1.6 at 400 MHz.
+- Pass the vFPGA clock (`ACLK_F`, or `UCLK_F` with `EN_UCLK`) with `--clock-mhz` when it is not 250 MHz, e.g. `--clock-mhz 400` for the V80 builds above.
 - Many SSDs answer reads of never-written LBAs without a flash access. Write the range sequentially before a random read run.
 - NVMe is not supported in simulation.
 
@@ -117,6 +117,7 @@ For another SSD than the tested KIOXIA CD8P-R on the MCIO connector, set `NVME_P
 - `[--fpga-mem | -f]` Place the buffer in FPGA HBM; `--buffer` is then limited to 128 MB.
 - `[--mem-block | -m] <n>` Card memory block of the buffer (V80 only). Default: `-1` (chosen by the driver).
 - `[--verify | -V]` Data integrity check, one device at a time: write a pattern, clear the buffer, read it back and compare. Needs sequential LBAs and `--buffer` equal to `--total`.
+- `--clock-mhz <MHz>` vFPGA clock that `TIMER_REG` counts, for the bandwidth and IOPS. Default: `250`.
 
 ### Example invocations
 Single SSD, 4 KB chunks:

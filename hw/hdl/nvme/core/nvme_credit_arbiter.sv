@@ -33,8 +33,8 @@ import lynxTypes::*;
  * @brief   NVMe request arbiter (per-region credit, N_ID -> 1)
  *
  * Each region holds a credit, refilled by REFILL when none can send; a request
- * is granted only while its credit covers its length. Equalises granted bytes
- * (not request count) across regions.
+ * is granted only while its credit exceeds its length, and costs its length
+ * plus one. Equalises granted bytes (not request count) across regions.
  */
 module nvme_credit_arbiter #(
     parameter integer N_ID      = N_REGIONS,
@@ -70,10 +70,10 @@ for (genvar i = 0; i < N_ID; i++) begin : gen_io
     assign s_meta[i].ready = ready_snk[i];
 end
 
-// A region can send while its credit covers the head command length
+// A region can send while its credit exceeds the head command length
 always_comb begin
     for (int i = 0; i < N_ID; i++)
-        cred_ok[i] = valid_snk[i] && (cred[i] >= len_snk[i]);
+        cred_ok[i] = valid_snk[i] && (cred[i] > len_snk[i]);
 end
 
 assign any_cred  = |cred_ok;
@@ -123,7 +123,7 @@ always_ff @(posedge aclk) begin
             if (refill && valid_snk[i])
                 cred[i] <= cred[i] + REFILL;
             else if (grant_fire && (i == vfid))
-                cred[i] <= cred[i] - len_snk[i];
+                cred[i] <= cred[i] - len_snk[i] - 1'b1;
         end
     end
 end

@@ -60,6 +60,7 @@ module nvme_cnfg_slave (
     metaIntf.m                      m_update_tbl,
     metaIntf.m                      m_perm_update,
 
+    input  logic [N_REGIONS-1:0]    region_busy,
     output logic [63:0]             fpga_bar_base
     );
 
@@ -76,7 +77,7 @@ module nvme_cnfg_slave (
     // Register map (byte offsets: index * 8)
     //   --- Device info registers ---
     //   0x00  FPGA_BAR_BASE_REG
-    //   0x08  unused
+    //   0x08  REGION_BUSY       (read-only: bit r = region r has NVMe commands in flight)
     //   0x10  DEV_ID
     //   0x18  NSID
     //   0x20  LBAF
@@ -100,6 +101,7 @@ module nvme_cnfg_slave (
     //   0x88  PL_MDTS_CAP       (bits[7:0]=MDTS, bits[11:8]=CAP.MPSMIN)
 `endif
     localparam int unsigned FPGA_BAR_BASE_REG   = 0;
+    localparam int unsigned REGION_BUSY         = 1;
     localparam int unsigned DEV_ID              = 2;
     localparam int unsigned NSID                = 3;
     localparam int unsigned LBAF                = 4;
@@ -173,6 +175,8 @@ module nvme_cnfg_slave (
             if (m_perm_update.valid && m_perm_update.ready) begin
                 m_perm_update.valid <= 1'b0;
             end
+
+            ctrl_reg[REGION_BUSY] <= AXIL_DATA_BITS'(region_busy);
 
             if (ctrl_reg_wren) begin
                 case (axi_awaddr[ADDR_LSB+:ADDR_MSB])
@@ -398,35 +402,5 @@ module nvme_cnfg_slave (
             end
         end
     end
-
-    // ILA Debug
-// `define EN_ILA_NVME_CNFG_SLAVE
-`ifdef EN_ILA_NVME_CNFG_SLAVE
-    ila_nvme_cnfg_slave inst_ila_nvme_cnfg_slave (
-        .clk    (aclk),
-        // AXI write channel
-        .probe0 (s_nvme_cnfg.awvalid),                  // 1
-        .probe1 (s_nvme_cnfg.awready),                  // 1
-        .probe2 (s_nvme_cnfg.awaddr),                   // AXIL_ADDR_BITS
-        .probe3 (s_nvme_cnfg.wvalid),                   // 1
-        .probe4 (s_nvme_cnfg.wready),                   // 1
-        .probe5 (s_nvme_cnfg.wdata[31:0]),              // 32
-        // AXI read channel
-        .probe6 (s_nvme_cnfg.arvalid),                  // 1
-        .probe7 (s_nvme_cnfg.arready),                  // 1
-        // m_update_tbl
-        .probe8 (m_update_tbl.valid),                   // 1
-        .probe9 (m_update_tbl.ready),                   // 1
-        .probe10(m_update_tbl.data.dev_id),             // N_NVME_BITS (4)
-        // m_perm_update
-        .probe11(m_perm_update.valid),                  // 1
-        .probe12(m_perm_update.ready),                  // 1
-        .probe13(m_perm_update.data.region_id),         // N_REGIONS_BITS
-        .probe14(m_perm_update.data.dev_id),            // N_NVME_BITS (4)
-        // Internal
-        .probe15(ctrl_reg_wren),                        // 1
-        .probe16(fpga_bar_base)                         // 64
-    );
-`endif
 
 endmodule

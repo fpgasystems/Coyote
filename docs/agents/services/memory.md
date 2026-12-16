@@ -33,10 +33,10 @@
 - The vFPGA never sees addresses on these buses directly: user logic uses `axis_card_{recv,send}[i]` streams; vFPGA requests carry **virtual** addresses, the MMU translates them to **card physical addresses** (TLB entry with `host=0`), and a CDMA turns `{paddr, len}` into AXI bursts.
 - Memory is only instantiated when `EN_MEM=1` **or** a network stack is on (RDMA/TCP need buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
   - `AV_DDR` (u200/u250) -> `EN_DCARD=1, EN_HCARD=0`; `AV_HBM` (u55c/u280/v80) -> `EN_HCARD=1`. u280 therefore **always uses HBM**; its DDR path in `cr_ddr.tcl` is dormant unless `DDR_DEV`/`HBM_DEV` lists in CMake are edited.
-- With `EN_MEM`, the lower half of the shell BAR (BAR2) maps all card memory linearly (offset `x` = card address `MEM_OFFSET + x`), see [../shell/shell_top.md](../shell/shell_top.md) (section 2.2).
+- With `EN_PCIE_MEM` (requires `EN_MEM`), the lower half of the shell BAR (BAR2) maps all card memory linearly (offset `x` = card address `MEM_OFFSET + x`), see [../shell/shell_top.md](../shell/shell_top.md) (section 2.2).
 
 ## 2. Memory channel numbering (important)
-`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 + N_PCIE_MEM_CHAN : 0) + NVME_PL_MEM_CHAN` (CMake `N_MEM_CHAN`; `NVME_PL_MEM_CHAN` is 0 without NVMe PL card memory), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
+`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0) + N_PCIE_MEM_CHAN + NVME_PL_MEM_CHAN` (CMake `N_MEM_CHAN`; `N_PCIE_MEM_CHAN` is 0 without `EN_PCIE_MEM`, `NVME_PL_MEM_CHAN` 0 without NVMe PL card memory; at most `MAX_MEM_CHAN`, [build_top.md](../build/build_top.md#43-validation-rules-all-fatal_error-unless-noted)), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
 
 | `axi_mem[]` index | Owner | Source |
 |---|---|---|

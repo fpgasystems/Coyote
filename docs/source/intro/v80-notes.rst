@@ -123,6 +123,8 @@ The configuration can be changed by setting the `PCIE_GEN` variable in CMake for
     set(PCIE_GEN 4) # for PCIe Gen 4x16
     set(PCIE_GEN 5) # for PCIe Gen 5x8
 
+.. important:: The shell BAR (PCIe BAR4) is 64 GB in every V80 bitstream. The host needs above-4G decoding and a PCIe bridge window large enough for this BAR, also after the rescan that follows programming; otherwise the BAR stays unassigned and the driver does not probe.
+
 
 .. note::  The V80 can be configured to include two QDMAs, with a theoretical bandwidth of 64 GBps. While tested, this feature is not fully supported in Coyote yet. It will be added in a future pull request.
 

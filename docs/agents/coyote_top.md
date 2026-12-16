@@ -20,7 +20,7 @@ Host: application (C++ / pyCoyote)
   libcoyote (sw/): cThread, cRcnfg, cService/cFunc, cConn, cBench
     | ioctl + mmap: /dev/coyote_fpga_<d>_v<vfid>, /dev/coyote_fpga_<d>_reconfig
   coyote_driver.ko (driver/)
-    | PCIe: BAR0 static cnfg | BAR1 XDMA/QDMA core | BAR2 shell (axi_main: card memory + shell registers)
+    | PCIe: BAR0 static cnfg | BAR1 XDMA/QDMA core | BAR2 shell (axi_main: card memory (EN_PCIE_MEM) + shell registers)
 FPGA
   STATIC LAYER (fixed, routed+locked checkpoint)
     XDMA (US+) | CIPS/CPM-QDMA + NoC (Versal), DMA wrappers, static_slave,
@@ -88,7 +88,7 @@ Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ul
 |---|---|
 | Flow | `FDEV_NAME`, `BUILD_STATIC` / `BUILD_SHELL` (default) / `BUILD_APP` |
 | Regions / PR | `N_REGIONS` (≤15), `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `EN_SHELL_PBLOCK` |
-| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP` (broken), `EN_SNIFFER` (needs `EN_RDMA`), `EN_HOST_NETWORKING`, `EN_NET_0/1` (QSFP, one at a time; V80: `EN_NET_0` only) |
+| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_PCIE_MEM` (card memory in the shell BAR), `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP` (broken), `EN_SNIFFER` (needs `EN_RDMA`), `EN_HOST_NETWORKING`, `EN_NET_0/1` (QSFP, one at a time; V80: `EN_NET_0` only) |
 | Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `EN_VCLK`/`VCLK_F` (NVMe), `SCLK_F`/`PCIE_GEN` (Versal) |
 | Storage | `EN_NVME`, `NVME_ATTACH` (`HOST`/`PL`), `NVME_QUEUE_DEPTH`, `NVME_NUM_DEVICES`, `NVME_PL_*` ([services/nvme.md](services/nvme.md#2-configuration-cmake)) |
 | Features | `EN_AVX`, `EN_WB`, `EN_STATS`, `HBM_SPLIT` (US+), `HBM_IMPL` (Versal), `TLBS_*`/`TLBL_*` (TLB sizes) |

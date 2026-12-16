@@ -207,29 +207,4 @@ module nvme_prp_dispatch (
         end
     end
 
-    // ILA Debug
-// `define EN_ILA_NVME_PRP_DISPATCH
-`ifdef EN_ILA_NVME_PRP_DISPATCH
-    ila_nvme_prp_dispatch inst_ila_nvme_prp_dispatch (
-        .clk    (aclk),
-        .probe0 (s_nvme_cmd_parsed.valid),                  // 1
-        .probe1 (s_nvme_cmd_parsed.ready),                  // 1
-        .probe2 (s_nvme_info_rsp.valid),                // 1
-        .probe3 (s_nvme_info_rsp.ready),                // 1
-        .probe4 (s_nvme_info_rsp.data.error),           // 16
-        .probe5 (s_nvme_info_rsp.data.lba_offset),      // 64
-        .probe6 (m_nvme_cmd_dispatched.valid && (m_cmd_error != 0)), // rejected command VALID
-        .probe7 (m_nvme_cmd_dispatched.ready),          // command READY (1)
-        .probe8 (m_cmd_error),                         // local lookup error (16)
-        .probe9 (m_nvme_prp_req.valid),                 // 1
-        .probe10(m_nvme_prp_req.ready),                 // 1
-        .probe11(m_nvme_cmd_dispatched.valid),                  // 1
-        .probe12(m_nvme_cmd_dispatched.ready),                  // 1
-        .probe13(m_nvme_cmd_dispatched.data.slba),              // 64
-        .probe14(state_C),                              // 3
-        .probe15(prp_fired_C),                          // 1
-        .probe16(cmd_fired_C)                           // 1
-    );
-`endif
-
 endmodule

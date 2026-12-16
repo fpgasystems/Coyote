@@ -104,7 +104,7 @@ module nvme_pl_axi4_ram_slave #(
     output logic [DATA_WIDTH-1:0]     ram_wdata,
     input  wire [DATA_WIDTH-1:0]      ram_rdata,
 
-    // Compact ILA probes.
+    // Debug status.
     output wire [3:0]                 state_dbg,
     output logic [ADDR_WIDTH-1:0]     last_axi_addr,
     output logic [1:0]                last_axi_resp,

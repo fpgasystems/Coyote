@@ -309,12 +309,20 @@ design_ctrl inst_design_ctrl (
     .nresetn(nresetn),
     .uclk(uclk),
     .uresetn(uresetn),
+{% if cnfg.en_vclk %}
     .vclk(vclk),
     .vresetn(vresetn),
+{% endif %}
     .lckresetn(lckresetn),
     .sys_reset(sys_reset)
 );
 
+{% if not cnfg.en_vclk %}
+// Without EN_VCLK, vclk is aclk
+assign vclk    = aclk;
+assign vresetn = aresetn;
+
+{% endif %}
 {% if cnfg.nvme_attach_host %}
 // NVMe BRAM masters: no ID or REGION
 assign axi_nvme_prp.arid     = '0;

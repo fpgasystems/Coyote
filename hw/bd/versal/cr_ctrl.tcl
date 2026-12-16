@@ -229,17 +229,19 @@ proc cr_bd_design_ctrl { parentCell } {
   ] \$uclk"
   eval $cmd
 
-  # NVMe reset
-  set vresetn [ create_bd_port -dir O -type rst vresetn ]
+  if {$cnfg(en_vclk) eq 1} {
+    # NVMe reset
+    set vresetn [ create_bd_port -dir O -type rst vresetn ]
 
-  # NVMe clock
-  set cmd "set vclk \[ create_bd_port -dir O -type clk vclk ]
-            set_property -dict \[ list \
-            CONFIG.ASSOCIATED_RESET {vresetn} \
-  ] \$vclk"
-  eval $cmd
-  if {$cnfg(nvme_attach_host) eq 1 && $cnfg(en_vclk) eq 1} {
-    set_property CONFIG.ASSOCIATED_BUSIF {axi_nvme_prp:axi_nvme_sq:axi_nvme_cq} $vclk
+    # NVMe clock
+    set cmd "set vclk \[ create_bd_port -dir O -type clk vclk ]
+              set_property -dict \[ list \
+              CONFIG.ASSOCIATED_RESET {vresetn} \
+    ] \$vclk"
+    eval $cmd
+    if {$cnfg(nvme_attach_host) eq 1} {
+      set_property CONFIG.ASSOCIATED_BUSIF {axi_nvme_prp:axi_nvme_sq:axi_nvme_cq} $vclk
+    }
   }
 
   # Locked and reset
@@ -290,7 +292,8 @@ proc cr_bd_design_ctrl { parentCell } {
 
   # Clocking wizard (only when clock domains differ): aclk (unless on xclk), nclk, uclk, vclk
   if {!$use_single_clk} {
-    set wiz_f [list $cnfg(nclk_f) $cnfg(uclk_f) $cnfg(vclk_f)]
+    set wiz_f [list $cnfg(nclk_f) $cnfg(uclk_f)]
+    if {$cnfg(en_vclk) eq 1} { lappend wiz_f $cnfg(vclk_f) }
     if {$aclk_wiz} { set wiz_f [linsert $wiz_f 0 $cnfg(aclk_f)] }
     create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
     set cmd "set_property -dict \[list \
@@ -310,7 +313,9 @@ proc cr_bd_design_ctrl { parentCell } {
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_a
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_n
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
-  create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_v
+  if {$cnfg(en_vclk) eq 1} {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_v
+  }
 
   # Debug Hub IP
   if {$cnfg(en_pr) eq 0} {
@@ -366,22 +371,20 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   if {$use_single_clk} {
-    # xclk driven straight to aclk, nclk, uclk, vclk — no clock wizard needed
+    # xclk driven straight to aclk, nclk, uclk — no clock wizard needed
     connect_bd_net [get_bd_ports xclk] [get_bd_ports aclk]
     connect_bd_net [get_bd_ports xclk] [get_bd_ports nclk]
     connect_bd_net [get_bd_ports xclk] [get_bd_ports uclk]
-    connect_bd_net [get_bd_ports xclk] [get_bd_ports vclk]
     connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_a/slowest_sync_clk]
     connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_n/slowest_sync_clk]
     connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_u/slowest_sync_clk]
-    connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_v/slowest_sync_clk]
 
     # lckresetn tied high (always locked, no MMCM)
     create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 const_locked
     set_property -dict [list CONFIG.CONST_VAL {1} CONFIG.CONST_WIDTH {1}] [get_bd_cells const_locked]
     connect_bd_net [get_bd_pins const_locked/dout] [get_bd_ports lckresetn]
   } else {
-    # Clock wizard generates nclk, uclk, vclk and aclk (unless on xclk) from xclk
+    # Clock wizard generates nclk, uclk and aclk (unless on xclk) from xclk
     connect_bd_net [get_bd_ports xclk] [get_bd_pins clk_wiz_0/clk_in1]
     connect_bd_net [get_bd_ports sys_reset] [get_bd_pins clk_wiz_0/reset]
     connect_bd_net [get_bd_ports lckresetn] [get_bd_pins clk_wiz_0/locked]
@@ -389,22 +392,27 @@ proc cr_bd_design_ctrl { parentCell } {
     if {$aclk_wiz} { connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_0/aclk1] }
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {1 + $aclk_wiz}]] [get_bd_ports nclk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {2 + $aclk_wiz}]] [get_bd_ports uclk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {3 + $aclk_wiz}]] [get_bd_ports vclk]
-    if {$vclk_pin} { connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {3 + $aclk_wiz}]] [get_bd_pins axi_interconnect_0/aclk[expr {1 + $aclk_wiz}]] }
     connect_bd_net [eval $aclk_src] [get_bd_pins proc_sys_reset_a/slowest_sync_clk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {1 + $aclk_wiz}]] [get_bd_pins proc_sys_reset_n/slowest_sync_clk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {2 + $aclk_wiz}]] [get_bd_pins proc_sys_reset_u/slowest_sync_clk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {3 + $aclk_wiz}]] [get_bd_pins proc_sys_reset_v/slowest_sync_clk]
+  }
+
+  # NVMe clock: xclk with a single clock, otherwise the wizard output after uclk
+  if {$cnfg(en_vclk) eq 1} {
+    set vclk_src [expr {$use_single_clk ? "get_bd_ports xclk" : "get_bd_pins clk_wiz_0/clk_out[expr {3 + $aclk_wiz}]"}]
+    connect_bd_net [eval $vclk_src] [get_bd_ports vclk]
+    if {$vclk_pin} { connect_bd_net [eval $vclk_src] [get_bd_pins axi_interconnect_0/aclk[expr {1 + $aclk_wiz}]] }
+    connect_bd_net [eval $vclk_src] [get_bd_pins proc_sys_reset_v/slowest_sync_clk]
+    connect_bd_net [get_bd_ports vresetn] [get_bd_pins proc_sys_reset_v/peripheral_aresetn]
+    connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_v/ext_reset_in]
   }
 
   connect_bd_net [get_bd_ports aresetn] [get_bd_pins proc_sys_reset_a/peripheral_aresetn]
   connect_bd_net [get_bd_ports nresetn] [get_bd_pins proc_sys_reset_n/peripheral_aresetn]
   connect_bd_net [get_bd_ports uresetn] [get_bd_pins proc_sys_reset_u/peripheral_aresetn]
-  connect_bd_net [get_bd_ports vresetn] [get_bd_pins proc_sys_reset_v/peripheral_aresetn]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_a/ext_reset_in]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_n/ext_reset_in]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_u/ext_reset_in]
-  connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_v/ext_reset_in]
   
 ########################################################################################################
 # Create address segments

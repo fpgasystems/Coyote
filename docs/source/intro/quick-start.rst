@@ -27,6 +27,8 @@ Coyote system requirements:
     
     * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards. We extensively tested P2P functionality on AMD Instinct MI100 and MI210.
 
+    * **Host PCIe**: The shell BAR (PCIe BAR4) is 32 GB on UltraScale+ and 64 GB on the V80 in every bitstream. The host needs above-4G decoding and a PCIe bridge window large enough for this BAR, also after the rescan that follows programming; otherwise the BAR stays unassigned and the driver does not probe.
+
 
 .. note:: V80-specific details can be found on the page :ref:`v80-notes`.
 

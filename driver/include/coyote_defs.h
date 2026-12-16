@@ -671,7 +671,7 @@ struct vfpga_cnfg_regs {
  */
 struct nvme_fpga_cnfg_regs {
     uint64_t fpga_bar_base;         // 0x00
-    uint64_t reserved_0;            // 0x08
+    uint64_t region_busy;           // 0x08 - read-only: bit r = region r has NVMe commands in flight
     uint64_t dev_id;                // 0x10
     uint64_t nsid;                  // 0x18
     uint64_t lbaf;                  // 0x20
@@ -1244,8 +1244,7 @@ struct reconfig_dev {
  * Input fields: bdf, nsid, size (requested byte range in the namespace).
  * PL-connected NVMe supports one SSD: bdf is ignored and nsid 0 selects the
  * namespace the FPGA set up (first active); the driver returns it in nsid.
- * Output fields: result, dev_id, lba_size, nsze, lba_offset, lba_count, doorbell addresses (0 for PL),
- * mdts, queue_depth
+ * Output fields: result, dev_id, lba_size, nsze, lba_offset, lba_count, mdts, queue_depth
  * IOCTL_NVME_IS_REGISTERED: result = -ENOENT if not registered
  */
 struct nvme_init_ioctl {
@@ -1261,8 +1260,6 @@ struct nvme_init_ioctl {
     uint64_t nsze;
     uint64_t lba_offset;
     uint64_t lba_count;
-    uint64_t sq_doorbell_addr;
-    uint64_t cq_doorbell_addr;
     uint32_t mdts;
     uint32_t queue_depth;
 } __packed;

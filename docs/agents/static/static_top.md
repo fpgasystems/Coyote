@@ -127,7 +127,7 @@ Driver maps the first three **non-empty** PCI BARs (`map_bars`, `CYT_BARS=3`) to
 |---|---|---|---|---|
 | 0 | `BAR_STAT_CONFIG` | BAR with AXI4-Lite master (1 MB `axi_cnfg`) | PCI BAR0 (1 MB, `PCIEBAR2AXIBAR` -> `0x201_0000_0000`) | `static_slave` registers; only first 32 KB mapped by driver (`FPGA_STAT_CNFG_SIZE`) |
 | 1 | `BAR_DMA_CONFIG` | XDMA register BAR (engines @`0x0`/`0x1000`+ch*0x100, SGDMA +0x4000, IRQ block @`0x2000`) | PCI BAR2 (QDMA registers: context regs `0x804..`, `0x844`, MM ctrl `0x1204`, etc.) | DMA IP control (driver only) |
-| 2 | `BAR_SHELL_CONFIG` | XDMA AXI bypass BAR (32 GB `axi_main`) | PCI BAR4 (64 GB, -> `0x210_0000_0000`) | Lower half: card memory (`EN_MEM`). Upper half: shell registers (`shell_slave`, per-vFPGA `cnfg_slave`, TLBs, user regs); see [../shell/shell_top.md](../shell/shell_top.md). Driver maps first 32 KB of the upper half as `shell_cnfg`; vFPGA windows are mapped separately via `mmap` |
+| 2 | `BAR_SHELL_CONFIG` | XDMA AXI bypass BAR (32 GB `axi_main`) | PCI BAR4 (64 GB, -> `0x210_0000_0000`) | Lower half: card memory (`EN_PCIE_MEM`). Upper half: shell registers (`shell_slave`, per-vFPGA `cnfg_slave`, TLBs, user regs); see [../shell/shell_top.md](../shell/shell_top.md). Driver maps first 32 KB of the upper half as `shell_cnfg`; vFPGA windows are mapped separately via `mmap` |
 
 Notes:
 - `axi_main` is a 64-bit AXI address bus; `static_top` keeps only `AXI_BPSS_BAR_BITS = BAR_MEM_BITS + 1` low bits and zeroes the rest; it inverts bit `BAR_MEM_BITS`, so the shell sees its registers at 0 and card memory at `BAR_MEM_BASE` (`lynx_pkg`). On Versal the address (`0x210_0000_0000`) upper bits are routing-only and are discarded.

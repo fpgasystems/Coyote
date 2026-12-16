@@ -102,7 +102,10 @@ set(HBM_SPLIT 0 CACHE STRING "Concatenate HBM ports to achieve higher throughput
 # See hw/bd/versal/cr_hbm.tcl for more details
 set(HBM_IMPL "unified" CACHE STRING "HBM implementation on Versal devices, available: unified or block")
 
-# Memory channels of the card memory path of the shell BAR; more than one needs memory striping
+# Card memory in the shell BAR (requires EN_MEM)
+set(EN_PCIE_MEM 0 CACHE STRING "Card memory in the shell BAR")
+
+# Memory channels of the card memory path of the shell BAR (EN_PCIE_MEM); more than one needs memory striping
 set(N_PCIE_MEM_CHAN 1 CACHE STRING "Memory channels given to host-PCIe traffic (shell BAR)")
 set_property(CACHE N_PCIE_MEM_CHAN PROPERTY STRINGS 1 2 4 8)
 
@@ -805,7 +808,10 @@ macro(validation_checks_hw)
         endif()
 
         # Card memory path of the shell BAR
-        if(EN_MEM)
+        if(EN_PCIE_MEM)
+            if(NOT EN_MEM)
+                message(FATAL_ERROR "EN_PCIE_MEM requires EN_MEM=1.")
+            endif()
             if(NOT N_PCIE_MEM_CHAN MATCHES "^(1|2|4|8)$")
                 message(FATAL_ERROR "N_PCIE_MEM_CHAN must be 1, 2, 4 or 8")
             endif()
@@ -950,7 +956,7 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "NVME_ATTACH=HOST requires EN_STRM=1: the SSD doorbells are written through the host DMA.")
             endif()
             # Card memory through the shell BAR
-            set(NVME_EN_CARD_MEM ${EN_MEM})
+            set(NVME_EN_CARD_MEM ${EN_PCIE_MEM})
             # The V80 control SmartConnect has at most 16 masters (see hw/bd/versal/cr_ctrl.tcl)
             if(FPGA_ARCH STREQUAL "versal")
                 if(EN_AVX)
@@ -1009,6 +1015,26 @@ macro(validation_checks_hw)
     # NVME_PL_MEM_CHAN is 0 without NVMe PL card memory
     if(NOT (NVME_ATTACH_PL AND NVME_EN_CARD_MEM))
         set(NVME_PL_MEM_CHAN 0)
+    endif()
+
+    # Memory channels: at most the ports of the memory design
+    if((BUILD_SHELL OR BUILD_STATIC) AND EN_CARD)
+        if(FPGA_ARCH STREQUAL "versal")
+            # 64 HBM NMUs (cr_hbm.tcl) and the PL NoC port
+            set(MAX_MEM_CHAN 65)
+        elseif(EN_DCARD)
+            # Slave ports of the axi_interconnect (cr_ddr.tcl)
+            set(MAX_MEM_CHAN 16)
+        elseif(HBM_SPLIT)
+            # Half of the HBM ports (cr_hbm_split.tcl)
+            set(MAX_MEM_CHAN 16)
+        else()
+            # HBM ports (cr_hbm.tcl)
+            set(MAX_MEM_CHAN 32)
+        endif()
+        if(N_MEM_CHAN GREATER MAX_MEM_CHAN)
+            message(FATAL_ERROR "${N_MEM_CHAN} memory channels, more than the ${MAX_MEM_CHAN} ports of the memory design: use fewer regions or memory streams.")
+        endif()
     endif()
 
     # The NVMe core runs on vclk with EN_NVME and EN_VCLK, whatever the frequencies

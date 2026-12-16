@@ -958,6 +958,7 @@ package lynxTypes;
     typedef enum logic [15:0] {
         NVME_NO_ERROR               = 16'h0000,
         NVME_NO_DEVICE              = 16'h0001,
+        NVME_PRP_FAULT              = 16'h0003,
         NVME_PERMISSION_DENIED      = 16'h0006
     } nvme_error_t;
 

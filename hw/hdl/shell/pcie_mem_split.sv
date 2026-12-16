@@ -34,6 +34,7 @@ import lynxTypes::*;
  * Card memory half of axi_main (from BAR_MEM_BASE) to m_axi_mem (as card memory addresses), the rest
  * to m_axi_ctrl. Responses return in request order. A control write waits in a queue until every
  * memory write accepted before it has its response; memory writes accepted after it may pass it.
+ * A control read waits while a control write is arriving, parked or without its response, so it cannot pass it.
  */
 module pcie_mem_split #(
     parameter integer N_OUTSTANDING = 64,
@@ -66,8 +67,6 @@ logic                       ar_fire, r_done;
 logic [AXI_ID_BITS-1:0]     rd_ctrl_id;
 logic [PTR_BITS:0]          rd_ctrl_cnt;
 logic                       ar_ctrl_ok;
-
-assign ar_ctrl_ok = (rd_ctrl_cnt == 0) || (rd_ctrl_id == s_axi.arid);
 
 assign rd_full     = (rd_cnt == N_OUTSTANDING);
 assign rd_empty    = (rd_cnt == 0);
@@ -238,6 +237,7 @@ queue_stream_lutram #(
     .data_src(cw_out)
 );
 
+assign ar_ctrl_ok = ((rd_ctrl_cnt == 0) || (rd_ctrl_id == s_axi.arid)) && !pk_valid && !(s_axi.awvalid && !aw_mem) && (wr_ctrl_cnt == 0);
 assign aw_ctrl_ok = ((wr_ctrl_cnt == 0) || (wr_ctrl_id == pk_out.id)) && (pk_out.tag == mem_done);
 
 assign aw_full    = (w_cnt == N_OUTSTANDING) || (b_cnt == N_OUTSTANDING);

@@ -133,7 +133,7 @@ module nvme_sqe_builder (
                     prp_rsp_N = s_nvme_prp_rsp.data;
                     state_N   = s_prp_fault ? ST_SEND_RSP : ST_SEND_CMD_S2;
                     if (s_prp_fault) begin
-                        error_N = 16'h0003;
+                        error_N = NVME_PRP_FAULT;
                         abort_N = 1'b1;
                     end
                 end
@@ -196,26 +196,5 @@ module nvme_sqe_builder (
             abort_C   <= abort_N;
         end
     end
-
-    // ILA Debug
-// `define EN_ILA_NVME_SQE_BUILDER
-`ifdef EN_ILA_NVME_SQE_BUILDER
-    ila_nvme_sqe_builder inst_ila_nvme_sqe_builder (
-        .clk    (aclk),
-        .probe0 (s_nvme_cmd_dispatched.valid),                  // 1
-        .probe1 (s_nvme_cmd_dispatched.ready),                  // 1
-        .probe2 (s_nvme_prp_rsp.valid),                 // 1
-        .probe3 (s_nvme_prp_rsp.ready),                 // 1
-        .probe4 (m_nvme_cmd_sqe.valid),                  // 1
-        .probe5 (m_nvme_cmd_sqe.ready),                  // 1
-        .probe6 (m_nvme_cmd_sqe.data.dev_id),            // N_NVME_BITS (4)
-        .probe7 (m_nvme_cmd_sqe.data.slba),              // 64
-        .probe8 (m_nvme_cmd_sqe.data.nlba),              // 16
-        .probe9 (m_sq_db_req.valid),                    // 1
-        .probe10(m_sq_db_req.ready),                    // 1
-        .probe11(64'(m_sq_db_req.data.dev_id)),         // 64
-        .probe12(state_C)                               // 3
-    );
-`endif
 
 endmodule

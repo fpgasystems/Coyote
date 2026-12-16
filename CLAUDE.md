@@ -49,7 +49,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - Networking on Versal (V80) uses the DCMAC (200G) on QSFP 0 only (`EN_NET_1` is a CMake fatal error), needs Vivado ≥ 2025.1 and has no RDMA retransmission (NET-20). The sniffer and host networking need `EN_RDMA` or `EN_TCP` (NET-07).
 - Host networking (`EN_HOST_NETWORKING`) is hard-wired to vFPGA 0; with `EN_TCP` all IPv4 TCP goes to the TOE, not to the host (NET-21).
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.
-- The shell BAR (BAR2, `axi_main`) holds card memory in its lower half and the shell registers in its upper half; the static layer inverts bit `BAR_MEM_BITS` (`lynx_pkg`), so the shell sees its registers at 0.
+- The shell BAR (BAR2, `axi_main`) holds card memory (with `EN_PCIE_MEM`) in its lower half and the shell registers in its upper half; the static layer inverts bit `BAR_MEM_BITS` (`lynx_pkg`), so the shell sees its registers at 0.
 - In the app flow (`BUILD_APP`), shell parameters from `export.cmake` override any `-D` you pass.
 - `N_REGIONS` ≤ 15: MSI-X vector 15 is reserved for reconfiguration.
 - An SW build without `EN_AVX` hangs on an AVX shell. An `EN_AVX` SW build adapts at runtime.

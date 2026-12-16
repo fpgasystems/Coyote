@@ -350,42 +350,4 @@ module nvme_info_table #(
         end
     end
 
-    // ILA Debug
-// `define EN_ILA_NVME_INFO_TABLE
-`ifdef EN_ILA_NVME_INFO_TABLE
-    ila_nvme_info_table inst_ila_nvme_info_table (
-        .clk    (aclk),
-        // s_tbl_req
-        .probe0 (s_tbl_req.valid),                      // 1
-        .probe1 (s_tbl_req.ready),                      // 1
-        .probe2 (s_tbl_req.data.dev_id),                // N_NVME_BITS (4)
-        .probe3 (s_tbl_req.data.region_id),             // N_REGIONS_BITS
-        .probe4 (s_tbl_req.data.naddr),                 // ADDR_BITS (48)
-        .probe5 (s_tbl_req.data.len),                   // LEN_BITS (28)
-        // m_tbl_rsp
-        .probe6 (m_tbl_rsp.valid),                      // 1
-        .probe7 (m_tbl_rsp.ready),                      // 1
-        .probe8 (m_tbl_rsp.data.error),                 // 16
-        .probe9 (m_tbl_rsp.data.lba_offset),            // 64
-        .probe10(m_tbl_rsp.data.sq_tail),               // NVME_QUEUE_BITS (6)
-        // Completion/SQ consumption, independent of CQ acknowledgement
-        .probe11(cpl_valid),                            // 1
-        .probe12(candidate_valid_C),                    // 1
-        .probe13(cpl_dev),                              // N_NVME_BITS (4)
-        .probe14(cpl_sq_head[NVME_QUEUE_BITS-1:0]),      // NVME_QUEUE_BITS (6)
-        // s_update_tbl
-        .probe15(s_update_tbl.valid),                   // 1
-        .probe16(s_update_tbl.ready),                   // 1
-        .probe17(s_update_tbl.data.dev_id),             // N_NVME_BITS (4)
-        // s_perm_update
-        .probe18(s_perm_update.valid),                  // 1
-        .probe19(s_perm_update.ready),                  // 1
-        .probe20(s_perm_update.data.region_id),         // N_REGIONS_BITS
-        .probe21(s_perm_update.data.dev_id),            // N_NVME_BITS (4)
-        // Internal
-        .probe22(rsp_free),                             // 1
-        .probe23(rsp_valid_C)                           // 1
-    );
-`endif
-
 endmodule

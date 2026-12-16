@@ -24,9 +24,6 @@
 # SOFTWARE.
 ######################################################################################
 
-# Set to 1 to add an ILA on the QDMA bridge master (SSD-initiated traffic).
-set ::plnvme_ila 0
-
 # 64-bit value of a [63:0] module-reference parameter
 proc plnvme_hex64 { value } {
   return [format 0x%016llX $value]
@@ -601,9 +598,6 @@ proc cr_bd_design_plnvme { parentCell } {
     xilinx.com:ip:pcie_phy_versal:1.1 \
     xilinx.com:ip:util_ds_buf:2.2 \
     xilinx.com:ip:gtwiz_versal:1.0]
-  if {$::plnvme_ila} {
-    lappend list_check_ips xilinx.com:ip:axis_ila:1.3
-  }
 
   set list_ips_missing ""
   foreach ip_vlnv $list_check_ips {
@@ -964,20 +958,6 @@ proc cr_bd_design_plnvme { parentCell } {
   connect_bd_net -net versal_cips_0_pl0_ref_clk [get_bd_ports aclk] [get_bd_pins smartconnect_3/aclk1]
   connect_bd_net [get_bd_ports vclk] [get_bd_pins smartconnect_0/aclk] [get_bd_pins smartconnect_3/aclk2] [get_bd_pins smartconnect_cq/aclk1]
   connect_bd_net [get_bd_ports vresetn] [get_bd_pins smartconnect_0/aresetn]
-
-  # Monitor SSD-initiated transactions at the QDMA bridge master, before the
-  # CQ router and SmartConnect decode them.
-  if {$::plnvme_ila} {
-    set axis_ila_bridge [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_ila:1.3 axis_ila_bridge ]
-    set_property -dict [list \
-      CONFIG.C_DATA_DEPTH {4096} \
-      CONFIG.C_MON_TYPE {Interface_Monitor} \
-      CONFIG.C_SLOT_0_INTF_TYPE {xilinx.com:interface:aximm_rtl:1.0} \
-    ] $axis_ila_bridge
-    connect_bd_intf_net -intf_net [get_bd_intf_nets qdma_0_M_AXI_BRIDGE] [get_bd_intf_pins qdma_0/M_AXI_BRIDGE] [get_bd_intf_pins axis_ila_bridge/SLOT_0_AXI]
-    connect_bd_net -net [get_bd_nets qdma_0_axi_aclk] [get_bd_pins axis_ila_bridge/clk]
-    connect_bd_net -net [get_bd_nets qdma_0_axi_aresetn] [get_bd_pins axis_ila_bridge/resetn]
-  }
 
   # Create address segments
   # Caution: these windows repeat the PL NVMe address map in lynx_pkg (NVME_PL_*),

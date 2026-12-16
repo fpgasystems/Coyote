@@ -171,8 +171,7 @@ module nvme_pl_setup_fsm #(
     localparam integer CQ_LIMIT =
         (CQ_TIMEOUT_POLLS < 1) ? 1 : CQ_TIMEOUT_POLLS;
 
-    // Error codes are stable so an ILA capture can be decoded without an HDL
-    // waveform database.
+    // Stable error codes, reported in PL_STATUS (nvme_cnfg_slave).
     localparam logic [7:0] ERR_NONE              = 8'h00;
     localparam logic [7:0] ERR_ENUM_LOST         = 8'h01;
     localparam logic [7:0] ERR_MMIO_AXI          = 8'h10;
@@ -201,7 +200,7 @@ module nvme_pl_setup_fsm #(
     } command_t;
 
     // Explicit encodings reserve groups for controller setup and Admin queue
-    // execution, making ILA traces easy to scan.
+    // execution.
     typedef enum logic [7:0] {
         ST_IDLE                  = 8'h00,
         ST_CLEAR_RAM             = 8'h01,
@@ -236,8 +235,7 @@ module nvme_pl_setup_fsm #(
         ST_CQ_RESULT_REQ         = 8'h4a,
         ST_CQ_RESULT_WAIT        = 8'h4b,
 
-        // Mandatory discovery parsing.  Keeping these states in a separate
-        // range makes the non-destructive phase obvious in an ILA trace.
+        // Mandatory discovery parsing, in a separate range of states.
         ST_DISC_READ_REQ          = 8'h80,
         ST_DISC_READ_WAIT         = 8'h81,
         ST_DISC_CTRL_CHECK        = 8'h88,

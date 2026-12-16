@@ -178,18 +178,20 @@ proc cr_bd_design_ctrl { parentCell } {
   ] \$uclk"
   eval $cmd
 
-  # NVMe reset
-  set vresetn [ create_bd_port -dir O -type rst vresetn ]
+  if {$cnfg(en_vclk) eq 1} {
+    # NVMe reset
+    set vresetn [ create_bd_port -dir O -type rst vresetn ]
 
-  # NVMe clock
-  set cmd "set vclk \[ create_bd_port -dir O -type clk vclk ]
-            set_property -dict \[ list \
-            CONFIG.FREQ_HZ $cnfg(vclk_f)000000 \
-            CONFIG.ASSOCIATED_RESET {vresetn} \
-  ] \$vclk"
-  eval $cmd
-  if {$cnfg(nvme_attach_host) eq 1 && $cnfg(en_vclk) eq 1} {
-    set_property CONFIG.ASSOCIATED_BUSIF {axi_nvme_prp:axi_nvme_sq:axi_nvme_cq} $vclk
+    # NVMe clock
+    set cmd "set vclk \[ create_bd_port -dir O -type clk vclk ]
+              set_property -dict \[ list \
+              CONFIG.FREQ_HZ $cnfg(vclk_f)000000 \
+              CONFIG.ASSOCIATED_RESET {vresetn} \
+    ] \$vclk"
+    eval $cmd
+    if {$cnfg(nvme_attach_host) eq 1} {
+      set_property CONFIG.ASSOCIATED_BUSIF {axi_nvme_prp:axi_nvme_sq:axi_nvme_cq} $vclk
+    }
   }
 
 # Locked and reset
@@ -240,27 +242,30 @@ set cmd "set_property -dict \[list \
     CONFIG.PRIM_IN_FREQ {250.000} \
     CONFIG.CLKOUT2_USED {true} \
     CONFIG.CLKOUT3_USED {true} \
-    CONFIG.CLKOUT4_USED {true} \
     CONFIG.CLKOUT1_REQUESTED_OUT_FREQ {[expr {$cnfg(aclk_f)}]} \
     CONFIG.CLKOUT2_REQUESTED_OUT_FREQ {[expr {$cnfg(nclk_f)}]} \
     CONFIG.CLKOUT3_REQUESTED_OUT_FREQ {[expr {$cnfg(uclk_f)}]} \
-    CONFIG.CLKOUT4_REQUESTED_OUT_FREQ {[expr {$cnfg(vclk_f)}]} \
     CONFIG.SECONDARY_SOURCE {Single_ended_clock_capable_pin} \
     CONFIG.CLKOUT1_DRIVES {Buffer} \
     CONFIG.CLKOUT2_DRIVES {Buffer} \
     CONFIG.CLKOUT3_DRIVES {Buffer} \
-    CONFIG.CLKOUT4_DRIVES {Buffer} \
-    CONFIG.NUM_OUT_CLKS {4} \
+    CONFIG.NUM_OUT_CLKS {[expr {3 + $cnfg(en_vclk)}]} \
     CONFIG.USE_LOCKED {true} \
-    CONFIG.USE_RESET {true} \
-  ] \[get_bd_cells clk_wiz_0]"
+    CONFIG.USE_RESET {true} "
+# NVMe clock
+if {$cnfg(en_vclk) eq 1} {
+  append cmd "CONFIG.CLKOUT4_USED {true} CONFIG.CLKOUT4_REQUESTED_OUT_FREQ {$cnfg(vclk_f)} CONFIG.CLKOUT4_DRIVES {Buffer} "
+}
+append cmd "\] \[get_bd_cells clk_wiz_0]"
 eval $cmd
 
 # Reset sync
 create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_a
 create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_n
 create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
-create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_v
+if {$cnfg(en_vclk) eq 1} {
+  create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_v
+}
 
 ########################################################################################################
 # Create interface connections
@@ -306,19 +311,21 @@ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_v
   connect_bd_net [get_bd_ports xclk] [get_bd_pins clk_wiz_0/clk_in1]
   connect_bd_net [get_bd_ports nclk] [get_bd_pins clk_wiz_0/clk_out2]
   connect_bd_net [get_bd_ports uclk] [get_bd_pins clk_wiz_0/clk_out3]
-  connect_bd_net [get_bd_ports vclk] [get_bd_pins clk_wiz_0/clk_out4]
   connect_bd_net [get_bd_pins proc_sys_reset_a/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out1]
   connect_bd_net [get_bd_pins proc_sys_reset_n/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out2]
   connect_bd_net [get_bd_pins proc_sys_reset_u/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out3]
-  connect_bd_net [get_bd_pins proc_sys_reset_v/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out4]
   connect_bd_net [get_bd_ports aresetn] [get_bd_pins proc_sys_reset_a/peripheral_aresetn]
   connect_bd_net [get_bd_ports nresetn] [get_bd_pins proc_sys_reset_n/peripheral_aresetn]
   connect_bd_net [get_bd_ports uresetn] [get_bd_pins proc_sys_reset_u/peripheral_aresetn]
-  connect_bd_net [get_bd_ports vresetn] [get_bd_pins proc_sys_reset_v/peripheral_aresetn]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_a/ext_reset_in]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_n/ext_reset_in]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_u/ext_reset_in]
-  connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_v/ext_reset_in]
+  if {$cnfg(en_vclk) eq 1} {
+    connect_bd_net [get_bd_ports vclk] [get_bd_pins clk_wiz_0/clk_out4]
+    connect_bd_net [get_bd_pins proc_sys_reset_v/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out4]
+    connect_bd_net [get_bd_ports vresetn] [get_bd_pins proc_sys_reset_v/peripheral_aresetn]
+    connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_v/ext_reset_in]
+  }
   connect_bd_net [get_bd_ports lckresetn] [get_bd_pins clk_wiz_0/locked]
   connect_bd_net [get_bd_ports sys_reset] [get_bd_pins clk_wiz_0/reset]
   

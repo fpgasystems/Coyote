@@ -552,7 +552,7 @@ protected:
 	 * @param nsid Namespace identifier; PL-connected NVMe (one SSD) also accepts 0 for the
 	 *             namespace the FPGA discovered, returned in nsid
 	 * @param size Requested allocation size in bytes; 0 reserves the whole namespace
-	 * @return Populated nvmeInitIoctl with dev_id, lba_size, lba_offset, lba_count, doorbell addresses and mdts
+	 * @return Populated nvmeInitIoctl with dev_id, lba_size, lba_offset, lba_count and mdts
 	 * @throws std::runtime_error if the shell has no NVMe support or the kernel ioctl fails
 	 */
 	nvmeInitIoctl initNVMe(const std::string& bdf, uint32_t nsid, uint64_t size);
@@ -560,11 +560,13 @@ protected:
 	/**
 	 * @brief Release the LBA range previously claimed by initNVMe for this region
 	 *
-	 * Revokes the region's permission for the device. Allocations belong to the vFPGA,
-	 * so any cThread of the vFPGA may release them.
+	 * Revokes the region's permission for the device and returns once the region has no
+	 * NVMe commands in flight. Allocations belong to the vFPGA, so any cThread of the vFPGA
+	 * may release them.
 	 *
 	 * @param dev_id FPGA dev_id returned by initNVMe
-	 * @throws std::runtime_error if the shell has no NVMe support or dev_id is out of range;
+	 * @throws std::runtime_error if the shell has no NVMe support, dev_id is out of range or the
+	 *         region's commands do not finish within 30 s (the range then stays allocated);
 	 *         a dev_id without an allocation is not an error
 	 */
 	void closeNVMe(uint32_t dev_id);

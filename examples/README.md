@@ -103,6 +103,7 @@ Before deploying Coyote on an independent set-up, ensure the following system re
 - CMake >= 3.5 supporting C++17 standard
 - Vivado suite, including Vitis HLS, >= 2022.1. If running Example 8 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
 - For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0
+- Above-4G decoding and a PCIe bridge window large enough for the shell BAR (PCIe BAR4), which is 32 GB on UltraScale+ and 64 GB on the V80 in every bitstream, also after the rescan that follows programming; otherwise the BAR stays unassigned and the driver does not probe.
 - Hugepages enabled; while Coyote works just fine with regular pages, most of the examples assume available hugepages and, in general, hugepages significantly improve performance. Coyote works with standard Linux 2MB hugepages out of the box, and we are also working on adding support for 1GB hugepages.
 
 The steps to follow when deploying Coyote on an independent set-up are:

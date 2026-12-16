@@ -126,7 +126,7 @@ module nvme_pl_enum_fsm #(
     input  wire [1:0]                 mmio_rsp_resp,
     input  wire                       mmio_rsp_timeout,
 
-    // Latched recognition results for VIO/ILA or downstream control logic.
+    // Latched recognition results.
     output wire                       busy,
     output wire                       done,
     output wire                       error,
@@ -174,7 +174,7 @@ module nvme_pl_enum_fsm #(
 
     localparam logic [1:0] AXI_OKAY = 2'b00;
 
-    // Stable numeric encodings make ILA state decoding repeatable.
+    // Stable numeric state encodings.
     typedef enum logic [7:0] {
         ST_IDLE                    = 8'h00,
         ST_WAIT_LINK               = 8'h01,
