@@ -135,7 +135,8 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends $APT_PACKAGES
 
-    # Example 12: comp_spinal.tcl (run by sim/vl/configure.sh) needs sbt and Java 11 or newer
+    # Example 12: comp_spinal.tcl (run by sim/vl/configure.sh) needs sbt and Java 11 or newer.
+    # The ubuntu-22.04 image has sbt; setup-java takes its JDK 17 and caches the sbt downloads.
     - name: Java
       if: matrix.example == '12_spinal_hdl'
       uses: actions/setup-java@v4
@@ -146,7 +147,7 @@ jobs:
 
     - name: sbt
       if: matrix.example == '12_spinal_hdl'
-      uses: sbt/setup-sbt@v1
+      run: command -v sbt || { echo "no sbt in the runner image" >&2; exit 1; }
 
     - name: Build the testbench and the host program
       run: |
