@@ -429,43 +429,35 @@ proc cr_bd_design_hbm { parentCell } {
    ] [get_bd_intf_pins /inst_hbm_noc/S00_AXI]
 
    # Set HBM_NMU properties
-   # Each HBM memory controller (MC) has two pseudo-channels (PC0 and PC1), each with two ports
-   # Therefore, each HBM_NMU can connect to up to 64 ports
-   if {$cnfg(en_mem_stripe) eq 1} {
-      # With striping, each HBM_NMU can access the entire memory space (all-to-all)
-      for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
-         set nmu_idx [expr {$i - 1}]
-         set cmd [format "set_property -dict \[ list \
-            CONFIG.CONNECTIONS {HBM10_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM10_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}}} \
-            CONFIG.NOC_PARAMS {} \
-            CONFIG.CATEGORY {pl_hbm} \
-         ] \[get_bd_intf_pins inst_hbm_noc/HBM%02d_AXI]" $nmu_idx]
-         eval $cmd
-      }
-      
-   } else {
-      # Without striping, each HBM_NMU accesses one port of one HBM PC
-      # For the best performance and timing closure, connect each HBM_NMU to the closest HBM PC;
-      # that is, there are no horizontal NoC (HNOC) traversals
-      
-      # To reduce design congestion, the vFPGA card streams are equally spaced out on the device
-      set n_vfpga_chan [expr {$cnfg(n_mem_chan) - 1}]
-      set hbm_nmu_gap  [expr {double($n_hbm_ports) / ($n_vfpga_chan + 1)}]
-      
-      for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
-         set hbm_axi_idx [expr {$i - 1}]
-         set hbm_nmu_loc [expr {round(($i) * $hbm_nmu_gap) - 1}]
-         set memory_controller_idx [expr {$hbm_nmu_loc / 4}]
-         set port_idx [expr {$hbm_nmu_loc % 4}]
+   # Each HBM memory controller (MC) has two pseudo-channels (PC0 and PC1), each with two ports (64 ports in total)
+   # vFPGA card streams are spread evenly over the 64 HBM_NMU sites, for place and route (channel k on site k when all are used)
+   # Every HBM_NMU reaches all of HBM; without striping, the driver keeps a stream's buffers next to its NMU (get_card_target_block)
+   set n_vfpga_chan [expr {$cnfg(n_mem_chan) - 1}]
+   set hbm_nmu_gap  [expr {double($n_hbm_ports) / ($n_vfpga_chan + 1)}]
+   set hbm_nmu_bw   [expr {2048 / max($n_vfpga_chan, 16)}] ;# QoS per path; the NoC allows at most 16000 MB/s per NMU
 
-         set cmd [format "set_property -dict \[ list \
-            CONFIG.PHYSICAL_LOC {NOC_NMU_HBM2E_X%dY0} \
-            CONFIG.CONNECTIONS {HBM%d_PORT%d {read_bw {12000} write_bw {12000} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} } \
-            CONFIG.NOC_PARAMS {} \
-            CONFIG.CATEGORY {pl_hbm} \
-         ] \[get_bd_intf_pins inst_hbm_noc/HBM%02d_AXI]" $hbm_nmu_loc $memory_controller_idx $port_idx $hbm_axi_idx]
-         eval $cmd
+   for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
+      set hbm_axi_idx [expr {$i - 1}]
+      if {$n_vfpga_chan == $n_hbm_ports} {
+         set hbm_nmu_loc $hbm_axi_idx
+      } else {
+         set hbm_nmu_loc [expr {round(($i) * $hbm_nmu_gap) - 1}]
       }
+
+      # Both PCs of every MC, through the port pair of this site (so the local port is one of them)
+      set connections ""
+      for {set m 0}  {$m < $n_hbm_chan} {incr m} {
+         foreach p [list [expr {$hbm_nmu_loc % 2}] [expr {2 + $hbm_nmu_loc % 2}]] {
+            append connections "HBM${m}_PORT$p {read_bw {$hbm_nmu_bw} write_bw {$hbm_nmu_bw} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} "
+         }
+      }
+
+      set_property -dict [list \
+         CONFIG.PHYSICAL_LOC [format "NOC_NMU_HBM2E_X%dY0" $hbm_nmu_loc] \
+         CONFIG.CONNECTIONS $connections \
+         CONFIG.NOC_PARAMS {} \
+         CONFIG.CATEGORY {pl_hbm} \
+      ] [get_bd_intf_pins [format "inst_hbm_noc/HBM%02d_AXI" $hbm_axi_idx]]
    }
    
    # Set associated clock
