@@ -8,9 +8,10 @@
 |---|---|
 | [static_slave.sv](../../../hw/hdl/static/static_slave.sv) | PR registers: descriptor FIFO, `PR_DONE`, `pr_irq`, `eos_resetn`, `decouple`, `eos_time` |
 | [static_top (US+)](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt) | `pr_clock_converter` -> `pr_dwidth_converter` -> `pr_reg_slice` x`N_REG_PR` -> `ICAPE3`, `pr_cmplt` |
-| [static_top (Versal)](../../../hw/templates/versal/static_top_tmplt.txt) | `pr_ctrl_versal` + QDMA MM descriptor port `dsc_pr` |
+| [static_top (Versal)](../../../hw/templates/versal/static_top_tmplt.txt) | `pr_ctrl_versal` + QDMA MM descriptor port `dsc_pr`; `PCIE_BIFURCATED`: `inst_pr_ctrl_1` (`dsc_pr_1`) and `inst_pr_arb` |
 | [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+: asserts `eos` `eos_time` pclk cycles after last ICAP beat |
-| [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal: splits request into 32 KiB QDMA MM H2C descriptors to PMC keyhole; waits for `eos_pmc` |
+| [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal: splits request into 32 KiB QDMA MM H2C descriptors to PMC keyhole; waits for `eos_pmc` and the marker status of the last descriptor |
+| [pr_arb_versal.sv](../../../hw/hdl/static/pr_arb_versal.sv) | Versal, `PCIE_BIFURCATED` only: grants the PMC keyhole to one of the two `pr_ctrl_versal` at a time (section 2.4) |
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv), [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Static-side decoupling / reset selection |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | PR/WB channel counters |
 | [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) | Shell registers `CTRL_DP_REG_SET/CLR` (words 9/10): per-vFPGA decouple `m_decouple` (`[N_REGIONS-1:0]`) and reset `m_rst_pr` (`[32+:N_REGIONS]`); reset value 0 |
@@ -41,7 +42,7 @@
 | Decoupling | static layer (`reconfig_dcpl_set/clr` in static regs) + shell goes through `shell_pci_remove/init` | vFPGA only (`reconfig_dcpl_app_set/clr` in shell regs, bit = vFPGA id) |
 | Resets shell afterwards | Yes: `reconfig_eost_reset` 0 -> 1 (`eos_resetn`) | No `eos_resetn` pulse in the driver |
 | Other vFPGAs | all offline during PR | unaffected (independent) |
-| Bitstream | `shell_top.bin` (US+) / `shell_top.pdi` (Versal) | `vfpga_c<cfg>_<vfid>.bin` (US+) / `.pdi` (Versal) under `bitstreams/config_<cfg>/` |
+| Bitstream | `shell_top.bin` (US+) / `shell_top.pdi` (Versal) | `vfpga_c<cfg>_<vfid>.bin` (US+) / `.pdi` (Versal) under `bitstreams/config_<cfg>/` (`PCIE_BIFURCATED`: second shell `vfpga_c<cfg>_<vfid>_1.pdi`, section 2.4) |
 | Static layer | untouched (same routed-locked checkpoint required) | untouched |
 | Both on same build | US+: yes (nested DFX via `pr_subdivide`/`pr_recombine`); US+ static flow (`BUILD_STATIC=1`, `EN_PR=1`, `EN_SHELL_PBLOCK=0`): no, app PR only; Versal: no, CMake `FATAL_ERROR` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `FPGA_ARCH STREQUAL "versal" AND EN_PR AND EN_SHELL_PBLOCK`; see [summary](../coyote_top.md#ultrascale-vs-versal-summary)) |
 
@@ -78,17 +79,20 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
   -> PMC loads the partial PDI; CIPS `eos` -> eos_pmc
 ```
 
-[pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) FSM (`PARSE_SIZE = 32768`; the prebuilt `static_*_v80_*.dcp` checkpoints still use 4 KiB with `mrkr_req=1`):
+[pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) FSM (`PARSE_SIZE = 32768`; the prebuilt `static_*_v80_*.dcp` checkpoints still use 4 KiB with `mrkr_req=1` on every piece and complete on `eos_pmc` alone):
 
 | State | Action |
 |---|---|
-| `ST_IDLE` | `s_pr_dma_rd_req.ready=1`; latch `paddr,len,last` on `valid` |
+| `ST_IDLE` | `s_pr_dma_rd_req.ready=!lock_gnt`; latch `paddr,len,last` on `valid`; clear the marker flag `mrkr_C` |
+| `ST_LOCK` | `lock_req=1`; wait for `lock_gnt` (PR engine lock, section 2.4; without bifurcation `lock_gnt = lock_req`) |
 | `ST_PARSE` | Take next <=32 KiB piece (`len_prev`, `paddr_rd_prev`), advance `paddr_rd` |
-| `ST_SEND` | Present `qdma_h2c_mm_desc {raddr=paddr, waddr=0x1_0210_0000, len[15:0], qid=0 (QDMA_PR_QUEUE_IDX), mrkr_req=0}`; on `ready` (and `last_C` set) `rsp.done` is pulsed for **every** accepted piece, not just the last; then go to `ST_PARSE` if bytes remain, else `ST_WAIT_EOS` (if `last`) or `ST_WAIT_NEXT` |
+| `ST_SEND` | Present `qdma_h2c_mm_desc {raddr=paddr, waddr=0x1_0210_0000, len[15:0], qid=0 (QDMA_PR_QUEUE_IDX), mrkr_req}`, `mrkr_req=1` only on the final piece of the last request; on `ready` (and `last_C` set) `rsp.done` is pulsed for **every** accepted piece, not just the last; then go to `ST_PARSE` if bytes remain, else `ST_WAIT_EOS` (if `last`) or `ST_WAIT_NEXT` |
 | `ST_WAIT_NEXT` | `rsp.done=1`; wait for next descriptor from `static_slave` |
-| `ST_WAIT_EOS` | `eos_ctrl = eos_pmc_s` (`eos_pmc` synchronised to `aclk`); return to `ST_IDLE` when `eos_pmc_s` |
+| `ST_WAIT_EOS` | complete when `eos_pmc_s` (`eos_pmc` synchronised to `aclk`) **and** `mrkr_C`: one-cycle `eos_ctrl`, go to `ST_RELEASE` |
+| `ST_RELEASE` | `lock_req=0`; wait for `lock_gnt=0`, then `ST_IDLE` (4-phase handshake: a stale synchronised grant cannot start the next PR) |
 
-- No DMA error handling: `pr_cmd_done` (status `op==3`, `qid==0`, no error bit) is statistics only and stays 0, since descriptors request no marker (`mrkr_req=0`), so `pr_stats` `dma_rd_done` is 0 on Versal (non-zero with the prebuilt checkpoints); completion is **solely** `eos_pmc`. A failed/corrupt PDI is therefore only caught by the driver's timeout (`CYT_RCNFG_TIMEOUT_MS`, see [driver.md#reconfiguration](../driver.md#reconfiguration)).
+- **Completion guard:** a PR is complete only when EOS is high **and** the marker status of the last descriptor has been seen (`pr_cmd_done`: status `op==3`, `qid==0`, error bit `data[16]` clear, latched in `mrkr_C`). EOS alone is not enough: in a partial PDI the command that sets EOS (`CFU_FGCR`) is followed by ~184 KB of CFU data (`DmaWriteKeyHole` to `0xF1F80000`), so EOS rises before the whole image has reached the SBI. The marker status means every descriptor of the image has been written (to be confirmed on hardware: that the H2C-MM marker status follows the write responses). Without bifurcation this only delays the IRQ to the end of the stream; with bifurcation it is what makes the hand-over to the other QDMA safe (section 2.4). `lock_req` is high from `ST_LOCK` to `ST_WAIT_EOS`.
+- No DMA error handling: an errored marker status does not count, so a DMA error ends in the driver's timeout (`CYT_RCNFG_TIMEOUT_MS`, see [driver.md#reconfiguration](../driver.md#reconfiguration)). The PMC tells the PL nothing on a PDI error: a PDI that fails after the PLM has cleared EOS ends in the timeout, but a PDI that the PLM rejects before the EOS clear (bad header or ID) may complete with EOS still high from the previous configuration, if its marker status arrives (EOS is checked as a level, not as an edge). `pr_stats` `dma_rd_done` counts the marker statuses: one per PR.
 - `eos_time` is unused (left open); `PR_EOST_REG` is meaningless on Versal.
 - `pr_stats.axis_rd` tied 0: PR data bypasses the fabric.
 - The descriptor port is `qdmaH2CDescMM` ([lynx_intf.sv](../../../hw/hdl/pkg/lynx_intf.sv)), connected to `versal_cips_0/dmaX_h2c_byp_in_mm_0`; MM channel 1 and C2H MM are tied off.
@@ -98,6 +102,25 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
 ### 2.3 Completion and IRQ (both)
 
 `eos` -> `slv_reg[PR_STAT][PR_DONE]=1`, `PR_CNT++` -> `pr_irq` (registered level) = `usr_irq[15]` -> MSI-X vector 15 -> `reconfig_isr`. The ISR writes `PR_CTRL = 0x4` (`PR_CLR`) which drops `PR_DONE` and the IRQ line (this is also required on Versal so `qdma_interrupt_wrapper` can advance). The driver's `0x1` = `PR_START`; `0x7` = `PR_START|PR_CTL|PR_CLR` ([static_slave.sv](../../../hw/hdl/static/static_slave.sv), `PR_START` / `PR_CTL` / `PR_CLR`), so the last descriptor also clears any stale `PR_DONE`/`pr_irq`.
+
+### 2.4 Versal with PCIe bifurcation: two PR engines, one keyhole
+
+With `PCIE_BIFURCATED=1` ([host_dma.md](host_dma.md#9-pcie-bifurcation-v80)) each QDMA has its own PR path to the **same** PMC keyhole:
+
+```
+fn PCIE1: inst_static_slave   -> inst_pr_ctrl   (xclk)   -> dsc_pr   -> dma1_h2c_byp_in_mm_0 --\
+                                   lock_req/gnt <-> inst_pr_arb (xclk)                     CPM_PCIE_NOC_1 -> axi_noc_0 S01 -> M02 -> SBI 0x1_0210_0000
+fn PCIE0: inst_static_slave_1 -> inst_pr_ctrl_1 (xclk_1) -> dsc_pr_1 -> dma0_h2c_byp_in_mm_0 --/
+eos_pmc -> both pr_ctrl; eos_ctrl{,_1} -> static_slave{,_1}.PR_DONE -> usr_irq{,_1}[15] -> MSI-X 15 of that function
+```
+
+- **Why an arbiter:** the PLM parses the SBI byte stream as one PDI; bytes of two PDIs interleaved corrupt both, and the PLM reports nothing to the PL. [pr_arb_versal.sv](../../../hw/hdl/static/pr_arb_versal.sv) (`inst_pr_arb`, `xclk`, reset `sresetn`) grants the keyhole to one `pr_ctrl_versal` at a time with a 4-phase `lock_req`/`lock_gnt` handshake. Shell 1's request and grant cross `xclk_1` <-> `xclk` through `xpm_cdc_single` (source registered). Shell 0 wins a tie. The owner holds the lock from its first descriptor until the completion guard (section 2.2) has fired, so the other QDMA cannot write between the EOS command and the end of the stream.
+- **vFPGA reconfiguration:** each function reconfigures through its own PR controller the vFPGAs of its own shell (`EN_PR=1`: both shells static, their vFPGAs are the partitions). Floorplan: [constraints.md](../build/constraints.md#v80-with-two-shells-pcie_bifurcated1).
+- **Busy case:** a request on the other function waits in hardware: its first request (one 2 MB chunk) is held in `ST_LOCK`, the rest in its `static_slave` FIFO. A PR takes ~7-40 ms, far below `CYT_RCNFG_TIMEOUT_MS` (10 s) and the throttle's `CYT_POLL_TIMEOUT_MS`. The driver needs no change: each function has its own `bus_driver_data`, `rcnfg_lock`, PR queue 0 and MSI-X vector 15, and `IOCTL_RECONFIGURE_APP` decouples and resets the vFPGA through its own shell's registers. Two reconfigurations at the same time also need the per-device driver tables (DRV-15, upstream PR #311); until then use one function at a time ([host_dma.md](host_dma.md#9-pcie-bifurcation-v80)).
+- **Failure:** an owner that never completes keeps the lock, so the other function's PR times out too; failure modes and resets in [known_issues.md](../known_issues.md) (STA-14). After a reset of the owner, `ST_IDLE` waits for the stale synchronised grant to drop before it requests again.
+- **Which image to which device:** the device of function PCIE1 (`dma1`) owns shell 0 (`inst_shell`: `config_<i>/vfpga_c<i>_<j>.pdi`), the device of PCIE0 (`dma0`) owns shell 1 (`inst_shell_1`: `config_<i>/vfpga_c<i>_<j>_1.pdi`). `coyote_fpga_<n>` follows probe order, not PCIE0/PCIE1 (STA-14).
+- **An image only fits its own shell.** Loaded through the other function's device, `reconfigureApp` does not fail: it decouples vFPGA `vfid` of its own shell, which keeps its old logic, and rewrites a vFPGA of the other shell while it is still coupled and running (see also the gotcha on regions below).
+- Build (section 4): app PR in the static flow only, where `flow_dyn_versal.tcl` makes the vFPGAs of both shells reconfigurable partitions.
 
 ## 3. Decoupling and reset sequencing
 
@@ -134,7 +157,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 |---|---|---|
 | Initial image | `cyt_top.bit` (JTAG) | `cyt_top.pdi` (JTAG/other), regenerated by `bootgen` with `boot_device { pcie }` |
 | Shell partial | `shell_top.bin` (`write_bitstream -bin_file -no_binary_bitfile -cell inst_shell`); `.bin` raw words for ICAP, **not** `.bit` | `shell_top.pdi` (`write_device_image -cell inst_shell`); not produced when `EN_PR=1` |
-| vFPGA partial | `config_<i>/vfpga_c<i>_<j>.bin` (`-cell inst_shell/inst_dynamic/inst_user_wrapper_<j>`) | `config_<i>/vfpga_c<i>_<j>.pdi` |
+| vFPGA partial | `config_<i>/vfpga_c<i>_<j>.bin` (`-cell inst_shell/inst_dynamic/inst_user_wrapper_<j>`) | `config_<i>/vfpga_c<i>_<j>.pdi`; `PCIE_BIFURCATED`: also `config_<i>/vfpga_c<i>_<j>_1.pdi` (`-cell inst_shell_1/inst_dynamic/inst_user_wrapper_<j>`, `j < cfg(n_reg_1)`; uncompressed `vfpga_c<i>_<j>_1_uncompressed.pdi`) |
 | Debug probes | `.ltx` per image (`write_debug_probes -cell ...`) | same |
 | Compression | `UNCOMPRESSED_BITSTREAM=1` writes each image with the suffix `_uncompressed`; the names above (compressed) only with `COMPRESSED_BITSTREAM=1`, the default (`COMPRESSED_BITSTREAM`/`UNCOMPRESSED_BITSTREAM` in [build_top.md](../build/build_top.md)) | same |
 
@@ -145,7 +168,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 **Implementation flows (CMake `BUILD_*`, see [static_top.md](static_top.md#8-routed-locked-checkpoints)):**
 - Shell flow, no app PR (`EN_PR=0`): link synthed shell/user DCPs against the static checkpoint, `link_design -reconfig_partitions {inst_shell}`, P&R, `shell_routed.dcp`; bitgen writes `shell_top.*` and `cyt_top.*` from the same DCP.
 - US+ app PR (`EN_PR=1`): [flow_dyn_ultrascale_plus.tcl.in](../../../scripts/dyn/flow_dyn_ultrascale_plus.tcl.in): `pr_subdivide` the routed shell into vFPGA cells -> link/P&R config 0 with `FPLAN_PATH` floorplan -> lock (`shell_routed_locked.dcp`) -> P&R configs 1..N-1 on the locked shell -> `pr_recombine` (`shell_recombined.dcp`) used for the shell bitstream. With `EN_SHELL_PBLOCK=0` (static flow only) the same script skips subdivide/recombine and links `static_synthed.dcp`, `shell_synthed.dcp` and the user dcps directly, as on Versal; config 0 is also saved as `shell_routed.dcp` for `cyt_top.bit`, and no `shell_top.*` is written.
-- Versal app PR: [flow_dyn_versal.tcl.in](../../../scripts/dyn/flow_dyn_versal.tcl.in): no subdivide/recombine; static re-implemented with `static_synthed_<FDEV_NAME>_gen<PCIE_GEN>.dcp` (static flow: this build's `static_synthed.dcp`), vFPGAs as reconfig partitions directly, requires `EN_SHELL_PBLOCK=0` and `FPLAN_PATH`.
+- Versal app PR: [flow_dyn_versal.tcl.in](../../../scripts/dyn/flow_dyn_versal.tcl.in): no subdivide/recombine; static re-implemented with `static_synthed_<FDEV_NAME>_gen<PCIE_GEN>.dcp` (static flow: this build's `static_synthed.dcp`), vFPGAs as reconfig partitions directly, requires `EN_SHELL_PBLOCK=0` and `FPLAN_PATH`. `PCIE_BIFURCATED=1` (static flow): also `static/bifurcated` constraints, shell 1's netlist and user DCPs (`shell_synthed_1.dcp`, `user_synthed_c<i>_<j>_1.dcp`) scoped to `inst_shell_1/...`, and `inst_shell_1/inst_dynamic/inst_user_wrapper_<j>` (`j < cfg(n_reg_1)`) as further reconfig partitions, black-boxed with shell 0's before `lock_design`; one `FPLAN_PATH` holds the pblocks of both shells.
 - `BUILD_STATIC=1` produces only `cyt_top.*` (no `shell_top.*`, [bitgen.tcl.in](../../../scripts/impl/bitgen.tcl.in), `en_pr eq 0` branch), plus the vFPGA partials with `EN_PR=1` (requires `EN_SHELL_PBLOCK=0`, both architectures). Versal with `EN_PR=1`: `cyt_top.pdi` comes from `shell_routed.dcp`, the vFPGA PDIs from `config_<i>/shell_routed_c<i>.dcp` (bitgen.tcl.in, `else` branch of `en_pr eq 0`, `versal` case).
 - `BUILD_APP=1`: link new apps into an existing shell (`SHELL_PATH`/checkpoints/`shell_routed_locked.dcp`), [flow_app.tcl.in](../../../scripts/dyn/flow_app.tcl.in).
 - Invariant: a partial image is only valid for the exact routed-locked static (and, for app PR, shell) checkpoint it was built against (example 5: "same static layer checkpoint").
@@ -163,6 +186,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 | `NR_PR` (`N_REG_PR`) | `pr_reg_slice` stages before ICAP (US+) |
 | `NR_SD` / `NR_ST_S0/S1` | Static decouple/slice depth |
 | `PCIE_GEN`, `FDEV_NAME` | Selects checkpoint name for Versal |
+| `PCIE_BIFURCATED` | Versal: second PR controller + arbiter; vFPGA PR in both shells (`EN_PR=1`) (section 2.4) |
 | Driver constants | `RECONFIG_THRESHOLD=31` (below the 32-deep FIFO of the prebuilt checkpoints and the 64-deep one of rebuilt static layers), `RECONFIG_CTRL_START_MIDDLE=0x1`, `START_LAST=0x7`, `IRQ_CLR_PENDING=0x4`, `RECONFIG_BUFF_PAGE_SHIFT=21` (2 MB), `MAX_RECONFIG_BUFF_NUM=128` (256 MB max bitstream) |
 
 ## Driver & software interaction
@@ -201,7 +225,7 @@ IRQ registration: `irq_setup(bd_data, pdev, enable_reconfig_irq=true)` at probe 
 | `IOCTL_RECONFIGURE_APP` `_IOW('P',3)` | - | `reconfig_dev_ioctl` | `reconfigureApp` / `cSched` |
 | `IOCTL_RECONFIGURE_SHELL` `_IOW('P',4)` | - | `reconfig_dev_ioctl` | `reconfigureShell` |
 | `IOCTL_PR_CNFG` `_IOR('P',5)` | `pr_cnfg` (shell) | returns `bd_data->en_pr` | [`cSched::cSched`](../../../sw/src/cSched.cpp) -> `fcnfg.en_pr` |
-| `IOCTL_PR_WB_STATS` `_IOR('P',6)` | `pr_stats` | copies only `hdma_debug[0..3]` (4 of 6; the AXIS beat counters are dropped). On Versal `pr_stats` counts 32 KiB QDMA descriptors via `pr_ctrl_versal`, not 2 MB chunks; completions stay 0 (`mrkr_req=0`; prebuilt checkpoints: 4 KiB descriptors, completions counted) | none (defined in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
+| `IOCTL_PR_WB_STATS` `_IOR('P',6)` | `pr_stats` | copies only `hdma_debug[0..3]` (4 of 6; the AXIS beat counters are dropped). On Versal `pr_stats` counts 32 KiB QDMA descriptors via `pr_ctrl_versal`, not 2 MB chunks; completions count one marker status per PR (prebuilt checkpoints: 4 KiB descriptors, one per descriptor); `PCIE_BIFURCATED`: per function (`inst_pr_stats_1`) | none (defined in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
 | `mmap` offset `MMAP_RECONFIG` | - | `reconfig_dev_mmap` (compares `vma->vm_pgoff == 0x100`, a page offset) | `cRcnfg::getMem` (`MMAP_RECONFIG = 0x100 << PAGE_SHIFT`, byte offset, [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
 | sysfs `cyt_attr_prstats`, `cyt_attr_eost` | `pr_stats`, `PR_EOST` | [coyote_sysfs.c](../../../driver/src/coyote_sysfs.c) | shell |
 
@@ -216,9 +240,10 @@ See [../driver.md](../driver.md#reconfiguration) and [../software.md](../softwar
 - **US+ eos timing.** `eos` is a one-pclk-cycle pulse crossed into xclk by `xpm_cdc_pulse`.
 - **`eos_time` counts pclk (200 MHz) cycles**, not xclk.
 - Static layer decoupling does not cover the PR channel; do not decouple/reset `sresetn` during PR.
+- **A partial image only fits its own region.** It carries absolute frame addresses; neither ICAP (US+), the PMC (Versal) nor the driver checks which region it targets. `reconfigureApp(path, vfid)` with another vFPGA's image does not fail: it decouples `vfid`, which keeps its old logic, and rewrites the other vFPGA while it is still coupled. Load `vfpga_c<cfg>_<j>` only with `vfid = j` (`PCIE_BIFURCATED`: and only through its own shell's device, section 2.4).
 - Shell PR changes `N_REGIONS`/features: the driver re-reads shell config, and stale user-space `cThread` handles on old vFPGAs are invalid after `reconfigureShell`.
 - `reconfigureShell` on a build with `en_shell_pblock=0` fails in the driver (`-1`); on Versal builds with `EN_PR=1` the PDI for the shell is not generated (examples/10 README).
-- Both `cRcnfg` instances and `cSched` open `/dev/coyote_fpga_<n>_reconfig`; only one reconfiguration is processed at a time per device (`rcnfg_lock`).
+- Both `cRcnfg` instances and `cSched` open `/dev/coyote_fpga_<n>_reconfig`; only one reconfiguration is processed at a time per device (`rcnfg_lock`). With `PCIE_BIFURCATED`, the two devices of one V80 are serialised in hardware by `pr_arb_versal` (section 2.4).
 - Known defects in this area: [known_issues.md](../known_issues.md) (`REC-*`, `SW-07`, `SW-08`).
 
 ## How to modify / extend

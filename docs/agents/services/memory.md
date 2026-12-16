@@ -173,7 +173,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 With `PCIE_BIFURCATED=1` ([host_dma.md](../static/host_dma.md#9-pcie-bifurcation-v80)) each shell has its own netlist and its own `design_hbm` (as in a normal V80 shell) and owns one HBM stack (8 MCs, 16 PCs, 16 GiB). Software and driver are unchanged: each shell reports its own layout in `MEM_START_REG`/`MEM_CNFG_REG` (section 8).
 | | Shell 0 (`inst_shell`, CPM PCIE1) | Shell 1 (`inst_shell_1`, CPM PCIE0) |
 |---|---|---|
-| `cfg(shell_idx)` | 0 | 1 (`cr_shell.tcl -tclargs 1`, project `<prj>_shell_1`) |
+| `cfg(shell_idx)` | 0 | 1 (`base_1.tcl`, project `<prj>_shell_1`) |
 | HBM MCs (`HBM_START_CHNL`, `HBM_NUM_CHNL`) | `HBM0..HBM7` (0, 8), stack 0 | `HBM8..HBM15` (8, 8), stack 1 |
 | Block NMU sites | `NOC_NMU_HBM2E_X<loc>Y0`, `loc` 0..31 | `NOC_NMU_HBM2E_X<32+loc>Y0` |
 | `MEM_OFFSET` = `MEM_START` | `0x40_0000_0000` | `0x44_0000_0000` (`write_hdl.py` layer 4 adds `1 << 34`) |
