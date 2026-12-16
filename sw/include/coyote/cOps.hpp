@@ -129,9 +129,9 @@ struct CoyoteAlloc {
     /// File descriptor for the DMABuff used for GPU memory
     int32_t gpu_dmabuf_fd = { 0 };
 
-    /// Target memory block (HBM pseudo-channel port) on the card; selects a block only on Versal HBM shells.
-    /// On Versal, it must be -1 or in [0, N_VIRT_CARD_AXI), otherwise the mapping fails; a valid value has no effect with DDR.
-    /// On UltraScale+, it is ignored.
+    /// Target memory block on the card: -1 (any free memory) or, on shells without striping (EN_MEM_STRIPE=0), the card stream
+    /// in [0, N_VIRT_CARD_AXI) whose memory (HBM port) holds the buffer; transfers on that stream (dest = mem_block) are the fastest.
+    /// Otherwise, or if the buffer does not fit in one block, the mapping fails and getMem throws.
     /// TODO: Add a pointer to some docs, once available
     int32_t mem_block = { -1 };
 
