@@ -463,7 +463,7 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN 32)
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 512 MiB
+            # Driver allocator: one 8 GiB block from 512 MiB (EN_MEM_STRIPE=0: one block per HBM port, set below)
             set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
@@ -535,7 +535,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 512 MiB (with HBM, the driver stops at its end, MEM_END)
+            # Driver allocator: one 8 GiB block from 512 MiB (with HBM, the driver stops at its end, MEM_END;
+            # EN_MEM_STRIPE=0: one block per HBM port, set below)
             set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
@@ -872,9 +873,25 @@ macro(validation_checks_hw)
             set(EN_MEM_STRIPE ${EN_MEM_STRIPE_USER})
             unset(EN_MEM_STRIPE_USER)
         endif()
-        # UltraScale+ HBM stripes in the RAMA IP, which it cannot bypass yet
-        if(FPGA_ARCH STREQUAL "ultrascale_plus" AND EN_HCARD AND NOT EN_MEM_STRIPE)
-            message(FATAL_ERROR "EN_MEM_STRIPE=0 is not supported on UltraScale+ HBM.")
+        if(EN_HCARD AND HBM_SPLIT AND NOT EN_MEM_STRIPE)
+            message(FATAL_ERROR "EN_MEM_STRIPE=0 does not support HBM_SPLIT=1.")
+        endif()
+
+        # UltraScale+ HBM: the vFPGA card streams are spread over the HBM ports above MEM_START (hw/bd/ultrascale_plus/cr_hbm.tcl);
+        # without striping, the driver allocates one block per such port (get_card_target_block)
+        if(FPGA_ARCH STREQUAL "ultrascale_plus" AND EN_HCARD AND NOT HBM_SPLIT)
+            MATH(EXPR port_bits "${HBM_SIZE} - 5")
+            MATH(EXPR n_ports "32 - (${MEM_START} >> ${port_bits})")
+            if(NOT EN_MEM_STRIPE)
+                set(N_MEM_BLOCKS ${n_ports})
+                set(MEM_BLOCK_BITS ${port_bits})
+            endif()
+            if(EN_VIRT_CARD_MEM)
+                MATH(EXPR N_VFPGA_CHAN "${N_REGIONS} * ${N_VIRT_CARD_AXI}")
+                if(N_VFPGA_CHAN GREATER n_ports)
+                    message(FATAL_ERROR "${FDEV_NAME} HBM supports at most ${n_ports} vFPGA card streams (N_REGIONS * N_VIRT_CARD_AXI); this configuration has ${N_VFPGA_CHAN}.")
+                endif()
+            endif()
         endif()
 
         # Compare for mismatch

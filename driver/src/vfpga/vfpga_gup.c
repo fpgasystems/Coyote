@@ -58,7 +58,7 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, ui
     }
 
     // Realign to the current vFPGA (i.e. its card stream), then apply the placement of the shell
-    // (hbm_nmu_gap in cr_hbm.tcl, HBM_PORTS in FindCoyoteHW.cmake); with as many card streams as blocks,
+    // (hbm_nmu_gap and vfpga_ports in the Versal and UltraScale+ cr_hbm.tcl); with as many card streams as blocks,
     // stream k uses block k
     chan = device->id * bd_data->n_virt_card_axi + mem_block;
     if (n_chan == bd_data->n_mem_blocks)

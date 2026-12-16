@@ -872,11 +872,9 @@ struct chunk {
 /**
  * @brief A partition of the card memory
  * For allocating card memory, this struct keeps track of the available memory,
- * allocated and free pages. On Versal platforms, users have fine-grained
- * control over the memory allocation, being able to specify what HBM "block" to store a buffer in
- * Therefore, on Versal devices, one instance of this struct is created for each HBM "block"
- * (pseudo-channel) is created. On UltraScale+, there is only instance of this struct, 
- * representing the entire memory 
+ * allocated and free pages. One instance is created for each memory block reported by the shell
+ * (N_MEM_BLOCKS): one per HBM port for V80 HBM and for UltraScale+ HBM without striping, otherwise one
+ * for the entire memory. Without striping, users can choose the block of a buffer (mem_block)
  */
 struct memory_partition {
     struct chunk *chunks;   /* Array of available chunks */
