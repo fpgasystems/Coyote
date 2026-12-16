@@ -163,7 +163,7 @@ set_property IS_SOFT FALSE   [get_pblocks pblock_inst_user_wrapper_<j>]
 ```tcl
 connect_debug_cores -master [get_cells -hierarchical -filter {NAME =~ inst_shell_1/inst_dynamic/inst_user_wrapper_0/* && DEBUG_CORE_INFO =~ "*x_ipName=axi_dbg_hub*"}] -slaves [get_cells -hierarchical -filter {NAME =~ inst_shell_1/inst_dynamic/inst_user_wrapper_0/* && DEBUG_CORE_INFO =~ "*x_ipIsDebugCore=true*" && DEBUG_CORE_INFO !~ "*x_ipName=axi_dbg_hub*"}]
 ```
-- These two example pblocks link, pass `opt_design` and `place_design` with the DFX/NoC DRCs clean (`NOCCHK-1` after link is expected; `place_design` regenerates the NoC solution), tested with the r3 `EN_PR=0` netlists (shells with their own hubs, one user netlist for both shells). This validates the floorplan, not the `EN_PR=1` netlists; not yet synthesised, routed or built.
+- These two example pblocks link, pass `opt_design` and `place_design` with the DFX/NoC DRCs clean (`NOCCHK-1` after link is expected; `place_design` regenerates the NoC solution), tested with the netlists of an earlier two-shell build with `EN_PR=0` (shells with their own hubs, one user netlist for both shells). This validates the floorplan, not the `EN_PR=1` netlists; not yet synthesised, routed or built.
 
 ### Example floorplans (examples/10_app_reconfiguration)
 - `example_fplan_u55c.xdc` (committed version, `git show HEAD:...`): single pblock `pblock_inst_user_wrapper_0` with `SLICE_X0Y660:X116Y719`, `DSP48E2_X0Y258:X15Y281`, `RAMB18_X0Y264:X7Y287`, `RAMB36_X0Y132:X7Y143`, `URAM288_X0Y176:X1Y191` plus clock regions `X0Y7:X5Y10` and `X0Y0:X3Y6`. The explicit site ranges are the "additional resize commands" mentioned in its comment (non-clock-region-aligned boundary).
