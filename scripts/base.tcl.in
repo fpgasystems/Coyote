@@ -38,7 +38,8 @@ set build_dir       "${CMAKE_BINARY_DIR}"
 set scripts_dir     "$root_dir/scripts"
 set hw_dir          "$root_dir/hw"
 set ip_dir          "$root_dir/hw/ip"
-set iprepo_dir      "$build_dir/iprepo" 
+set shell_sfx       "${SHELL_SFX}"
+set iprepo_dir      "$build_dir/iprepo$shell_sfx"
 set dcp_dir         "$build_dir/checkpoints"
 set rprt_dir        "$build_dir/reports"
 set log_dir         "$build_dir/logs"
@@ -132,7 +133,8 @@ set cfg(hclk_f)                 ${HCLK_F}
 set cfg(sclk_f)                 ${SCLK_F}
 set cfg(pcie_gen)               ${PCIE_GEN}
 set cfg(pcie_bifurcated)        ${PCIE_BIFURCATED}
-set cfg(shell_idx)              0
+set cfg(shell_idx)              ${SHELL_BUILD_IDX}
+set cfg(n_reg_1)                ${N_REGIONS_1}
 set cfg(pcie_gt_bits)           ${PCIE_GT_BITS}
 set cfg(pol_inv)                ${POL_INV}
 set cfg(en_rsfec)               ${EN_RSFEC}

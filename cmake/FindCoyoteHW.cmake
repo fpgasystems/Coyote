@@ -331,6 +331,32 @@ set(EN_XTERM 1 CACHE STRING "Terminal prints")
 ##
 set(LOAD_APPS 0 CACHE STRING "Load external apps")
 
+##
+## PER-SHELL CONFIGURATION (PCIe bifurcation: SHELL_IDX + save_shell_config())
+##
+# Variables each shell can set on its own; they are read only by the shell and its apps
+# EN_MEM_STRIPE is per shell too, but handled explicitly, since it may be undefined
+set(SHELL_CONFIG_VARS
+    N_REGIONS LOAD_APPS APPS_ALL EN_STRM N_STRM_AXI EN_MEM N_CARD_AXI CARD_MEM
+    HBM_IMPL HBM_ADDR_MAP HBM_SPLIT STRIPE_FRAG_SIZE PMTU_HOST PMTU_CARD PMTU_RDMA PMTU_TCP PMTU_BYTES
+    TLBS_S TLBS_A TLBS_BITS TLBL_S TLBL_A TLBL_BITS EN_NRU N_TLB_ACTV
+    EN_RDMA N_RDMA_AXI EN_TCP N_TCP_AXI TCP_RX_QUEUE_BYTES EN_SNIFFER SNIFFER_VFPGA_ID EN_NET_0 EN_NET_1
+    ACLK_F EN_NCLK NCLK_F EN_UCLK UCLK_F HLS_CLOCK_UNCERTAINTY EN_STATS EN_AVX EN_WB SHELL_PROBE
+    DATA_DEST_BITS VADDR_BITS NR_SH_S0 NR_SH_S1 NR_DH_S1 NR_DC_S0 NR_DC_S1 NR_DN_S0 NR_DN_S1
+    NR_N_S0 NR_N_S1 NR_N_S2 NR_DD NR_NST
+)
+# Variables both shells must share: read by the static layer (compiled with shell 0's lynx_pkg), or by the flow, link and PnR (run once)
+set(SHELL_EQUAL_VARS
+    FDEV_NAME BUILD_STATIC BUILD_SHELL BUILD_APP PCIE_GEN PCIE_BIFURCATED SCLK_F N_OUTSTANDING
+    N_CONFIG EN_PR EN_SHELL_PBLOCK FPLAN_PATH EOS_TIME STATIC_PROBE NR_ST_S0 NR_ST_S1 NR_SD NR_HST NR_DH_S0 NR_PR
+    COMP_CORES BUILD_OPT OPT_DIRECTIVE PLACE_DIRECTIVE PLACE_SUBDIRECTIVE PLACE_PHYS_OPT_DIRECTIVE
+    ROUTE_DIRECTIVE ROUTE_PHYS_OPT_DIRECTIVE COMPRESSED_BITSTREAM UNCOMPRESSED_BITSTREAM STATIC_PATH
+)
+# Shell a script is rendered for (base.tcl cfg(shell_idx)) and the suffix of that shell's scripts, projects and netlists:
+# 0 and none for shell 0; 1 and _1 for shell 1 (PCIe bifurcation, config_shell_1())
+set(SHELL_BUILD_IDX 0)
+set(SHELL_SFX "")
+
 ############################################
 ##        SOFTWARE DEPENDENCIES           ##
 ############################################
@@ -357,6 +383,51 @@ endfunction()
 macro(validation_checks_hw)
     if(NOT DEFINED CYT_DIR)
         message(FATAL_ERROR "Coyote directory not set.")
+    endif()
+
+    # Per-shell configuration (save_shell_config()): the last shell configured must be saved, and its per-shell values
+    # not changed afterwards, since the restores below would silently drop them
+    if(DEFINED SHELL_IDX AND NOT SHELL_1_SCOPE)
+        # N_REGIONS_1 is set at the end of validation_checks_hw(); the restores below would make a second call fail confusingly
+        if(DEFINED N_REGIONS_1)
+            message(FATAL_ERROR "validation_checks_hw() called twice; with save_shell_config(), call it once, after the last save.")
+        endif()
+        if(NOT SHELL_${SHELL_IDX}_SAVED)
+            message(FATAL_ERROR "SHELL_IDX=${SHELL_IDX} was not saved; call save_shell_config() before validation_checks_hw().")
+        endif()
+        foreach(V IN LISTS SHELL_CONFIG_VARS)
+            if(NOT "${${V}}" STREQUAL "${SHELL_${SHELL_IDX}_${V}}")
+                message(FATAL_ERROR "${V} was changed after save_shell_config() of shell ${SHELL_IDX}; set per-shell values (and call load_apps()) before saving.")
+            endif()
+        endforeach()
+        if(NOT "${EN_MEM_STRIPE}" STREQUAL "${SHELL_${SHELL_IDX}_EN_MEM_STRIPE}")
+            message(FATAL_ERROR "EN_MEM_STRIPE was changed after save_shell_config() of shell ${SHELL_IDX}; set per-shell values before saving.")
+        endif()
+    endif()
+
+    # Shell 1 must agree with shell 0 on the static layer and the flow
+    if(SHELL_1_SAVED AND NOT SHELL_1_SCOPE)
+        if(NOT PCIE_BIFURCATED)
+            message(FATAL_ERROR "A second shell (SHELL_IDX=1) requires PCIE_BIFURCATED=1.")
+        endif()
+        foreach(V IN LISTS SHELL_EQUAL_VARS)
+            if(NOT "${SHELL_0_${V}}" STREQUAL "${SHELL_1_${V}}")
+                message(FATAL_ERROR "${V} must be the same for both shells (shell 0: ${SHELL_0_${V}}, shell 1: ${SHELL_1_${V}}).")
+            endif()
+        endforeach()
+    endif()
+
+    # Validate shell 0 in this scope, as without save_shell_config(); shell 1 is validated in config_shell_1(), which sets SHELL_1_SCOPE
+    if(SHELL_0_SAVED AND NOT SHELL_1_SCOPE)
+        message("** Shell 0")
+        foreach(V IN LISTS SHELL_CONFIG_VARS)
+            set(${V} "${SHELL_0_${V}}")
+        endforeach()
+        if(DEFINED SHELL_0_EN_MEM_STRIPE)
+            set(EN_MEM_STRIPE ${SHELL_0_EN_MEM_STRIPE})
+        else()
+            unset(EN_MEM_STRIPE)
+        endif()
     endif()
 
     # On UltraScale+ devices, Coyote floorplans the shell and the static layer
@@ -781,6 +852,7 @@ macro(validation_checks_hw)
         endif()
 
         # PCIe bifurcation: two shells, each behind its own Gen5x8 QDMA
+        # Checked for each shell
         if(NOT (PCIE_BIFURCATED EQUAL 0 OR PCIE_BIFURCATED EQUAL 1))
             message(FATAL_ERROR "PCIE_BIFURCATED must be 0 or 1.")
         endif()
@@ -802,6 +874,10 @@ macro(validation_checks_hw)
             endif()
             if(EN_DCARD)
                 message(FATAL_ERROR "PCIE_BIFURCATED=1 supports only HBM as card memory.")
+            endif()
+            # Networking is also rejected on every Versal build (above); kept explicit for when Versal adds it
+            if(EN_NET)
+                message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support networking (EN_RDMA, EN_TCP, EN_SNIFFER).")
             endif()
         endif()
         
@@ -1063,10 +1139,97 @@ macro(validation_checks_hw)
     endif()
     list(JOIN PLACE_SUBDIRECTIVE " " PLACE_SUBDIRECTIVE_TCL)
 
+    # PCIe bifurcation: shell 1's vFPGAs (base.tcl, read by link, flow_dyn and bitgen); without save_shell_config() as many as shell 0's, 0 without bifurcation
+    set(N_REGIONS_1 0)
+    if(SHELL_1_SAVED)
+        set(N_REGIONS_1 ${SHELL_1_N_REGIONS})
+    elseif(PCIE_BIFURCATED)
+        set(N_REGIONS_1 ${N_REGIONS})
+    endif()
+
+endmacro()
+
+# PCIe bifurcation: shell 1's scripts, from its configuration, next to shell 0's with the suffix _1 (from create_hw())
+# A function scope keeps shell 1's configuration (save_shell_config()) out of shell 0's; without save_shell_config(), it is shell 0's
+function(config_shell_1)
+    if(SHELL_1_SAVED)
+        message("** Shell 1")
+        set(SHELL_1_SCOPE 1)
+        foreach(V IN LISTS SHELL_CONFIG_VARS)
+            set(${V} "${SHELL_1_${V}}")
+        endforeach()
+        if(DEFINED SHELL_1_EN_MEM_STRIPE)
+            set(EN_MEM_STRIPE ${SHELL_1_EN_MEM_STRIPE})
+        else()
+            unset(EN_MEM_STRIPE)
+        endif()
+
+        # validation_checks_hw() sets these only conditionally (or as cache defaults); reset them so they do not keep shell 0's values
+        set(STRM_CHAN -1)
+        set(CARD_CHAN -1)
+        set(EN_XCH_0 0)
+        set(EN_XCH_1 0)
+
+        validation_checks_hw()
+    endif()
+
+    # Shell 1's scripts read base_1.tcl and write their own projects, netlists and HLS IPs (suffix _1)
+    # They see cfg(shell_idx)=1 (e.g. the vFPGA debug hub address in user_infrastructure.tcl)
+    set(SHELL_BUILD_IDX 1)
+    set(SHELL_SFX "_1")
+    set(IPREPO_DIR ${CMAKE_BINARY_DIR}/iprepo_1)
+    file(MAKE_DIRECTORY ${IPREPO_DIR})
+
+    configure_file(${CYT_DIR}/scripts/cr_prjcts/write_hdl.py.in ${CMAKE_BINARY_DIR}/write_hdl_1.py)
+    configure_file(${CYT_DIR}/scripts/base.tcl.in ${CMAKE_BINARY_DIR}/base_1.tcl)
+    configure_file(${CYT_DIR}/scripts/apps/comp_hls.tcl.in ${CMAKE_BINARY_DIR}/comp_hls_1.tcl)
+    configure_file(${CYT_DIR}/scripts/apps/comp_spinal.tcl.in ${CMAKE_BINARY_DIR}/comp_spinal_1.tcl)
+    configure_file(${CYT_DIR}/scripts/cr_prjcts/cr_shell.tcl.in ${CMAKE_BINARY_DIR}/cr_shell_1.tcl)
+    configure_file(${CYT_DIR}/scripts/cr_prjcts/cr_user.tcl.in ${CMAKE_BINARY_DIR}/cr_user_1.tcl)
+    configure_file(${CYT_DIR}/scripts/synth/synth_shell.tcl.in ${CMAKE_BINARY_DIR}/synth_shell_1.tcl)
+    configure_file(${CYT_DIR}/scripts/synth/synth_user.tcl.in ${CMAKE_BINARY_DIR}/synth_user_1.tcl)
+endfunction()
+
+# Per-shell configuration (PCIe bifurcation): saves the configuration set so far as shell SHELL_IDX (0 or 1): the per-shell
+# variables (SHELL_CONFIG_VARS), the apps, and the values both shells must share (SHELL_EQUAL_VARS); call load_apps() first
+macro(save_shell_config)
+    # N_REGIONS_1 is set by validation_checks_hw()
+    if(DEFINED N_REGIONS_1)
+        message(FATAL_ERROR "save_shell_config() must come before validation_checks_hw().")
+    endif()
+    if(NOT (SHELL_IDX STREQUAL "0" OR SHELL_IDX STREQUAL "1"))
+        message(FATAL_ERROR "save_shell_config(): set SHELL_IDX to 0 or 1.")
+    endif()
+    if(SHELL_IDX EQUAL 1)
+        if(NOT PCIE_BIFURCATED)
+            message(FATAL_ERROR "A second shell (SHELL_IDX=1) requires PCIE_BIFURCATED=1.")
+        endif()
+        if(NOT SHELL_0_SAVED)
+            message(FATAL_ERROR "save_shell_config(): save shell 0 (SHELL_IDX=0) before shell 1.")
+        endif()
+    endif()
+    # Shell 1 inherits shell 0's apps; with a different N_REGIONS it must load its own
+    if(LOAD_APPS AND NOT LOAD_APPS_N_REGIONS EQUAL N_REGIONS)
+        message(FATAL_ERROR "Shell ${SHELL_IDX}: the apps were loaded for ${LOAD_APPS_N_REGIONS} vFPGAs, but N_REGIONS=${N_REGIONS}; call load_apps() after setting N_REGIONS.")
+    endif()
+
+    foreach(V IN LISTS SHELL_CONFIG_VARS SHELL_EQUAL_VARS)
+        set(SHELL_${SHELL_IDX}_${V} "${${V}}")
+    endforeach()
+    if(DEFINED EN_MEM_STRIPE)
+        set(SHELL_${SHELL_IDX}_EN_MEM_STRIPE ${EN_MEM_STRIPE})
+    else()
+        unset(SHELL_${SHELL_IDX}_EN_MEM_STRIPE)
+    endif()
+    set(SHELL_${SHELL_IDX}_SAVED 1)
 endmacro()
 
 # Load applications
 macro(load_apps)
+    # With save_shell_config(), the apps are part of each shell's saved configuration
+    if(SHELL_0_SAVED AND DEFINED N_REGIONS_1)
+        message(FATAL_ERROR "With save_shell_config(), call load_apps() before save_shell_config(), not after validation_checks_hw().")
+    endif()
 
     if(N_REGIONS EQUAL 0)
         message(FATAL_ERROR "N_REGIONS not set.")
@@ -1140,6 +1303,8 @@ macro(load_apps)
     message("**")
 
     set(LOAD_APPS 1)
+    # Checked by save_shell_config()
+    set(LOAD_APPS_N_REGIONS ${N_REGIONS})
 
 endmacro()
 
@@ -1191,6 +1356,11 @@ macro(gen_scripts)
 
     # Export CMake config
     configure_file(${CYT_DIR}/scripts/export.cmake.in ${CMAKE_BINARY_DIR}/export.cmake)
+
+    # PCIe bifurcation: shell 1's scripts (suffix _1)
+    if(PCIE_BIFURCATED)
+        config_shell_1()
+    endif()
 endmacro()
 
 # Generate dependency lists
@@ -1201,8 +1371,16 @@ macro(gen_dep_lists)
     # Synthesis
     set(DEP_DCP_LIST_SYNTH_STATIC ${CMAKE_BINARY_DIR}/checkpoints/static/static_synthed.dcp)
     set(DEP_DCP_LIST_SYNTH_SHELL ${CMAKE_BINARY_DIR}/checkpoints/shell/shell_synthed.dcp)
+    # PCIe bifurcation: shell 1's netlists, named as shell 0's with the suffix _1
     if(PCIE_BIFURCATED)
-        set(DEP_DCP_LIST_SYNTH_SHELL_1 ${CMAKE_BINARY_DIR}/checkpoints/shell/shell_1_synthed.dcp)
+        set(DEP_DCP_LIST_SYNTH_SHELL_1 ${CMAKE_BINARY_DIR}/checkpoints/shell/shell_synthed_1.dcp)
+        set(DEP_DCP_LIST_SYNTH_USER_1 "")
+        MATH(EXPR NN_REGIONS_1 "${N_REGIONS_1} - 1")
+        foreach(i RANGE ${NN_CONFIG})
+            foreach(j RANGE ${NN_REGIONS_1})
+                list(APPEND DEP_DCP_LIST_SYNTH_USER_1 ${CMAKE_BINARY_DIR}/checkpoints/config_${i}/user_synthed_c${i}_${j}_1.dcp)
+            endforeach()
+        endforeach()
     endif()
     set(DEP_DCP_LIST_SYNTH_USER  "")
     foreach(i RANGE ${NN_CONFIG})
@@ -1313,12 +1491,21 @@ macro(gen_targets)
     set(SYNTH_CMD_SHELL   COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell.tcl -notrace)
     set(SYNTH_CMD_USER    COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_user.tcl -notrace)
 
-    # PCIe bifurcation: each shell has its own project and netlist; the shell scripts take the shell index as argument
+    # PCIe bifurcation: shell 1 has its own scripts (suffix _1, config_shell_1()), projects and netlists
     if(PCIE_BIFURCATED)
-        set(SHELL_PRJCT_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_shell.tcl -notrace -tclargs 0
-                            COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_shell.tcl -notrace -tclargs 1)
-        set(SYNTH_CMD_SHELL   COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell.tcl -notrace -tclargs 0)
-        set(SYNTH_CMD_SHELL_1 COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell.tcl -notrace -tclargs 1)
+        set(SHELL_PRJCT_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_shell.tcl -notrace
+                            COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_shell_1.tcl -notrace)
+        set(SYNTH_CMD_SHELL_1 COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_shell_1.tcl -notrace)
+        set(APP_PRJCT_CMD_1 COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_user_1.tcl -notrace)
+        set(SYNTH_CMD_USER_1 COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/synth_user_1.tcl -notrace)
+        if(LOAD_APPS OR SHELL_1_LOAD_APPS)
+            if(VITIS_HLS_MODE STREQUAL "vitis_hls")
+                set(HLS_SYNTH_CMD_1 COMMAND ${VITIS_HLS_BINARY} -f comp_hls_1.tcl)
+            else()
+                set(HLS_SYNTH_CMD_1 COMMAND ${VITIS_HLS_BINARY} --tcl comp_hls_1.tcl --mode hls)
+            endif()
+            set(SPINAL_HDL_GEN_CMD_1 COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/comp_spinal_1.tcl -notrace)
+        endif()
     endif()
 
     set(LINK_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/link.tcl -notrace)
@@ -1351,9 +1538,12 @@ macro(gen_targets)
             ${NET_SYNTH_CMD}
             ${HLS_SYNTH_CMD}
             ${SPINAL_HDL_GEN_CMD}
+            ${HLS_SYNTH_CMD_1}
+            ${SPINAL_HDL_GEN_CMD_1}
             ${STATIC_PRJCT_CMD}
             ${SHELL_PRJCT_CMD}
             ${APP_PRJCT_CMD}
+            ${APP_PRJCT_CMD_1}
         )
     elseif(BUILD_SHELL)
         add_custom_target(project 
@@ -1374,7 +1564,7 @@ macro(gen_targets)
     # Synth
     # -----------------------------------
     add_custom_target(synth 
-        DEPENDS ${DEP_DCP_LIST_SYNTH_USER}
+        DEPENDS ${DEP_DCP_LIST_SYNTH_USER} ${DEP_DCP_LIST_SYNTH_USER_1}
     )
 
     if(BUILD_APP)
@@ -1386,8 +1576,17 @@ macro(gen_targets)
         add_custom_command(
             OUTPUT ${DEP_DCP_LIST_SYNTH_USER}
             ${SYNTH_CMD_USER}
-            DEPENDS ${DEP_DCP_LIST_SYNTH_SHELL} ${DEP_DCP_LIST_SYNTH_SHELL_1}
+            DEPENDS ${DEP_DCP_LIST_SYNTH_SHELL}
         )
+
+        # PCIe bifurcation: shell 1's user netlists
+        if(PCIE_BIFURCATED)
+            add_custom_command(
+                OUTPUT ${DEP_DCP_LIST_SYNTH_USER_1}
+                ${SYNTH_CMD_USER_1}
+                DEPENDS ${DEP_DCP_LIST_SYNTH_SHELL_1}
+            )
+        endif()
 
         if(BUILD_SHELL)
             add_custom_command(
@@ -1431,7 +1630,7 @@ macro(gen_targets)
             add_custom_command(
                 OUTPUT ${DEP_DCP_LIST_LINK}
                 ${LINK_CMD}
-                DEPENDS ${DEP_DCP_LIST_SYNTH_USER}
+                DEPENDS ${DEP_DCP_LIST_SYNTH_USER} ${DEP_DCP_LIST_SYNTH_USER_1}
             )
 
             # Shell place & route
