@@ -74,6 +74,8 @@ create_hw()                           # gen_scripts() + gen_targets()
 
 Exactly one of `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` must be 1 (`NN != 1` -> fatal "Choose one build flow").
 
+**For now:** `validation_checks_hw()` switches a shell-flow build to the static flow on every board, because the shipped checkpoints lack the shell BAR layout (and, on the V80, the PL NVMe pins of `cyt_top`). `EN_PR=1` is then fatal. On the V80 the switch sets `SCLK_F` to 333, the static clock of the shell flow, and prints a warning; a build configured with `BUILD_STATIC=1` keeps its `SCLK_F`.
+
 | Flow | Flags | What is synthesized | Static layer | Result |
 |---|---|---|---|---|
 | **Shell flow** (default) | `BUILD_SHELL=1` | shell (dynamic layer + services) + every user app (`N_CONFIG x N_REGIONS`) | linked from `STATIC_PATH` (`static_routed_locked_<dev>.dcp`, or `..._v80_gen<PCIE_GEN>.dcp`) | full image `cyt_top.*`, partial shell `shell_top.*`, (PR) vFPGA partials |
@@ -120,9 +122,11 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
 | `HBM_SPLIT` | 0 | 0/1 | Concatenate HBM ports (`cr_hbm_split.tcl`) for throughput | US+ HBM only; Versal forced to 0 with warning |
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
+| `EN_PCIE_MEM` | 0 | 0/1 | Card memory in the shell BAR (`pcie_mem_split`, [shell_top.md](../shell/shell_top.md#22-address-map-of-axi_main-offsets-within-the-upper-half-of-the-shell-bar-driver-bar_shell_config)); needed by HOST NVMe card buffers, not set by `EN_NVME` | Requires `EN_MEM` (fatal) |
+| `N_PCIE_MEM_CHAN` | 1 | 1/2/4/8 | Memory channels of the shell BAR card memory path (`EN_PCIE_MEM`) | More than 1 needs memory striping (`EN_MEM_STRIPE`; fatal otherwise) |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
-| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
+| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_PCIE_MEM_CHAN` (if `EN_PCIE_MEM`) + `N_NET_CHAN` (if TCP/RDMA) + `NVME_PL_MEM_CHAN` (NVMe PL with card memory) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
@@ -133,14 +137,16 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `TCP_RX_QUEUE_BYTES` | 262080 | multiple of 64, 64..262080 | Per-vFPGA TCP RX queue and initial TOE RX credit; one vFPGA's RX is at most this per RTT ([network.md](../services/network.md#51-tcpip-toe-on-the-generic-interfaces)) | |
 | `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | 0/1, vFPGA id | Packet sniffer; turns on `EN_NET`. Needs `EN_RDMA` or `EN_TCP` too (example 11 sets `EN_RDMA=1`): the network HLS subdirs are gated on `EN_TCP OR EN_RDMA`, so a sniffer-only build has no `services` target and `make project` fails at `make services` | Versal: accepted, not known to be built |
 | `EN_HOST_NETWORKING` | 0 | 0/1 | Raw Ethernet streams to/from vFPGA 0 ([network.md](../services/network.md#52-host-networking-en_host_networking)); turns on `EN_NET`; needs `EN_RDMA` or `EN_TCP` too (NET-07) | |
+| `EN_NVME`, `NVME_ATTACH`, `NVME_QUEUE_DEPTH`, `NVME_NUM_DEVICES`, `NVME_PL_*` | 0, `HOST`, 64, 1 | see [nvme.md](../services/nvme.md#2-configuration-cmake) | NVMe storage service | HOST: US+ and V80; PL: V80 only |
 | `EN_XTERM` | 1 | 0/1 | Colored (`tput`) Tcl console output via `color` proc in `base.tcl`; set 0 for plain logs | |
 | `EN_NET_0` / `EN_NET_1` | 1 / 0 | exactly one (both = fatal) | QSFP port (`QSFP` = 0/1) | V80: `EN_NET_0` only (`EN_NET_1` fatal) |
 | `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER\|EN_HOST_NETWORKING` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC (US+) or the DCMAC BD `cr_dcmac.tcl` (Versal, Vivado >= 2025.1) | |
 | `PMTU_HOST`, `PMTU_CARD`, `PMTU_RDMA`, `PMTU_TCP` | 4096, 4096, 4096, 32768 | power of 2, 64..32768; `PMTU_RDMA` <= 4096 | Packetisation per stream type; `PMTU_RDMA` is also the HLS RoCE PMTU. Deprecated `PMTU_BYTES` (default -1) overrides the first three | |
 | `N_OUTSTANDING` | 8 | | Outstanding transactions; scales FIFO depths | Versal/QDMA: driver `QDMA_N_ACTIVE_QUEUES` (64) must be >= `3*N_OUTSTANDING`, else rebuild driver |
-| `ACLK_F` | 250 | MHz | Shell/system clock; `ACLK_P=1000/ACLK_F` | |
+| `ACLK_F` | 250 | MHz | Shell/system clock; `ACLK_P=1000/ACLK_F` | Versal: `aclk` source depends on `SCLK_F` ([shell_top.md](../shell/shell_top.md#6-clock-domains-and-cdc)) |
 | `EN_NCLK` / `NCLK_F` | 1 / 250 | | Network clock crossing + freq | net builds |
 | `EN_UCLK` / `UCLK_F` | 0 / 250 | | Separate vFPGA (user) clock; also HLS target clock period. If `EN_UCLK=0`, user clock = `ACLK_F` | |
+| `EN_VCLK` / `VCLK_F` | 1 / 250 | | NVMe clock crossing + freq; `EN_VCLK=0`: NVMe core on `aclk` ([nvme.md](../services/nvme.md#3-clocks)) | Forced to 0 without `EN_NVME` |
 | `HCLK_F` | *derived* (450 u55c/u280, 400 v80, 1 u200/u250) | do not set | HBM clock; **overwritten by validation** (a user value is ignored) | HBM devices |
 | `SCLK_F` | 250 | MHz | Static-layer clock | Versal only (CIPS-generated); US+ fixed 250. V80 shell flow: forced to **333** (checkpoint was built at that value); only honoured in static flow |
 | `PCIE_GEN` | 4 | 4 or 5 | V80: Gen4x16 or Gen5x8 (`PCIE_GT_BITS` 16/8); picks checkpoint `..._gen<N>.dcp` | Versal only; US+ is Gen3x16 |
@@ -172,6 +178,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
 | `PCIE_GT_BITS` | 16 (US+, V80 Gen4), 8 (V80 Gen5) |
+| `NVME_ATTACH_HOST`/`NVME_ATTACH_PL`, `NVME_EN_CARD_MEM`, `NVME_CARD_WINDOW` | NVMe flags, see [nvme.md](../services/nvme.md#2-configuration-cmake) |
 
 Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_inst` scripts; `EN_GP_CTRL/STAT/RW` read undefined `N_GP_*`; `lynx_pkg` tests `cnfg.en_uc`/`cnfg.en_xch_2` which `base.tcl` never defines (always false).
 
@@ -182,6 +189,9 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET_1` (networking only on QSFP 0); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280: 1), not a user parameter.
+- `EN_PCIE_MEM` without `EN_MEM`; `N_PCIE_MEM_CHAN` not 1/2/4/8, or above 1 without memory striping (`EN_MEM_STRIPE`).
+- `N_MEM_CHAN` above `MAX_MEM_CHAN`, the ports of the memory design: US+ HBM 32 (16 with `HBM_SPLIT`), DDR 16, V80 65.
+- `EN_NVME`: the attachment rules in [nvme.md](../services/nvme.md#1-host-vs-pl) and the value ranges in its section 2.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
@@ -309,6 +319,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 | `EN_STRM`, `EN_MEM`, `N_STRM_AXI`, `N_CARD_AXI`, `HBM_IMPL=block` | `STRM_FLOW`, `MEM_FLOW`, ..., `BLOCK_MEM_IMPL_EN` | `mem_cnfg` -> `en_strm`, `en_mem`, `n_host_axi`, `n_card_axi`, `en_block_mem` |
 | `EN_PR`, `EN_SHELL_PBLOCK`, `EOS_TIME` | `PR_FLOW`, `SHELL_PBLOCK_EN`, `RECONFIG_EOS_TIME` | `pr_cnfg`, `shell_pblock_cnfg` -> `en_pr`, `en_shell_pblock` (driver writes `reconfig_eost` from its `eost` module param) |
 | `EN_RDMA`/`EN_TCP`, `QSFP` | `RDMA_FLOW`, `TCP_FLOW`, `QSFP` | `rdma_cnfg`/`tcp_cnfg` -> `en_rdma`, `en_tcp`, `qsfp` (IP/MAC come from driver module params) |
+| `EN_NVME`, `NVME_*` | `NVME_FLOW`, ... | `nvme_cnfg` -> `en_nvme`, `nvme_attach`, ... ([nvme.md](../services/nvme.md#2-configuration-cmake)) |
 
 - `N_STRM_AXI` and `N_CARD_AXI` are each 6-bit fields (`N_STRM_AXI_MASK` 0xfc, `N_CARD_AXI_MASK` 0x3f00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
 - Not discoverable (compile-time only): `PMTU_BYTES`, `N_OUTSTANDING`, `STRIPE_FRAG_SIZE`, clocks. Driver-side limits to keep in sync: `QDMA_N_ACTIVE_QUEUES >= 3*N_OUTSTANDING` and `MAX_N_REGIONS` in [coyote_defs.h](../../../driver/include/coyote_defs.h).

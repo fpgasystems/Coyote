@@ -42,13 +42,14 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - When editing software files, ensure the driver compiles without any new warnings or errors. 
 
 ### Examples
-- Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6) and reconfiguration (Example 5) are unsupported in sim.
+- Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6), reconfiguration (Example 5) and NVMe (Example 14) are unsupported in sim.
 
 ## Gotchas
-- The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`.
+- The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`. Until new checkpoints are provided (they lack the shell BAR layout), `validation_checks_hw` switches every shell build to the static flow, so `EN_PR=1` is fatal.
 - Networking on Versal (V80) uses the DCMAC (200G) on QSFP 0 only (`EN_NET_1` is a CMake fatal error), needs Vivado ≥ 2025.1 and has no RDMA retransmission (NET-20). The sniffer and host networking need `EN_RDMA` or `EN_TCP` (NET-07).
 - Host networking (`EN_HOST_NETWORKING`) is hard-wired to vFPGA 0; with `EN_TCP` all IPv4 TCP goes to the TOE, not to the host (NET-21).
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.
+- The shell BAR (BAR2, `axi_main`) holds card memory (with `EN_PCIE_MEM`) in its lower half and the shell registers in its upper half; the static layer inverts bit `BAR_MEM_BITS` (`lynx_pkg`), so the shell sees its registers at 0.
 - In the app flow (`BUILD_APP`), shell parameters from `export.cmake` override any `-D` you pass.
 - `N_REGIONS` ≤ 15: MSI-X vector 15 is reserved for reconfiguration.
 - An SW build without `EN_AVX` hangs on an AVX shell. An `EN_AVX` SW build adapts at runtime.

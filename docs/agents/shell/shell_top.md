@@ -20,6 +20,7 @@ This file covers the shell skeleton, the control-path address map, the shell-lev
 | [cnfg_slave_avx.sv](../../../hw/hdl/shell/cnfg_slave_avx.sv) | Same registers, AXI4 256-bit, one posted command = one 256-bit write (`EN_AVX=1`) |
 | [shell_data_cc.sv](../../../hw/hdl/shell/shell_data_cc.sv) | xclk <-> aclk crossing of host data streams, DMA requests, writeback, user IRQs |
 | [shell_split_data.sv](../../../hw/hdl/shell/shell_split_data.sv) | 1 -> N_CHAN fan-out of one static channel (only instantiated if `N_CHAN > N_SCHAN`) |
+| [pcie_mem_split.sv](../../../hw/hdl/shell/pcie_mem_split.sv), [pcie_mem_stripe.sv](../../../hw/hdl/stripe/pcie_mem_stripe.sv) | Card memory path of `axi_main` (`EN_PCIE_MEM`, section 2.2) |
 | [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `lynxTypes` package + `` `define EN_* `` flags: all SV params (N_REGIONS, AXI_BPSS_BAR_BITS, ...) |
 | [user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt), [shell_clk_tmplt.txt (Versal)](../../../hw/templates/versal/shell_clk_tmplt.txt) | XDC templates for the user-flow clock and Versal xclk |
 | [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in) | Renders the templates per build flow (`static`/`shell`/`user`) |
@@ -95,20 +96,21 @@ Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`)
 
 `shell_ctrl_cc` ([shell_ctrl_tmplt.txt](../../../hw/templates/common/shell_ctrl_tmplt.txt)) only instantiates BD `design_ctrl` and maps the AXI interface structs onto its flattened ports. It does three jobs:
 
-1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`). All three outputs are *always* generated; `EN_NCLK`/`EN_UCLK` only decide whether downstream logic crosses into them. `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`.
-2. **Resets**: three `proc_sys_reset` (a/n/u), `ext_reset_in = xresetn`, `slowest_sync_clk` = each generated clock -> `aresetn/nresetn/uresetn`. (`dcm_locked` is not wired.)
+1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`), `vclk` (`VCLK_F`, only with `EN_VCLK`; otherwise `shell_ctrl` drives `vclk` = `aclk`). `nclk` and `uclk` are *always* generated; `EN_NCLK`/`EN_UCLK` only decide whether downstream logic crosses into them. Versal sources differ, see [section 6](#6-clock-domains-and-cdc). `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`.
+2. **Resets**: `proc_sys_reset` a/n/u (v with `EN_VCLK`), `ext_reset_in = xresetn`, `slowest_sync_clk` = each clock -> `aresetn/nresetn/uresetn/vresetn`. (`dcm_locked` is not wired.)
 3. **Control crossbar**: one slave `axi_main` (AXI4, 512b data, 64b addr, ID 6b, on `xclk`) split into masters on `aclk`:
    - `axi_cnfg` : AXI4-Lite 64b
    - `axi_ctrl_i`: AXI4-Lite 64b, one per region
    - `axim_ctrl_i`: AXI4 256b (only if `EN_AVX`), one per region
    - Master numbering: M00 = cnfg; no-AVX: M(1+i) = ctrl_i; AVX: M(1+2i) = ctrl_i, M(2+2i) = axim_ctrl_i. `NUM_MI = 1 + n_reg (x2 if AVX)`.
-   - US+: `axi_interconnect` 2.1 (`STRATEGY=2`, `S00_HAS_REGSLICE=4`, `S00_HAS_DATA_FIFO=2`, per-M regslice; xclk on S side, `aclk` on M side). Versal: `smartconnect` 1.0 (`NUM_CLKS=2`; `aclk`=xclk, `aclk1`=clk_wiz out1), no `arregion/awregion` pins (template omits them via `fpga_arch == 'ultrascale_plus'` guards).
+   - HOST NVMe: three more masters `axi_nvme_prp/sq/cq` (on `vclk` with `EN_VCLK`), [../services/nvme.md](../services/nvme.md#4-address-windows).
+   - US+: `axi_interconnect` 2.1 (`STRATEGY=2`, `S00_HAS_REGSLICE=4`, `S00_HAS_DATA_FIFO=2`, per-M regslice; xclk on S side, `aclk` on M side). Versal: `smartconnect` 1.0 (`aclk`=xclk, then the wizard's `aclk` unless `aclk` is `xclk`, then `vclk` for HOST NVMe with `EN_VCLK` and without a single clock; `NUM_CLKS` counts them), no `arregion/awregion` pins (template omits them via `fpga_arch == 'ultrascale_plus'` guards).
 
-### 2.2 Address map of `axi_main` (offsets within the shell BAR, driver `BAR_SHELL_CONFIG`)
+### 2.2 Address map of `axi_main` (offsets within the upper half of the shell BAR, driver `BAR_SHELL_CONFIG`)
 
-Naming: throughout this doc "BAR2" = driver index `BAR_SHELL_CONFIG = 2` into `bar[CYT_BARS=3]`, i.e. the third Coyote BAR (the 64-bit PCIe BARs are 0, 2, 4 -> static regs, DMA core regs, shell bypass; see comment above `CYT_BARS` in [coyote_defs.h](../../../driver/include/coyote_defs.h)). So physically it is PCIe BAR4.
+Naming: throughout this doc "BAR2" = driver index `BAR_SHELL_CONFIG = 2` into `bar[CYT_BARS=3]`, i.e. the third Coyote BAR (the 64-bit PCIe BARs are 0, 2, 4 -> static regs, DMA core regs, shell bypass; see comment above `CYT_BARS` in [coyote_defs.h](../../../driver/include/coyote_defs.h)). So physically it is PCIe BAR4. "BAR2 + x" is offset x in its upper half.
 
-The static layer masks the bypass-BAR address to `AXI_BPSS_BAR_BITS = 28` bits (256 MB BAR; `lynx_pkg`, [static_top templates](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt)), so these offsets are the PCIe BAR offsets.
+The static layer masks the bypass-BAR address to `AXI_BPSS_BAR_BITS = BAR_MEM_BITS + 1` bits and inverts bit `BAR_MEM_BITS` (`lynx_pkg`, [static_top templates](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt)), so these offsets are the offsets in the upper half of BAR2, and its lower half (card memory) appears at `BAR_MEM_BASE`. With `EN_PCIE_MEM`, `pcie_mem_split` sends the memory half (from `BAR_MEM_BASE`) to card memory as `MEM_OFFSET + offset` (through `axi_ccross` and `pcie_mem_stripe`, `N_PCIE_MEM_CHAN` channels, [../services/memory.md](../services/memory.md#2-memory-channel-numbering-important)) and the rest to `shell_ctrl_cc`, in request order; a control write waits for the responses of earlier memory writes, and a control read waits until every control write accepted or offered by the time it arrives has its response. Without it, `axi_main` goes to `shell_ctrl_cc` directly and the lower half maps nothing.
 
 | Segment | Offset | Range | Sink (AXI) | Driver const |
 |---|---|---|---|---|
@@ -153,6 +155,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 8 (0x40) | `TCP_CNFG_REG` | R | [0] `TCP_FLOW`, [1] `QSFP` | `tcp_cnfg` -> `en_tcp` |
 | 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (left unconnected in `shell_top`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid`) |
 | 10 (0x50) | `CTRL_DP_REG_CLR` | W1C | clears bits of reg 9 | `reconfig_dcpl_app_clr` (`reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`) |
+| 11 (0x58) | `NVME_CNFG_REG` | R | NVMe configuration (`EN_NVME`), bits in [../services/nvme.md](../services/nvme.md#2-configuration-cmake) | `nvme_cnfg` -> `en_nvme`, `nvme_attach`, ... |
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
 | 34 (0x110) | `TCP_OFFS_REG` | RW | DDR/HBM offset for TCP buffers -> `m_ddr_offset_addr_tcp` | `tcp_offs` |
@@ -163,10 +166,10 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 
 Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET[63:32] <= 1'b1`, i.e. just bit 32 (`shell_slave.sv` reset block), and RDMA/TCP offsets=0 are defined); the decouple bits rely on the driver (or synthesis don't-care) before first write. `N_HDMA_STAT_REGS`/`N_NET_STAT_REGS` in the driver are 12 / 10 slots (padded: `reserved_3[32-12]`, index 105 not implemented in RTL).
 
-Aliasing: `shell_slave` decodes only `ADDR_MSB = log2(128)` index bits (1 KB) of the 32 KB `axi_cnfg` aperture, so offsets repeat every 0x400. Stats-ioctl mismatch: `IOCTL_SHELL_HDMA_STATS` copies `n_fpga_chan * N_HDMA_STAT_CH_REGS` words, and `N_HDMA_STAT_CH_REGS = 12/XDMA_MAX_NUM_CHANNELS(3) = 4`, but RTL/sysfs ([coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), `cyt_attr_hstats_show`) use **3 regs per channel**, so ioctl channel 1 data is shifted by one register.
+Aliasing: `shell_slave` decodes only `ADDR_MSB = log2(128)` index bits (1 KB) of the 32 KB `axi_cnfg` aperture (of its lower 16 KB with `EN_NVME`, [../services/nvme.md](../services/nvme.md#4-address-windows)), so offsets repeat every 0x400. Stats-ioctl mismatch: `IOCTL_SHELL_HDMA_STATS` copies `n_fpga_chan * N_HDMA_STAT_CH_REGS` words, and `N_HDMA_STAT_CH_REGS = 12/XDMA_MAX_NUM_CHANNELS(3) = 4`, but RTL/sysfs ([coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), `cyt_attr_hstats_show`) use **3 regs per channel**, so ioctl channel 1 data is shifted by one register.
 
 ### 3.1 How to add a shell-level register
-1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..10, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
+1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..11, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
 2. Wire the new port in [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) `shell_slave inst_shell_slave (...)` (guard with `{% if cnfg.en_* %}` and mirror with `` `ifdef`` in the module).
 3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 11..31 = `reserved_0[21]`, 36..63 = `reserved_2[28]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
 4. Rebuild shell *and* driver; bump `SHELL_PROBE` if the driver must reject old shells.
@@ -237,7 +240,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 | `postCmd(o3,o2,o1,o0)` <- `invoke()` ([cThread.cpp](../../../sw/src/cThread.cpp)) | AVX store or 4 stores to the cnfg window, FIFO throttle: see [../user/user_top.md#71-invoke---registers---hardware](../user/user_top.md#71-invoke---registers---hardware) | none | cnfg window, reg 0 | `cnfg_slave*`: `CTRL_REG` write -> `m_host_sq` |
 | `checkCompleted(oper)` / `clearCompleted()` ([cThread.cpp](../../../sw/src/cThread.cpp)) | reads `wback[]` (EN_WB) or the counter reg; clear writes `CTRL_CLR_STAT\|ctid<<10`: see [../user/user_top.md#71-invoke---registers---hardware](../user/user_top.md#71-invoke---registers---hardware) | writeback buffer allocated by driver, base written into `wback[4]` regs | wb: host DRAM; else cnfg `0x200+ctid*8` (non-AVX) / `0x800+ctid*32` (AVX) | per-pid `ram_tp_nc` counters; `wback` FIFO |
 | `cThread::doArpLookup`, `cThread::writeQpContext` (writes QP context and connection regs) | MMIO to `NET_ARP_REG`, `RDMA_CTX_*`, `RDMA_CONN_*` | none | cnfg window | `m_arp_lookup_request`, `m_rdma_qp_interface`, `m_rdma_conn_interface` |
-| `IOCTL_READ_SHELL_CONFIG` (ctor) | `ioctl` | `vfpga_ops.c`: packs `en_*`/`n_fpga_*` cached at probe by `read_shell_config()` into `tmp[0]`; only `ctrl_cnfg` (0x18, `tmp[1]`) is read live from the register ([vfpga_ops.c](../../../driver/src/vfpga/vfpga_ops.c)) | BAR2 + 0x00..0x40 | `shell_slave` regs 1-8 |
+| `IOCTL_READ_SHELL_CONFIG` (ctor) | `ioctl` | `vfpga_ops.c`: packs `en_*`/`n_fpga_*` cached at probe by `read_shell_config()` into `tmp[0]`; only `ctrl_cnfg` (0x18, `tmp[1]`) is read live from the register ([vfpga_ops.c](../../../driver/src/vfpga/vfpga_ops.c)) | BAR2 + 0x00..0x40, 0x58 | `shell_slave` regs 1-8, 11 |
 | `IOCTL_SET/GET_IP_ADDRESS`, `..._MAC_...` | `ioctl` | `vfpga_ops.c` (`case IOCTL_SET_IP_ADDRESS` etc.) | BAR2 + 0x100 / 0x108 | `shell_slave` -> `network_top` |
 | mapped-memory ioctls (`IOCTL_MAP_USER_MEM`, offload/sync) | `ioctl` | `vfpga_gup.c`, `vfpga_hw.c` (`create_tlb_mapping` -> `fpga_lTlb/fpga_sTlb` = `+0x0` / `+0x10000`; `offl_*`, `sync_*` regs) | cnfg + TLB windows | `tlb_slave_axil`, `cnfg_slave` offload/sync queues (see [../services/mmu.md](../services/mmu.md), [../services/memory.md](../services/memory.md)) |
 | Reconfiguration (`cRcnfg`) | `IOCTL_RECONFIGURE_APP` | `reconfig_ops.c` set/clear `reconfig_dcpl_app_set/clr` | BAR2 + 0x48/0x50 | `shell_slave` `m_decouple` -> `dcpl_select` -> decouplers ([../static/reconfig.md](../static/reconfig.md)) |
@@ -254,7 +257,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 
 | Register | RTL source | Driver accessor | SW accessor |
 |---|---|---|---|
-| shell probe/config (idx 0-8) | `shell_slave.sv` | `read_shell_config()` (`coyote_setup.c`) | `IOCTL_READ_SHELL_CONFIG` -> `FpgaCnfg::parseCnfg/parseCtrlReg` ([cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
+| shell probe/config (idx 0-8, 11) | `shell_slave.sv` | `read_shell_config()` (`coyote_setup.c`) | `IOCTL_READ_SHELL_CONFIG` -> `FpgaCnfg::parseCnfg/parseCtrlReg` ([cDefs.hpp](../../../sw/include/coyote/cDefs.hpp)) |
 | `CTRL_DP_REG_SET/CLR` | `shell_slave.sv` (`assign m_decouple = slv_reg[CTRL_DP_REG_SET][0+:N_REGIONS]`) | `shell_cnfg->reconfig_dcpl_app_set/clr` | via `cRcnfg` ioctls |
 | IP/MAC | `shell_slave.sv` | sysfs / ioctls / module params `ip_addr`,`mac_addr` | `cThread` ctor (`IOCTL_GET_IP_ADDRESS`) for RDMA QP setup |
 | `CTRL/VADDR_*/CTRL_2` | `cnfg_slave*.sv` | (driver does not post commands; only offload/sync) | `postCmd` |
@@ -272,15 +275,19 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 | Clock | Source | Freq knob | Users |
 |---|---|---|---|
 | `xclk`/`xresetn` | static layer (US+: XDMA 250 MHz fixed; Versal: `SCLK_F`, V80 shell/app flows force 333 MHz) | `SCLK_F` (Versal only) | `axi_main`, `shell_data_cc` static side, interconnect S side, Versal debug hub |
-| `aclk`/`aresetn` | `clk_wiz` out1 | `ACLK_F` (250 default) | shell logic: `shell_slave`, `cnfg_slave*`, `dynamic_top`, `mmu_top`, memory stack, network control; `axi_cnfg/ctrl/axim` |
+| `aclk`/`aresetn` | `clk_wiz` out1; Versal: `xclk` if `ACLK_F == SCLK_F` | `ACLK_F` (250 default) | shell logic: `shell_slave`, `cnfg_slave*`, `dynamic_top`, `mmu_top`, memory stack, network control; `axi_cnfg/ctrl/axim` |
 | `nclk`/`nresetn` | `clk_wiz` out2 | `NCLK_F`, gated by `EN_NCLK` | network stack core (MAC side; without `EN_NCLK` the stack runs on the CMAC clock (US+) or `aclk` (Versal)); [../services/network.md](../services/network.md) |
 | `uclk`/`uresetn` | `clk_wiz` out3 | `UCLK_F`, gated by `EN_UCLK` | vFPGA user logic only (`user_wrapper` clocked by `uclk` if `EN_UCLK` else `aclk`) |
+| `vclk`/`vresetn` | `clk_wiz` (last output) with `EN_VCLK`; otherwise `aclk`/`aresetn` (`shell_ctrl`) | `VCLK_F`, gated by `EN_VCLK` (0 without `EN_NVME`) | NVMe core `nvme_top`, HOST `axi_nvme_prp/sq/cq` masters, PL control ports of `design_plnvme`; without `EN_VCLK` these run on `aclk` ([../services/nvme.md](../services/nvme.md#3-clocks)) |
 | `hclk` (HBM) | US+: `IBUFDS0_inst` from the board `hbm_clk_clk_p/n` pins, `hresetn = lckresetn` ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt), `logic hresetn`, `assign hresetn = lckresetn`) into `design_hbm`; Versal: `clk_gen_hbm` from `aclk` | `HCLK_F`: u55c/u280 450 MHz, u200/u250 1 (no HBM), v80 400 (per-device `set(HCLK_F ...)` in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)); Versal recommend `2*ACLK_F` | HBM AXI ports (US+: CDC inside `design_hbm`; Versal: width converter 512->256 + CDC `hbm_cc_dwc_i` in shell_top) |
 | `dclk` | static (US+, 100 MHz) / Versal: `xclk` | - | debug bridge, BSCAN, network init clock |
+
+Versal: when `ACLK_F` and every enabled `NCLK_F`/`UCLK_F`/`VCLK_F` equal `SCLK_F` (`use_single_clk` in `cr_ctrl.tcl`) there is no clock wizard, every clock is `xclk` and `lckresetn` is constant 1. Otherwise the wizard makes `aclk` (unless it is `xclk`), `nclk`, `uclk` and `vclk` (with `EN_VCLK`), in this order. The PL NVMe block design has its own QDMA clock (250 MHz), see [nvme.md](../services/nvme.md#3-clocks).
 
 CDC points:
 - **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
 - **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
+- **aclk <-> vclk** (`EN_VCLK`): around `nvme_top` in `dynamic_top`, and in the control interconnect (HOST) or `design_plnvme` (PL); list in [nvme.md](../services/nvme.md#3-clocks).
 - **aclk <-> nclk**: inside `network_top` (US+: `CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`; Versal: `CROSS_EARLY=0`, `CROSS_LATE=EN_NCLK`, the DCMAC BD crosses into nclk itself).
 - User constraint file ([user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt)): `create_clock -period uclk_p [get_ports aclk]` of the user wrapper (`uclk_p` falls back to `aclk` period when `EN_UCLK=0`, [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)); `CLOCK_BUFFER_TYPE NONE` on `aclk` when `EN_PR` (Vivado AR 73360: no clock buffers across PR boundaries); US+ also constrains `dclk` 10 ns and wires the user debug core `inst_debug_bridge_user` to it.
 
@@ -307,7 +314,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 - **SW/HW AVX mismatch hangs the bus.** In AVX shells `axi_ctrl_cnfg` is tied off with `AXIL_TIE_OFF_S` (`awready=arready=1`, `wready=0`, `bvalid=rvalid=0`): software built without `EN_AVX` (`sw/CMakeLists.txt` option) maps `MMAP_CNFG` and any access to `+0x30000` never completes. Conversely, SW built with `EN_AVX` against a non-AVX shell correctly falls back (runtime `fcnfg.en_avx`). Build HW and SW with the same `EN_AVX`.
 - `EN_AVX`: lTLB/sTLB/user CSR still go through `axi_ctrl` (AXI4L); *only* cnfg moves to `axim_ctrl`.
 - Address pairing is rigid: `cr_ctrl.tcl` segment offsets, `dyn_crossbar` base addresses (`shell_infrastructure.tcl`, `cr_xbar.tcl`) and `coyote_defs.h` (`VFPGA_CTRL_OFFS=0x100000`, `VFPGA_CTRL_SIZE=256K`, `*_USER_OFFS=0x20000`, `*_CNFG_OFFS=0x30000`, `*_AVX_OFFS=0x1000000`) must change together; `0x10 + 4*i` / `0x100 + 4*i` formulas are duplicated in three Tcl places.
-- Region count limits: `N_REGIONS <= 15` (CMake), `MAX_N_REGIONS=16` in driver; BAR window max index must stay < 256 MB (`AXI_BPSS_BAR_BITS=28`) -> `0x100_0000 + 15*0x40000` fits.
+- Region count limits: `N_REGIONS <= 15` (CMake), `MAX_N_REGIONS=16` in driver; BAR window max index must stay < `BAR_MEM_BASE` -> `0x100_0000 + 15*0x40000` fits.
 - `CTRL_REG` write posts a request **on every write** (`post <= 1'b1`), also for clear-stat; the non-AVX flow depends on writing reg 0 last.
 - Completion counters are per **pid** (6 bits, `N_CTID_MAX=64`); wrap/clear with `CTRL_CLR_STAT`. RDMA counters (non-AVX 0x400 range) and `STAT_RDMA_REG` (128) in SW.
 - `N_SCHAN` (2) vs `N_CHAN`: `shell_split_data` is instantiated only for `N_CHAN > N_SCHAN`, which does not occur today; keep it as the guarded branch when adding shell channels (also needs a mux on the static side).

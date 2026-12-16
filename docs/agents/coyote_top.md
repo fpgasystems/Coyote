@@ -9,7 +9,7 @@
 - Coyote provides OS-like abstractions on the FPGA, packaged as a reusable **shell**:
   - **Processes/threads →** vFPGAs (spatially partitioned app regions, optionally reconfigurable) + software `cThread`s (up to `N_CTID_MAX=64` SW threads per vFPGA, distinguished in HW by `ctid`).
   - **Virtual memory →** per-vFPGA MMU/TLBs, shared virtual address space with the host process (host memory, FPGA card memory, GPU memory via dmabuf); TLB misses are served by the driver.
-  - **Services →** host DMA, card memory (HBM/DDR, striping), RoCEv2 RDMA (100G CMAC on UltraScale+, 200G DCMAC on V80), TCP/IP (RX DDR bypass only), host networking (raw Ethernet frames to vFPGA 0), packet sniffer (requires `EN_RDMA`).
+  - **Services →** host DMA, card memory (HBM/DDR, striping), RoCEv2 RDMA (100G CMAC on UltraScale+, 200G DCMAC on V80), TCP/IP (RX DDR bypass only), host networking (raw Ethernet frames to vFPGA 0), packet sniffer (requires `EN_RDMA`); NVMe SSDs, host-attached or (V80) on the PL PCIe root port ([services/nvme.md](services/nvme.md)).
   - **Execution environment / ABI →** one *unified user logic interface* per vFPGA (AXI4-Lite CSRs, send/completion queues, AXI4-Stream data to host/card/network, interrupts).
   - **Reconfiguration →** run-time shell reconfiguration (swap services + apps) and app reconfiguration of single vFPGAs, without taking the device offline.
 - v2 vs v1 (OSDI'20 / thesis): services moved from the static layer into the reconfigurable shell (three layers), unified interface with multiple parallel streams, multithreading, FPGA-initiated DMA, generic interrupts, QDMA/Versal support, GPU P2P.
@@ -20,15 +20,16 @@ Host: application (C++ / pyCoyote)
   libcoyote (sw/): cThread, cRcnfg, cService/cFunc, cConn, cBench
     | ioctl + mmap: /dev/coyote_fpga_<d>_v<vfid>, /dev/coyote_fpga_<d>_reconfig
   coyote_driver.ko (driver/)
-    | PCIe: BAR0 static cnfg | BAR1 XDMA/QDMA core | BAR2 shell (axi_main, 256 MB)
+    | PCIe: BAR0 static cnfg | BAR1 XDMA/QDMA core | BAR2 shell (axi_main: card memory (EN_PCIE_MEM) + shell registers)
 FPGA
   STATIC LAYER (fixed, routed+locked checkpoint)
     XDMA (US+) | CIPS/CPM-QDMA + NoC (Versal), DMA wrappers, static_slave,
     PR engine (ICAP | PMC), decouplers, writeback, IRQ fan-in
   SHELL (reconfigurable) = DYNAMIC (SERVICE) LAYER + APPLICATION LAYER
-    shell_ctrl_cc: clocks aclk/nclk/uclk + AXI xbar; shell_slave regs
+    shell_ctrl_cc: clocks aclk/nclk/uclk/vclk + AXI xbar; shell_slave regs
     per region: cnfg_slave(_avx), user_wrapper, MMU (TLBs, credits, arbiters)
     card memory: HBM/DDR, striping, CDMA | network: CMAC/DCMAC + RoCEv2/TCP, sniffer, host networking
+    storage: nvme_top (vclk) | V80 PL root port (design_plnvme)
     vFPGA_0 .. vFPGA_{N_REGIONS-1} (N_REGIONS <= 15)
 ```
 - **Shell** = dynamic + application layer, built against a locked static checkpoint ([hw/checkpoints/](../../hw/checkpoints/)). PR nesting differs per architecture, see the [summary](#ultrascale-vs-versal-summary).
@@ -41,6 +42,7 @@ FPGA
 | Service: memory virtualization | [hw/hdl/mmu/](../../hw/hdl/mmu/) | [services/mmu.md](services/mmu.md) |
 | Service: card memory | `cr_hbm.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_hbm.tcl), [Versal](../../hw/bd/versal/cr_hbm.tcl)), [cr_ddr.tcl](../../hw/bd/ultrascale_plus/cr_ddr.tcl), [hw/hdl/stripe/](../../hw/hdl/stripe/), [hw/hdl/cdma/](../../hw/hdl/cdma/) | [services/memory.md](services/memory.md) |
 | Service: networking | [hw/hdl/network/](../../hw/hdl/network/), [hw/services/network/](../../hw/services/network/) (HLS; git submodule, `git submodule update --init`) | [services/network.md](services/network.md) |
+| Service: NVMe storage | [hw/hdl/nvme/](../../hw/hdl/nvme/), [cr_plpcie_nvme.tcl](../../hw/bd/versal/cr_plpcie_nvme.tcl) (PL, V80) | [services/nvme.md](services/nvme.md) |
 | Application (vFPGA) | [user_wrapper_tmplt.txt](../../hw/templates/common/user_wrapper_tmplt.txt), [user_logic_tmplt.txt](../../hw/templates/common/user_logic_tmplt.txt), [hw/hdl/user/](../../hw/hdl/user/) | [user/user_top.md](user/user_top.md) |
 | Driver | [driver/](../../driver/) | [driver.md](driver.md) |
 | Software API | [sw/](../../sw/) | [software.md](software.md) |
@@ -68,7 +70,7 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 |---|---|---|
 | Boards | u55c, u280, u250, u200 (`FPGA_ARCH=ultrascale_plus`) | v80 (`FPGA_ARCH=versal`) |
 | Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv` |
-| Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x208_0000_0000` (shell); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
+| Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x210_0000_0000` (shell; Gen5: `CPM_PL_AXI0`); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
@@ -86,8 +88,9 @@ Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ul
 |---|---|
 | Flow | `FDEV_NAME`, `BUILD_STATIC` / `BUILD_SHELL` (default) / `BUILD_APP` |
 | Regions / PR | `N_REGIONS` (≤15), `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `EN_SHELL_PBLOCK` |
-| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP` (broken), `EN_SNIFFER` (needs `EN_RDMA`), `EN_HOST_NETWORKING`, `EN_NET_0/1` (QSFP, one at a time; V80: `EN_NET_0` only) |
-| Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `SCLK_F`/`PCIE_GEN` (Versal) |
+| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_PCIE_MEM` (card memory in the shell BAR), `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP` (broken), `EN_SNIFFER` (needs `EN_RDMA`), `EN_HOST_NETWORKING`, `EN_NET_0/1` (QSFP, one at a time; V80: `EN_NET_0` only) |
+| Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `EN_VCLK`/`VCLK_F` (NVMe), `SCLK_F`/`PCIE_GEN` (Versal) |
+| Storage | `EN_NVME`, `NVME_ATTACH` (`HOST`/`PL`), `NVME_QUEUE_DEPTH`, `NVME_NUM_DEVICES`, `NVME_PL_*` ([services/nvme.md](services/nvme.md#2-configuration-cmake)) |
 | Features | `EN_AVX`, `EN_WB`, `EN_STATS`, `HBM_SPLIT` (US+), `HBM_IMPL` (Versal), `TLBS_*`/`TLBL_*` (TLB sizes) |
 
 Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `bitgen`, `sim`): [build/build_top.md](build/build_top.md).
@@ -112,6 +115,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [10_app_reconfiguration](../../examples/10_app_reconfiguration/) | App reconfiguration + background service | `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `cService`, `cFunc`, `cConn` |
 | [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+ only) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
+| [14_perf_nvme](../../examples/14_perf_nvme/) | NVMe SSD bandwidth from a vFPGA | `EN_NVME`, `NVME_ATTACH`, `m_nvme_sq`/`s_nvme_cpl`, `cThread::initNVMe` |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 
@@ -135,7 +139,7 @@ Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top
 | [driver/](../../driver/) | Linux kernel module |
 | [sw/](../../sw/) | libcoyote C++ API (`cThread`, `cRcnfg`, `cService`, `cFunc`/`bFunc`, `cConn`, `cBench`, `cOps.hpp`, `cDefs.hpp`) |
 | [sim/](../../sim/) | Simulation (SV testbench, sim cThread, Python unit tests) |
-| [examples/](../../examples/) | 12 examples (hw + sw) |
+| [examples/](../../examples/) | 14 examples (hw + sw) |
 | [util/](../../util/) | Programming / hot-reset helper scripts |
 | [contrib/](../../contrib/) | Community contributions. `contrib/vm` is Coyote v1 and untested with v2 |
 

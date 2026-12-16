@@ -62,6 +62,7 @@ set cfg(fplan_path)             ${FPLAN_PATH}
 set cfg(aclk_p)                 ${ACLK_P}
 set cfg(nclk_p)                 ${NCLK_P}
 set cfg(uclk_p)                 ${UCLK_P}
+set cfg(vclk_p)                 ${VCLK_P}
 set cfg(hclk_p)                 ${HCLK_P}
 set cfg(sclk_p)                 ${SCLK_P}
 set cfg(hls_clk_u)              ${HLS_CLOCK_UNCERTAINTY}
@@ -80,6 +81,8 @@ set cfg(ddr_size)               ${DDR_SIZE}
 set cfg(hbm_size)               ${HBM_SIZE}
 set cfg(mc_size)                ${MC_SIZE}
 set cfg(n_mem_chan)             ${N_MEM_CHAN}
+set cfg(en_pcie_mem)            ${EN_PCIE_MEM}
+set cfg(n_pcie_mem_chan)        ${N_PCIE_MEM_CHAN}
 set cfg(hbm_split)              ${HBM_SPLIT}
 set cfg(hbm_impl)               ${HBM_IMPL}
 set cfg(en_mem_stripe)          ${EN_MEM_STRIPE}
@@ -98,6 +101,17 @@ set cfg(en_avx)                 ${EN_AVX}
 set cfg(en_wb)                  ${EN_WB}
 set cfg(en_rdma)                ${EN_RDMA}
 set cfg(en_tcp)                 ${EN_TCP} 
+set cfg(en_nvme)                ${EN_NVME}
+set cfg(nvme_queue_depth)       ${NVME_QUEUE_DEPTH}
+set cfg(nvme_num_devices)       ${NVME_NUM_DEVICES}
+set cfg(nvme_pl_mem_chan)       ${NVME_PL_MEM_CHAN}
+set cfg(nvme_attach_host)       ${NVME_ATTACH_HOST}
+set cfg(nvme_attach_pl)         ${NVME_ATTACH_PL}
+set cfg(nvme_en_card_mem)       ${NVME_EN_CARD_MEM}
+set cfg(nvme_card_window)       ${NVME_CARD_WINDOW}
+set cfg(nvme_pl_pcie_blk_locn)  ${NVME_PL_PCIE_BLK_LOCN}
+set cfg(nvme_pl_pcie_target_mps) ${NVME_PL_PCIE_TARGET_MPS}
+set cfg(nvme_pl_known_cap)      ${NVME_PL_KNOWN_CAP}
 set cfg(en_host_networking)     ${EN_HOST_NETWORKING}
 set cfg(en_sniffer)             ${EN_SNIFFER}
 set cfg(sniffer_vfpga_id)       ${SNIFFER_VFPGA_ID}
@@ -116,9 +130,11 @@ set cfg(stat_probe)             ${STATIC_PROBE}
 set cfg(shell_probe)            ${SHELL_PROBE}
 set cfg(en_nclk)                ${EN_NCLK}
 set cfg(en_uclk)                ${EN_UCLK}
+set cfg(en_vclk)                ${EN_VCLK}
 set cfg(aclk_f)                 ${ACLK_F}
 set cfg(nclk_f)                 ${NCLK_F}
 set cfg(uclk_f)                 ${UCLK_F}
+set cfg(vclk_f)                 ${VCLK_F}
 set cfg(hclk_f)                 ${HCLK_F}
 set cfg(sclk_f)                 ${SCLK_F}
 set cfg(pcie_gen)               ${PCIE_GEN}

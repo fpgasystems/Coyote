@@ -77,7 +77,16 @@ module static_top (
     AXI4L #(.AXI4L_DATA_BITS(32), .AXI4L_ADDR_BITS(32)) axi_cnfg_r ();
 
     // AXI shell config & control
+{% if cnfg.pcie_gen == 5 %}
+    // Gen5: BAR4 from CPM_PL_AXI0 with its IDs on bclk, then a single ID and the crossing to xclk
+    logic bclk;
+    logic bresetn;
+    AXI4 #(.AXI4_ID_BITS(16)) axi_main_int ();
+    AXI4 axi_main_sid ();
+    AXI4 axi_main_cc ();
+{% else %}
     AXI4 axi_main_int ();
+{% endif %}
     logic [AXI_ADDR_BITS-1:0] lsb_araddr;
     logic [AXI_ADDR_BITS-1:0] lsb_awaddr;
 
@@ -217,7 +226,9 @@ module static_top (
     // ================-----------------------------------------------------------------
     // STATIC BD
     // ================----------------------------------------------------------------- 
+{% if cnfg.pcie_gen != 5 %}
     // NOTE: The NoC doesn't produce *id signals, so comment them out
+{% endif %}
     design_static inst_int_static (
         // Static configuration
         .axi_cnfg_araddr(axi_cnfg.araddr), 
@@ -244,7 +255,7 @@ module static_top (
         .axi_main_araddr(lsb_araddr), 
         .axi_main_arburst(axi_main_int.arburst),
         .axi_main_arcache(axi_main_int.arcache),
-        //.axi_main_arid(axi_main_int.arid),
+        {{ '//' if cnfg.pcie_gen != 5 }}.axi_main_arid(axi_main_int.arid),
         .axi_main_arlen(axi_main_int.arlen), 
         .axi_main_arlock(axi_main_int.arlock),
         .axi_main_arprot(axi_main_int.arprot),
@@ -254,7 +265,7 @@ module static_top (
         .axi_main_awaddr(lsb_awaddr),
         .axi_main_awburst(axi_main_int.awburst),
         .axi_main_awcache(axi_main_int.awcache),
-        //.axi_main_awid(axi_main_int.awid),
+        {{ '//' if cnfg.pcie_gen != 5 }}.axi_main_awid(axi_main_int.awid),
         .axi_main_awlen(axi_main_int.awlen),
         .axi_main_awlock(axi_main_int.awlock),
         .axi_main_awprot(axi_main_int.awprot),
@@ -263,10 +274,10 @@ module static_top (
         .axi_main_awvalid(axi_main_int.awvalid),
         .axi_main_bready(axi_main_int.bready),
         .axi_main_bresp(axi_main_int.bresp),
-        //.axi_main_bid(axi_main_int.bid),
+        {{ '//' if cnfg.pcie_gen != 5 }}.axi_main_bid(axi_main_int.bid),
         .axi_main_bvalid(axi_main_int.bvalid),
         .axi_main_rdata(axi_main_int.rdata),
-        //.axi_main_rid(axi_main_int.rid),
+        {{ '//' if cnfg.pcie_gen != 5 }}.axi_main_rid(axi_main_int.rid),
         .axi_main_rlast(axi_main_int.rlast),
         .axi_main_rready(axi_main_int.rready),
         .axi_main_rresp(axi_main_int.rresp),
@@ -415,16 +426,28 @@ module static_top (
         .sresetn(sresetn),
         .eos_resetn(eos_resetn),
         .eos_pmc(eos_pmc),
+{% if cnfg.pcie_gen == 5 %}
+        .bclk(bclk),
+        .bresetn(bresetn),
+{% endif %}
         .xclk(xclk),
         .xresetn(xresetn)
     );
 
-    // The NoC addresses are 64-bit long and start 0x201_0000_0000
-    // Therefore, we keep the lower 28 bits and ignore the upper bits, as they are used for NoC routing
-    assign axi_main_int.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0];
+    // The NoC addresses are 64-bit long and BAR4 starts at 0x210_0000_0000
+    // Therefore, we keep the lower AXI_BPSS_BAR_BITS bits and ignore the upper bits, as they are used for NoC routing
+    // BAR4 has the card memory at 0 and the shell control above it; inverting bit BAR_MEM_BITS
+    // gives the shell its control at 0 and the card memory at BAR_MEM_BASE
+    assign axi_main_int.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0] ^ BAR_MEM_BASE[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_int.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
-    assign axi_main_int.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0];
+    assign axi_main_int.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0] ^ BAR_MEM_BASE[AXI_BPSS_BAR_BITS-1:0];
     assign axi_main_int.awaddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
+{% if cnfg.pcie_gen == 5 %}
+
+    // The shell answers in request order, so one ID is enough; then bclk to xclk
+    axi_single_id inst_axi_main_sid (.aclk(bclk), .aresetn(bresetn), .s_axi(axi_main_int), .m_axi(axi_main_sid));
+    axi_ccross_static inst_axi_main_cc (.s_aclk(bclk), .s_aresetn(bresetn), .m_aclk(xclk), .m_aresetn(sresetn), .s_axi(axi_main_sid), .m_axi(axi_main_cc));
+{% endif %}
 
     // ================-----------------------------------------------------------------
     // STATIC CONFIG 
@@ -504,7 +527,7 @@ module static_top (
         .s_usr_irq(s_usr_irq),
         .m_usr_irq(usr_irq[14:0]),
         
-        .s_axi_main(axi_main_int),
+        .s_axi_main({{ 'axi_main_cc' if cnfg.pcie_gen == 5 else 'axi_main_int' }}),
         .m_axi_main(m_axi_main),
         .s_axis_dyn_out(axis_dyn_out_int[0+:N_SCHAN]),
         .m_axis_dyn_out(m_axis_dyn_out),

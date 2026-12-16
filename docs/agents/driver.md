@@ -38,7 +38,7 @@ sudo insmod build/coyote_driver.ko ip_addr=<hex>[,<hex>...] mac_addr=<hex>[,<hex
 - Flags: `-std=gnu11 -Wno-declaration-after-statement`, include dirs `include/{,reconfig,vfpga,platform}`. `HMM_KERNEL` is **not** set by the Makefile (see [HMM](#hmm-mmu-notifiers-and-dmabuf)).
 - Kernel version gates (all in-code `LINUX_VERSION_CODE`): `class_create` signature (6.5), `devnode` const (6.0), `pin_user_pages_remote` variants (5.4/5.9/6.5), `eventfd_signal` (6.8), `MODULE_IMPORT_NS("DMA_BUF")` quoting (6.13), dmabuf ioctls only >= 6.2 (otherwise `-1`), `dma_buf_attach_ops.invalidate_mappings` instead of `move_notify` (>= 7.1, [vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c), `gpu_importer_ops`).
 
-Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), all perm `0000`: not exported under `/sys/module/coyote_driver/parameters/`, only settable at `insmod`):
+Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), perm `0000`: not exported under `/sys/module/coyote_driver/parameters/`, only settable at `insmod`; except `nvme_allow`):
 
 | Param | Type / default | Use |
 |---|---|---|
@@ -46,6 +46,7 @@ Module parameters ([coyote_driver.c](../../driver/src/coyote_driver.c), all perm
 | `mac_addr` | charp array, `{"000A35029DE5"}` | hex MAC per device, same rules -> `shell_cnfg->net_mac` |
 | `eost` | long `1000000` | end-of-startup cycles written to `stat_cnfg->reconfig_eost` if `en_pr` (needed on U55C: no bitstream-done detect) |
 | `en_hmm` | bool `false` | only meaningful with `-DHMM_KERNEL=1` (legacy); DRV-10 |
+| `nvme_allow` | string, empty ([coyote_nvme.c](../../driver/src/coyote_nvme.c)) | BDFs of the SSDs that HOST-attached NVMe may claim, separated by `,`, `+` or a space (hdev turns commas into spaces); `vfpga_nvme_init` refuses others with `-EPERM`. Perm `0644`: writable at run time under `/sys/module/coyote_driver/parameters/`, with `CAP_SYS_ADMIN` |
 
 Load order: program static bitstream -> PCIe rescan -> `insmod` (shell registers are read at probe). See [examples/README.md](../../examples/README.md).
 
@@ -71,7 +72,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 2. `pci_enable_device`; `assign_device_id` (`ida_alloc_max` -> `dev_id` < `MAX_FPGA_DEVICES`=4, freed by `release_device_id` on remove; a fifth card fails probe; names `coyote_fpga_<id>` and `coyote_fpga_<id>_reconfig`). Per-device global tables (`user_buff_map`, `hpid_ctid_map`, `user_notifier`, ...) have a leading `[MAX_FPGA_DEVICES]` dimension indexed by `dev_id`.
 3. PCIe tuning: relaxed ordering, extended tags, `pcie_set_readrq(512)`, `pci_set_master`.
 4. `pci_check_msix`: `pci_alloc_irq_vectors(MSIX)` - US+: 6 engine + 16 user = 22 vectors; Versal: `QDMA_N_MAX_IRQ`=16.
-5. `pci_request_regions`; `map_bars`: maps the first `CYT_BARS`=3 non-empty BARs (physical BAR0, BAR2, BAR4, 64-bit) into logical `bar[0..2]` = `BAR_STAT_CONFIG` (AXI-Lite static), `BAR_DMA_CONFIG` (XDMA/QDMA regs), `BAR_SHELL_CONFIG` (AXI4 bypass -> shell). Lengths capped to `INT_MAX`. Below, "BAR0/BAR1/BAR2" mean these logical `bar[]` indices.
+5. `pci_request_regions`; `map_bars`: maps the first `CYT_BARS`=3 non-empty BARs (physical BAR0, BAR2, BAR4, 64-bit) into logical `bar[0..2]` = `BAR_STAT_CONFIG` (AXI-Lite static), `BAR_DMA_CONFIG` (XDMA/QDMA regs), `BAR_SHELL_CONFIG` (AXI4 bypass -> shell). Lengths capped to `INT_MAX`. BAR2 in this logical array is not mapped: card memory is its lower half, and `shell_ctrl_phys_addr` its upper half, the shell registers. Below, "BAR0/BAR1/BAR2" mean these logical `bar[]` indices, and BAR2 offsets are within its upper half.
 6. `dma_set_mask_and_coherent(DMA_BIT_MASK(44))` (= `TLB_PADDR_RANGE`).
 7-9. **Order differs per platform** (steps 7-9 are not the same code):
    - US+ ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)): `probe_engines` (scan H2C/C2H channels 0..2, check IDs `0x1fc0/0x1fc1`, start engines) -> `init_spin_locks` -> `ioremap` `stat_cnfg` (BAR0, 32 KB) and `shell_cnfg` (BAR2 offset 0, 32 KB) -> shell reset (`stat_cnfg->reconfig_eost_reset` 0 then 1, `wmb` + sleep).
@@ -87,7 +88,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 **Shell reconfiguration re-init**: `shell_pci_remove` / `shell_pci_init` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)) redo steps 10-12 + vFPGA devices + vFPGA IRQs (`enable_reconfig_irq=false`) while keeping BARs, DMA engines, reconfig device and reconfig IRQ alive. **Hazard** (REC-06): close all cThreads before shell reconfiguration. Called from `IOCTL_RECONFIGURE_SHELL`. The shell layout (n_regions, TLB geometry, features) can change, hence everything derived from `shell_cnfg` is rebuilt.
 
 **Per-vFPGA device set-up** (`setup_vfpga_devices`, [coyote_setup.c](../../driver/src/coyote_setup.c)), for `i < n_fpga_reg`:
-- `vfpga_cnfg_phys_addr = bar_phys[BAR_SHELL_CONFIG] + 0x100000 + i*256KB`; AVX variant at `+ 0x1000000 + i*256KB`.
+- `vfpga_cnfg_phys_addr = shell_ctrl_phys_addr + 0x100000 + i*256KB`; AVX variant at `+ 0x1000000 + i*256KB`.
 - `ioremap`: `fpga_lTlb` (+0x0), `fpga_sTlb` (+0x10000), `cnfg_regs` (AVX region if `en_avx`, else +0x30000).
 - Allocate `ctid_chunks[N_CTID_MAX=64]`, `pid_array[64]`; init `irq_lock`(spin), `mmu_lock`, `offload_lock`, `sync_lock`, `pid_lock` (mutex), two single-threaded unbound workqueues `wqueue_pfault`, `wqueue_notify`, three waitqueues + atomic flags, `hash_init(user_buff_map[i][ctid])`.
 - If `en_wb`: `dma_alloc_coherent(WB_SIZE)`, `set_memory_uc`, program `cnfg_regs->wback[0..3] = wb_phys + j*64*4`.
@@ -100,7 +101,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 | `/dev/coyote_fpga_<dev>_v<vfid>` | `setup_vfpga_devices` | `vfpga_ops` | `cThread` ([cThread.cpp](../../sw/src/cThread.cpp), constructor) |
 | `/dev/coyote_fpga_<dev>_reconfig` | `setup_reconfig_device` | `reconfig_ops` | `cRcnfg` ([cRcnfg.cpp](../../sw/src/cRcnfg.cpp), constructor) |
 
-`open` stores `vfpga_dev*`/`reconfig_dev*` in `file->private_data`; vFPGA `open` increments `ref_cnt`. `release` frees all leftover per-ctid state **only when `ref_cnt` reaches 0** (`vfpga_dev_release` in [vfpga_ops.c](../../driver/src/vfpga/vfpga_ops.c)), under `pid_lock` + `mmu_lock`: `tlb_put_user_pages_ctid`, clear `pid_array`, unregister the eventfd, ctid chunk return, hpid map cleanup (`ctid_entry`/`hpid_ctid_pages` freed).
+`open` stores `vfpga_dev*`/`reconfig_dev*` in `file->private_data`; vFPGA `open` increments `ref_cnt`. `release` frees all leftover per-ctid state **only when `ref_cnt` reaches 0**, after the NVMe drain (`vfpga_dev_release` in [vfpga_ops.c](../../driver/src/vfpga/vfpga_ops.c), `vfpga_nvme_release_region`, [services/nvme.md](services/nvme.md#6-driver-and-software)), under `pid_lock` + `mmu_lock`: `tlb_put_user_pages_ctid` (pages stay pinned if the drain timed out), clear `pid_array`, unregister the eventfd, ctid chunk return (if the drain timed out, the ctids stay out of use until the shell is reloaded), hpid map cleanup (`ctid_entry`/`hpid_ctid_pages` freed).
 
 **IOCTL ABI convention**: user passes a pointer to `uint64_t tmp[MAX_USER_ARGS=32]`; driver does `copy_from_user(tmp, arg, N*8)` for N args and `copy_to_user` for results. Return value `0` = ok; non-zero = failure (note: failed `copy_from_user` returns the positive uncopied byte count, not `-EFAULT`; unknown command returns `1`). `IOCTL_MAP_USER_MEM` may return `99` (`BUFF_NEEDS_EXP_SYNC_RET_CODE`): mapping OK but `dma_need_sync()` true (SWIOTLB/non-coherent) - SW warns only. Numbers must match [cDefs.hpp](../../sw/include/coyote/cDefs.hpp) exactly (magic `'F'` vFPGA, `'P'` reconfig; all use `unsigned long` as size type).
 
@@ -122,11 +123,12 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 | 12 | `SET_MAC_ADDRESS` | `[0]=mac` | `shell_cnfg->net_mac`; needs `en_net` |
 | 13 | `GET_IP_ADDRESS` | -> `[0]` | cached `bd_data->net_ip_addr` (not re-read from HW) |
 | 14 | `GET_MAC_ADDRESS` | -> `[0]` | cached `net_mac_addr` |
-| 15 | `READ_SHELL_CONFIG` | -> `[0]` packed flags, `[1]=ctrl_cnfg` raw | bits: 0 avx, 1 wb, 2 strm, 3 mem, 4 pr, 16 rdma, 17 tcp, `[39:32]` n_chan, `[55:48]` n_regions; parsed by `fpgaCnfg::parseCnfg` ([cDefs.hpp](../../sw/include/coyote/cDefs.hpp)) |
+| 15 | `READ_SHELL_CONFIG` | -> `[0]` packed flags, `[1]=ctrl_cnfg` raw | bits: 0 avx, 1 wb, 2 strm, 3 mem, 4 pr, 16 rdma, 17 tcp, 18 nvme, 19 nvme PL, `[39:32]` n_chan, `[55:48]` n_regions; parsed by `fpgaCnfg::parseCnfg` ([cDefs.hpp](../../sw/include/coyote/cDefs.hpp)) |
 | 16 | `SHELL_HDMA_STATS` | -> `n_fpga_chan*4` values (stride `N_HDMA_STAT_CH_REGS`; REG-14) | `shell_cnfg->hdma_debug[]` (dma_stats.sv) |
 | 17 | `SHELL_NET_STATS` | -> 10 values (REG-14); needs `en_net` | `shell_cnfg->net_debug[]`. SW name is `IOCTL_NET_STATS` (same number) |
 | 18 | `SET_NOTIFICATION_PROCESSED` | `[0]=ctid` | `vfpga_release_notification()`: `up()` on `user_notifier_lock[vfid][ctid]` only if `notification_pending` is set |
 | 19 | `GET_NOTIFICATION_VALUE` | `[0]=ctid` -> `[0]=value` | reads `interrupt_value[vfid][ctid]` (copies 4 bytes) |
+| 20-22 | `NVME_INIT`, `NVME_CLOSE`, `NVME_IS_REGISTERED` | `struct nvme_init_ioctl` (in/out); `CLOSE`: `[0]=dev_id` | [coyote_nvme.c](../../driver/src/coyote_nvme.c); needs `en_nvme`; see [services/nvme.md](services/nvme.md#6-driver-and-software) |
 
 ### Reconfiguration device (`'P'`) - [reconfig_dev_ioctl](../../driver/src/reconfig/reconfig_ops.c)
 
@@ -156,7 +158,7 @@ All in [coyote_defs.h](../../driver/include/coyote_defs.h).
 
 | Struct | Meaning / lifetime |
 |---|---|
-| `bus_driver_data` | One per PCI function; `devm_kzalloc` in probe. Holds `pci_dev`, BARs (`bar[3]`, `bar_phys_addr`, `bar_len`), DMA engine/queue arrays (`#ifdef` platform), parsed shell config (`n_fpga_reg`, `en_*`, `n_host_axi`, `n_card_axi`, `qsfp`, IP/MAC, `eost`), `stat_cnfg` / `shell_cnfg` ioremaps, `vfpga_dev*` array, `reconfig_dev*`, `cyt_kobj`, `stlb_meta`/`ltlb_meta`, `dif_order_page_*`, `n_pages_in_huge`, `stat_lock`, `card_lock`, MSI-X state, `card_lblocks/sblocks`, `card_huge_offs/card_reg_offs` |
+| `bus_driver_data` | One per PCI function; `devm_kzalloc` in probe. Holds `pci_dev`, BARs (`bar[3]`, `bar_phys_addr`, `bar_len`, `shell_ctrl_phys_addr`), DMA engine/queue arrays (`#ifdef` platform), parsed shell config (`n_fpga_reg`, `en_*`, `n_host_axi`, `n_card_axi`, `qsfp`, IP/MAC, `eost`), `stat_cnfg` / `shell_cnfg` ioremaps, `vfpga_dev*` array, `reconfig_dev*`, `cyt_kobj`, `stlb_meta`/`ltlb_meta`, `dif_order_page_*`, `n_pages_in_huge`, `stat_lock`, `card_lock`, MSI-X state, `card_lblocks/sblocks`, `card_huge_offs/card_reg_offs` |
 | `vfpga_dev` | One per vFPGA (array of `n_fpga_reg`); `cdev`, `id`, `ref_cnt`, ioremaps (`fpga_lTlb`, `fpga_sTlb`, `cnfg_regs`), writeback buffer, ctid allocator (`ctid_chunks`, `pid_alloc`, `pid_array[ctid]=hpid`), locks, workqueues, waitqueues + `wait_*` atomics |
 | `reconfig_dev` | One per card; `cdev`, `rcnfg_lock` and `mem_lock` (mutexes), `irq_lock`, `waitqueue_rcnfg`/`wait_rcnfg`, `curr_buff` (staging for alloc->mmap handoff), `curr_buff_owner` (file that allocated it), `shell_removed`, `rcnfg_timed_out`, `stalled_buff` |
 | `tlb_metadata` | Page/key/tag/phys geometry for the small and large TLB; built from `ctrl_cnfg` in `read_shell_config` |
@@ -174,7 +176,7 @@ Global tables (module-wide, **shared by all cards**, indexed by vfid - at most `
 | Struct | RTL | Notes |
 |---|---|---|
 | `cyt_stat_cnfg_regs` (32-bit regs at BAR0; struct covers regs 0-17 of the RTL's `N_REGS`=32) | [static_slave.sv](../../hw/hdl/static/static_slave.sv) (`PROBE_REG`=0, `PR_CTRL`=1, `PR_STAT`=2, `PR_CNT`=3, `PR_ADDR_LOW/HIGH`=4/5, `PR_LEN`=6, `PR_EOST`=7, `PR_EOST_RESET`=8, `PR_DCPL_SET/CLR`=9/10, `hdma_debug[6]`=11..16, `QDMA_PFCH_TAG`=17) | 32 registers total |
-| `cyt_shell_cnfg_regs` (64-bit regs at BAR2+0) | [shell_slave.sv](../../hw/hdl/shell/shell_slave.sv): probe, n_chan, n_regions, ctrl_cnfg, mem_cnfg, pr_cnfg, shell_pblock_cnfg, rdma_cnfg, tcp_cnfg, `dcpl_app_set/clr` (regs 0-10); `net_ip`=32, `net_mac`=33, `tcp_offs`=34, `rdma_offs`=35; `hdma_debug[12]`=64..75; `net_debug[10]`=96.. | padding arrays (`reserved_*`) encode the gaps |
+| `cyt_shell_cnfg_regs` (64-bit regs at BAR2+0) | [shell_slave.sv](../../hw/hdl/shell/shell_slave.sv): probe, n_chan, n_regions, ctrl_cnfg, mem_cnfg, pr_cnfg, shell_pblock_cnfg, rdma_cnfg, tcp_cnfg, `dcpl_app_set/clr` (regs 0-10), `nvme_cnfg`=11; `net_ip`=32, `net_mac`=33, `tcp_offs`=34, `rdma_offs`=35; `hdma_debug[12]`=64..75; `net_debug[10]`=96.. | padding arrays (`reserved_*`) encode the gaps |
 | `vfpga_cnfg_regs` (64-bit fields) | [cnfg_slave_avx.sv](../../hw/hdl/shell/cnfg_slave_avx.sv) and [cnfg_slave.sv](../../hw/hdl/shell/cnfg_slave.sv) | **Same byte layout for both**: AVX regs are 32 B wide (reg n at `32n`), legacy regs 8 B (reg `4n` at `32n`). `ctrl`@0 `vaddr_rd`@8 `ctrl_2`@16 `vaddr_wr`@24 \| `isr_ctrl`@32 (16-bit; `isr_meta_1`=type@34, `meta_2`@36, `meta_3`=stream/wr@38) `isr_pid`@40 `isr_vaddr`@48 `isr_len`@56 \| `stat_sent[4]`@64 \| `stat_irq[4]`@96 \| `wback[4]`@128 \| `offl_ctrl/host_offs/card_offs/len`@160 \| `offl_stat`@192 \| `sync_ctrl/...`@224 |
 
 Changing a register in RTL requires the matching struct edit here and the `CnfgAvxRegs`/`CnfgLegRegs` enums in [cDefs.hpp](../../sw/include/coyote/cDefs.hpp).

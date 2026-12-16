@@ -406,6 +406,15 @@ int map_single_bar(struct bus_driver_data *bd_data, struct pci_dev *pdev, int id
         return 0;
     }
 
+    // The shell BAR spans card memory and is not mapped; its control windows are mapped where used
+    if (curr_idx == BAR_SHELL_CONFIG) {
+        dbg_info("BAR%d at 0x%llx, length=%llu, not mapped\n", idx, (u64) bar_start, (u64) bar_len);
+        bd_data->bar_phys_addr[curr_idx] = bar_start;
+        bd_data->bar_len[curr_idx] = bar_len;
+        bd_data->shell_ctrl_phys_addr = bar_start + bar_len / 2;
+        return 1;
+    }
+
     if (bar_len > INT_MAX) {
         pr_warn("BAR %d limited from %llu to %d bytes\n", idx, (u64) bar_len, INT_MAX);
         map_len = (resource_size_t) INT_MAX;
@@ -526,6 +535,7 @@ err_card_alloc:
     remove_sysfs_entry(bd_data);
 err_sysfs:
 err_read_shell_cnfg:
+    free_nvme_resources(bd_data);
 end:
     dbg_info("shell load returning %d\n", ret_val);
     return ret_val;
@@ -553,6 +563,9 @@ void shell_pci_remove(struct bus_driver_data *bd_data) {
     // Deallocate card memory resources
     free_card_resources(bd_data);
     dbg_info("card memory resources released\n");
+
+    // Release NVMe manager and config registers
+    free_nvme_resources(bd_data);
 
     // Remove sysfs entry
     remove_sysfs_entry(bd_data);
@@ -650,7 +663,7 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
 
     // Memory map XDMA configuration registers into the kernel space
     bd_data->stat_cnfg = ioremap(bd_data->bar_phys_addr[BAR_STAT_CONFIG] + FPGA_STAT_CNFG_OFFS, FPGA_STAT_CNFG_SIZE);
-    bd_data->shell_cnfg = ioremap(bd_data->bar_phys_addr[BAR_SHELL_CONFIG] + FPGA_SHELL_CNFG_OFFS, FPGA_SHELL_CNFG_SIZE);
+    bd_data->shell_cnfg = ioremap(bd_data->shell_ctrl_phys_addr + FPGA_SHELL_CNFG_OFFS, FPGA_SHELL_CNFG_SIZE);
 
     // Assert shell reset
     bd_data->stat_cnfg->reconfig_eost_reset = 0x0;
@@ -753,6 +766,7 @@ err_card_alloc:
     remove_sysfs_entry(bd_data);
 err_sysfs:
 err_read_shell_cnfg:
+    free_nvme_resources(bd_data);
     remove_engines(bd_data);
 err_engines:
 err_mask:

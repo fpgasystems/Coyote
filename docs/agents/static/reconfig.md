@@ -101,7 +101,7 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
 
 ## 3. Decoupling and reset sequencing
 
-Registers: static `PR_DCPL_REG_SET/CLR` (0x24/0x28), `PR_EOST_RESET_REG` (0x20); shell `reconfig_dcpl_app_set/clr` (byte offsets 0x48 / 0x50 of the shell BAR: words 9/10 of `struct cyt_shell_cnfg_regs`, which is 64-bit per word). Static decouple gates valid/ready of all shell-facing interfaces in `dcpl_static`; shell decouple (`m_decouple`) gates one vFPGA's interfaces in `dynamic_top` (`axis_decoupler`, `meta_decoupler`, ...).
+Registers: static `PR_DCPL_REG_SET/CLR` (0x24/0x28), `PR_EOST_RESET_REG` (0x20); shell `reconfig_dcpl_app_set/clr` (byte offsets 0x48 / 0x50 of the upper half of the shell BAR: words 9/10 of `struct cyt_shell_cnfg_regs`, which is 64-bit per word). Static decouple gates valid/ready of all shell-facing interfaces in `dcpl_static`; shell decouple (`m_decouple`) gates one vFPGA's interfaces in `dynamic_top` (`axis_decoupler`, `meta_decoupler`, ...).
 
 **Shell reconfiguration (`IOCTL_RECONFIGURE_SHELL`, [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c)):**
 

@@ -13,7 +13,7 @@ Welcome to Coyote - the open-source FPGA shell! Coyote provides typical OS abstr
 [Per-device example overview](#per-device-example-overview)
 
 ## Examples overview
-Coyote currently includes ten examples, covering the following concepts:
+Coyote currently includes fourteen examples, covering the following concepts:
 - **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 - **Example 2: HLS vector addition:** How to deploy high-level synthesis (HLS) kernels with Coyote and enable multiple data streams at once.
 - **Example 3: Multiple, parallel AES encryption blocks:** How to set control registers on the FPGA from C++ and deploy multiple, parallel and indendent applications (vFPGAs) on hardware.
@@ -27,6 +27,7 @@ Coyote currently includes ten examples, covering the following concepts:
 - **Example 11: Packet sniffer [ADVANCED]:** Shows a custom-built Coyote service and user application which can capture all incoming traffic in real-time, filter it based on header rules and export it to a .pcap file for analysis with Wireshark.
 - **Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
 - **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
+- **Example 14: NVMe SSD bandwidth [ADVANCED]:** Shows how a vFPGA reads and writes NVMe SSDs directly, with buffers in host or card memory, and measures the bandwidth. The SSDs sit in host PCIe slots or, on the V80, on the FPGA's own PCIe port.
 
 ## Building the examples
 #### Hardware synthesis
@@ -41,6 +42,8 @@ make project && make bitgen
 ```
 
 Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80.
+
+Until new static checkpoints are provided, CMake switches every shell build to the static flow (`BUILD_STATIC=1`), as the provided checkpoints lack the shell BAR layout. `EN_PR=1` (Example 10) is then rejected, and no partial shell bitstream (`shell_top.*`, Example 5) is written.
 
 Before building, it's recommended to inspect the `CMakeLists.txt`, to understand the Coyote's configuration and synthesis parameters. For more details on the build flow and the various configuration parameters, please refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware). Once complete, a bitstream can be found in: `Coyote/examples/01_hello_world/hw/build_hw/bitstreams/cyt_top.bit`
 
@@ -102,6 +105,7 @@ Before deploying Coyote on an independent set-up, ensure the following system re
 - CMake >= 3.5 supporting C++17 standard
 - Vivado suite, including Vitis HLS, >= 2022.1. If running Example 8 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
 - For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0
+- Above-4G decoding and a PCIe bridge window large enough for the shell BAR (PCIe BAR4), which is 32 GB on UltraScale+ and 64 GB on the V80 in every bitstream, also after the rescan that follows programming; otherwise the BAR stays unassigned and the driver does not probe.
 - Hugepages enabled; while Coyote works just fine with regular pages, most of the examples assume available hugepages and, in general, hugepages significantly improve performance. Coyote works with standard Linux 2MB hugepages out of the box, and we are also working on adding support for 1GB hugepages.
 
 The steps to follow when deploying Coyote on an independent set-up are:
@@ -155,7 +159,7 @@ COYOTE_SIM_DIR=../../hw/build_sim/ ./test
 If you need verbose output for debugging purposes, put a `#define VERBOSE` into `sim/sw/include/Common.hpp`. More details on simulation can be found in the corresponding README, `Coyote/sim/README.md`
 
 ## Per-device example overview
-The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs.
+The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking, NVMe or reconfiguration simulation, nor does it support simulation of multiple vFPGAs.
 
 | Example                  	| v80 	| u55c 	| u280 	| u250 	| u200 	| Simulation 	|
 |--------------------------	|:---:	|:----:	|:----:	|:----:	|:----:	|------------	|
@@ -172,3 +176,6 @@ The following table shows the status of each example on Coyote-supported platfor
 | 11 Traffic sniffer       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 12 Spinal HDL       	    |  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
 | 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 14 NVMe                  	|  ✅  	|   ✅  	|   ❔  	|   ❔  	|   ❔  	| ❌          	|
+
+❔: supported by the build (SSDs in host slots), not tested on hardware.

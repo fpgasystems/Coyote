@@ -224,6 +224,10 @@ No SW wrapper: `IOCTL_SET_IP_ADDRESS`, `IOCTL_SET_MAC_ADDRESS`, `IOCTL_GET_MAC_A
 
 Both register writes end with `usleep(SLEEP_TIME)` = **100 us** (`usleep` takes microseconds although `SLEEP_TIME` is documented in ns). IP/MAC registers (`NET_IPADDR_REG`=32, `NET_MACADDR_REG`=33 in `shell_slave.sv`) are driver-only. Local QP number = `(vfid & 0xf) << 6 | (ctid & 0x3f)`; local `rkey` fixed to 0; one OOB connection per `cThread` (`connfd`, `sockfd`); see [examples/09_perf_rdma](../../examples/09_perf_rdma/).
 
+## NVMe
+
+`initNVMe`, `closeNVMe`, `isNVMeRegistered` ([cThread.cpp](../../sw/src/cThread.cpp)) wrap `IOCTL_NVME_*`; see [services/nvme.md](services/nvme.md#6-driver-and-software).
+
 ## User interrupts
 
 RTL: `notify` interface ([user/user_top.md](user/user_top.md)); driver: [driver.md#user-interrupts](driver.md#user-interrupts).

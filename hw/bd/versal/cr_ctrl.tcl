@@ -100,6 +100,11 @@ proc cr_bd_design_ctrl { parentCell } {
     CONFIG.NUM_WRITE_THREADS {2} \
   ] $axi_main
 
+  # NVMe P2P bursts
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set_property -dict [list CONFIG.MAX_BURST_LENGTH {64} CONFIG.NUM_WRITE_OUTSTANDING {16} CONFIG.NUM_READ_OUTSTANDING {16}] $axi_main
+  }
+
   # Debug Hub IP control
   if {$cnfg(en_pr) eq 0} {
     set axi_debug_hub [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_debug_hub ]
@@ -147,6 +152,16 @@ proc cr_bd_design_ctrl { parentCell } {
     }
   }
 
+  # NVMe ports
+  if {$cnfg(nvme_attach_host) eq 1} {
+    foreach {nvme_port nvme_width} {axi_nvme_prp 64 axi_nvme_sq 512 axi_nvme_cq 128} {
+      set_property -dict [list CONFIG.ADDR_WIDTH {64} CONFIG.DATA_WIDTH $nvme_width CONFIG.PROTOCOL {AXI4} \
+        CONFIG.HAS_BRESP {1} CONFIG.HAS_BURST {1} CONFIG.HAS_CACHE {1} CONFIG.HAS_LOCK {1} CONFIG.HAS_PROT {1} \
+        CONFIG.HAS_RRESP {1} CONFIG.HAS_WSTRB {1} CONFIG.NUM_READ_OUTSTANDING {8} CONFIG.NUM_WRITE_OUTSTANDING {8} ] \
+        [create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 $nvme_port]
+    }
+  }
+
 ########################################################################################################
 # Create ports
 ########################################################################################################
@@ -186,6 +201,9 @@ proc cr_bd_design_ctrl { parentCell } {
                     append cmd ":axim_ctrl_$i"
                 }
             }
+            if {$cnfg(nvme_attach_host) eq 1 && $cnfg(en_vclk) eq 0} {
+                append cmd ":axi_nvme_prp:axi_nvme_sq:axi_nvme_cq"
+            }
             append cmd "} \
               CONFIG.ASSOCIATED_RESET {aresetn} \
   ] \$aclk"
@@ -211,6 +229,21 @@ proc cr_bd_design_ctrl { parentCell } {
   ] \$uclk"
   eval $cmd
 
+  if {$cnfg(en_vclk) eq 1} {
+    # NVMe reset
+    set vresetn [ create_bd_port -dir O -type rst vresetn ]
+
+    # NVMe clock
+    set cmd "set vclk \[ create_bd_port -dir O -type clk vclk ]
+              set_property -dict \[ list \
+              CONFIG.ASSOCIATED_RESET {vresetn} \
+    ] \$vclk"
+    eval $cmd
+    if {$cnfg(nvme_attach_host) eq 1} {
+      set_property CONFIG.ASSOCIATED_BUSIF {axi_nvme_prp:axi_nvme_sq:axi_nvme_cq} $vclk
+    }
+  }
+
   # Locked and reset
   create_bd_port -dir O -type rst lckresetn
   create_bd_port -dir I -type rst sys_reset
@@ -227,15 +260,28 @@ proc cr_bd_design_ctrl { parentCell } {
     set ic0_mi [expr {$cnfg(n_reg) + 1}]
   }
 
+  # NVMe masters
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set nvme_mi_base $ic0_mi
+    set ic0_mi [expr {$ic0_mi + 3}]
+  }
+
   # Use a single clock when all enabled clock domains share the same frequency as sclk
   set use_single_clk [expr {
     $cnfg(aclk_f) == $cnfg(sclk_f) &&
     ($cnfg(en_nclk) == 0 || ($cnfg(en_nclk) == 1 && $cnfg(nclk_f) == $cnfg(sclk_f))) &&
-    ($cnfg(en_uclk) == 0 || ($cnfg(en_uclk) == 1 && $cnfg(uclk_f) == $cnfg(sclk_f)))
+    ($cnfg(en_uclk) == 0 || ($cnfg(en_uclk) == 1 && $cnfg(uclk_f) == $cnfg(sclk_f))) &&
+    ($cnfg(en_vclk) == 0 || ($cnfg(en_vclk) == 1 && $cnfg(vclk_f) == $cnfg(sclk_f)))
   }]
 
+  # aclk runs on xclk when ACLK_F equals SCLK_F, otherwise on the clock wizard's first output
+  set aclk_wiz [expr {$cnfg(aclk_f) != $cnfg(sclk_f)}]
+  set aclk_src [expr {$aclk_wiz ? "get_bd_pins clk_wiz_0/clk_out1" : "get_bd_ports xclk"}]
+
+  # SmartConnect clocks: xclk, aclk from the wizard, vclk for the HOST NVMe masters (none with a single clock: vclk is xclk)
+  set vclk_pin [expr {$cnfg(en_vclk) && $cnfg(nvme_attach_host) && !$use_single_clk}]
   set axi_interconnect_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_interconnect_0 ]
-  set num_clks [expr {$use_single_clk ? 1 : 2}]
+  set num_clks [expr {1 + $aclk_wiz + $vclk_pin}]
   set cmd "set_property -dict \[list \
     CONFIG.NUM_CLKS {$num_clks} \
     CONFIG.NUM_MI {$ic0_mi} \
@@ -244,13 +290,16 @@ proc cr_bd_design_ctrl { parentCell } {
   eval $cmd
   set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $axi_interconnect_0
 
-  # Clocking wizard (only when clock domains differ)
+  # Clocking wizard (only when clock domains differ): aclk (unless on xclk), nclk, uclk, vclk
   if {!$use_single_clk} {
+    set wiz_f [list $cnfg(nclk_f) $cnfg(uclk_f)]
+    if {$cnfg(en_vclk) eq 1} { lappend wiz_f $cnfg(vclk_f) }
+    if {$aclk_wiz} { set wiz_f [linsert $wiz_f 0 $cnfg(aclk_f)] }
     create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
     set cmd "set_property -dict \[list \
-      CONFIG.CLKOUT_DRIVES {BUFG,BUFG,BUFG} \
-      CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {[expr {$cnfg(aclk_f)}],[expr {$cnfg(nclk_f)}],[expr {$cnfg(uclk_f)}]} \
-      CONFIG.CLKOUT_USED {true,true,true} \
+      CONFIG.CLKOUT_DRIVES {[join [lrepeat [llength $wiz_f] BUFG] ,]} \
+      CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {[join $wiz_f ,]} \
+      CONFIG.CLKOUT_USED {[join [lrepeat [llength $wiz_f] true] ,]} \
       CONFIG.PRIM_IN_FREQ {[expr {$cnfg(sclk_f)}]} \
       CONFIG.PRIM_SOURCE {No_Buffer} \
       CONFIG.USE_PHASE_ALIGNMENT {true} \
@@ -264,6 +313,9 @@ proc cr_bd_design_ctrl { parentCell } {
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_a
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_n
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_u
+  if {$cnfg(en_vclk) eq 1} {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_v
+  }
 
   # Debug Hub IP
   if {$cnfg(en_pr) eq 0} {
@@ -291,6 +343,15 @@ proc cr_bd_design_ctrl { parentCell } {
       set j [expr {$i + 1}]
       set cmd [format "connect_bd_intf_net -intf_net axi_interconnect_0_M%02d_AXI \[get_bd_intf_ports axi_ctrl_%d] \[get_bd_intf_pins axi_interconnect_0/M%02d_AXI]" $j $i $j]
       eval $cmd 
+    }
+  }
+
+  if {$cnfg(nvme_attach_host) eq 1} {
+    set nvme_master_list [list 0 axi_nvme_prp 1 axi_nvme_sq 2 axi_nvme_cq]
+    foreach {nvme_off nvme_port} $nvme_master_list {
+      set j [expr {$nvme_mi_base + $nvme_off}]
+      set cmd [format "connect_bd_intf_net -intf_net axi_interconnect_0_M%02d_AXI \[get_bd_intf_pins axi_interconnect_0/M%02d_AXI] \[get_bd_intf_ports %s]" $j $j $nvme_port]
+      eval $cmd
     }
   }
 
@@ -323,17 +384,27 @@ proc cr_bd_design_ctrl { parentCell } {
     set_property -dict [list CONFIG.CONST_VAL {1} CONFIG.CONST_WIDTH {1}] [get_bd_cells const_locked]
     connect_bd_net [get_bd_pins const_locked/dout] [get_bd_ports lckresetn]
   } else {
-    # Clock wizard generates aclk, nclk, uclk from xclk
+    # Clock wizard generates nclk, uclk and aclk (unless on xclk) from xclk
     connect_bd_net [get_bd_ports xclk] [get_bd_pins clk_wiz_0/clk_in1]
     connect_bd_net [get_bd_ports sys_reset] [get_bd_pins clk_wiz_0/reset]
     connect_bd_net [get_bd_ports lckresetn] [get_bd_pins clk_wiz_0/locked]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_ports aclk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_0/aclk1]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_ports nclk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out3] [get_bd_ports uclk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins proc_sys_reset_a/slowest_sync_clk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins proc_sys_reset_n/slowest_sync_clk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out3] [get_bd_pins proc_sys_reset_u/slowest_sync_clk]
+    connect_bd_net [eval $aclk_src] [get_bd_ports aclk]
+    if {$aclk_wiz} { connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_0/aclk1] }
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {1 + $aclk_wiz}]] [get_bd_ports nclk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {2 + $aclk_wiz}]] [get_bd_ports uclk]
+    connect_bd_net [eval $aclk_src] [get_bd_pins proc_sys_reset_a/slowest_sync_clk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {1 + $aclk_wiz}]] [get_bd_pins proc_sys_reset_n/slowest_sync_clk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out[expr {2 + $aclk_wiz}]] [get_bd_pins proc_sys_reset_u/slowest_sync_clk]
+  }
+
+  # NVMe clock: xclk with a single clock, otherwise the wizard output after uclk
+  if {$cnfg(en_vclk) eq 1} {
+    set vclk_src [expr {$use_single_clk ? "get_bd_ports xclk" : "get_bd_pins clk_wiz_0/clk_out[expr {3 + $aclk_wiz}]"}]
+    connect_bd_net [eval $vclk_src] [get_bd_ports vclk]
+    if {$vclk_pin} { connect_bd_net [eval $vclk_src] [get_bd_pins axi_interconnect_0/aclk[expr {1 + $aclk_wiz}]] }
+    connect_bd_net [eval $vclk_src] [get_bd_pins proc_sys_reset_v/slowest_sync_clk]
+    connect_bd_net [get_bd_ports vresetn] [get_bd_pins proc_sys_reset_v/peripheral_aresetn]
+    connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_v/ext_reset_in]
   }
 
   connect_bd_net [get_bd_ports aresetn] [get_bd_pins proc_sys_reset_a/peripheral_aresetn]
@@ -361,6 +432,13 @@ proc cr_bd_design_ctrl { parentCell } {
       set cmd [format "create_bd_addr_seg -range 0x00040000 -offset 0x000%02x0000 \[get_bd_addr_spaces /axi_main] \[get_bd_addr_segs axi_ctrl_$i/Reg] SEG_axi_ctrl_$i\_Reg" [expr {0x10 + $i * 4}]]
       eval $cmd
     }
+  }
+
+  # NVMe address segments
+  if {$cnfg(nvme_attach_host) eq 1} {
+    create_bd_addr_seg -range 0x00040000 -offset 0x04040000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_sq/Reg]   SEG_axi_nvme_sq_Reg
+    create_bd_addr_seg -range 0x00010000 -offset 0x04020000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_cq/Reg]   SEG_axi_nvme_cq_Reg
+    create_bd_addr_seg -range 0x01000000 -offset 0x05000000 [get_bd_addr_spaces /axi_main] [get_bd_addr_segs axi_nvme_prp/Reg]  SEG_axi_nvme_prp_Reg
   }
 
   if {$cnfg(en_pr) eq 0} {

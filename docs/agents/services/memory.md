@@ -33,15 +33,18 @@
 - The vFPGA never sees addresses on these buses directly: user logic uses `axis_card_{recv,send}[i]` streams; vFPGA requests carry **virtual** addresses, the MMU translates them to **card physical addresses** (TLB entry with `host=0`), and a CDMA turns `{paddr, len}` into AXI bursts.
 - Memory is only instantiated when `EN_MEM=1` **or** a network stack is on (RDMA/TCP need buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
   - `AV_DDR` (u200/u250) -> `EN_DCARD=1, EN_HCARD=0`; `AV_HBM` (u55c/u280/v80) -> `EN_HCARD=1`. u280 therefore **always uses HBM**; its DDR path in `cr_ddr.tcl` is dormant unless `DDR_DEV`/`HBM_DEV` lists in CMake are edited.
+- With `EN_PCIE_MEM` (requires `EN_MEM`), the lower half of the shell BAR (BAR2) maps all card memory linearly (offset `x` = card address `MEM_OFFSET + x`), see [../shell/shell_top.md](../shell/shell_top.md) (section 2.2).
 
 ## 2. Memory channel numbering (important)
-`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
+`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0) + N_PCIE_MEM_CHAN + NVME_PL_MEM_CHAN` (CMake `N_MEM_CHAN`; `N_PCIE_MEM_CHAN` is 0 without `EN_PCIE_MEM`, `NVME_PL_MEM_CHAN` 0 without NVMe PL card memory; at most `MAX_MEM_CHAN`, [build_top.md](../build/build_top.md#43-validation-rules-all-fatal_error-unless-noted)), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
 
 | `axi_mem[]` index | Owner | Source |
 |---|---|---|
 | `0 .. N_NET_CHAN-1` | TCP (`axi_ddr_tcp`) then RDMA (`axi_ddr_rdma`), each through its own `axi_stripe` | [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) |
 | `N_NET_CHAN` | **Sync/offload channel** (`inst_cdma_sync` + `inst_strp_sync`) | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) |
 | `N_NET_CHAN + 1 + i*N_CARD_AXI + j` | vFPGA `i`, card stream `j` (`inst_cdma` + `inst_strp`) | dynamic_top_tmplt.txt |
+| next `N_PCIE_MEM_CHAN` | Shell BAR card memory (`inst_pcie_mem_stripe`) | shell_top_tmplt.txt |
+| last `NVME_PL_MEM_CHAN` | NVMe PL card memory (`inst_strp_nvme_card`) | shell_top_tmplt.txt |
 
 The shell hands `axi_mem[N_NET_CHAN +: 1+N_REGIONS*N_CARD_AXI]` to `design_dynamic_top.m_axi_ddr` (shell_top_tmplt.txt).
 - On Versal, `axi_hbm_in_0` is the only NoC **PL** port (see 5.2) and `axi_hbm_in_{k}` (k >= 1) go to HBM NMUs `HBM{k-1}_AXI`. Without RDMA/TCP, channel 0 is the sync/offload channel and vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}`. With RDMA/TCP the network channels come first (as on US+), so the PL port carries a network channel (idle for RDMA on V80, NET-20) and sync/offload moves to an NMU.
@@ -117,6 +120,8 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 - **Two BDs.** `hbm_cc_dwc` (`cr_bd_hbm_cc_dwc`; a SmartConnect, `NUM_CLKS=2`, S_AXI 512 b `aclk` -> M_AXI 256 b `hclk`) is instantiated **once per memory channel** in `shell_top_tmplt.txt` (`inst_hbm_cc_dwc_i`; `inst_clk_gen_hbm`) and `design_hbm` (`cr_bd_design_hbm`) holds `axi_noc:1.1` `inst_hbm_noc` with 256-bit inputs. They are kept separate because both the NoC and SmartConnect need address assignment. Created in [cr_shell.tcl.in](../../../scripts/cr_prjcts/cr_shell.tcl.in) (`if {$cfg(en_hcard) eq 1}` block).
 - **Size:** only `HBM_SIZE == 35` (32 GiB = 16 HBM channels x 2 PCs = **32 PCs x 1 GiB**, each PC exposing two 512 MB AXI ports (`PORT0/1` or `PORT2/3`) = **64 ports/blocks of 512 MB**, `HBM_NUM_CHNL=16`; hence `HBM{loc/4}_PORT{loc%4}` below) is accepted; anything else exits (`hbm_size` check).
 - **Channel 0 = sync/offload:** `axi_hbm_in_0` -> `S00_AXI` (NoC category `pl`, i.e. through the PL NoC interface, lower performance), connected to **all 32 PCs** (via PORT0 and PORT2 of each of the 16 MCs, 250 MB/s placeholders). vFPGA channels `1..N_MEM_CHAN-1` -> `HBM%02d_AXI` NMUs (category `pl_hbm`); `NUM_HBM_BLI = N_MEM_CHAN-1`.
+- **Shell BAR card memory channels:** connected as in `unified` in both modes, with the BW hint divided by `N_PCIE_MEM_CHAN`; `block` placement does not count them. More than one needs `unified` (striping).
+- **NVMe PL card memory channels:** connected as in `unified` in both modes, with the BW hint divided by `NVME_PL_MEM_CHAN`; `block` placement does not count them. More than one needs `unified` (striping).
 - **`HBM_IMPL`** (CMake, default `unified`; only on Versal):
   | | `unified` | `block` |
   |---|---|---|

@@ -207,6 +207,10 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
                 dbg_info("card access, map present, updating TLB\n");
                 tlb_map_gup(device, &pf_desc, user_pg, hpid);
             }
+        } else if(stream == NVME_ACCESS && device->bd_data->en_nvme) {
+            // No migration
+            dbg_info("nvme access, map present, updating TLB\n");
+            tlb_map_gup(device, &pf_desc, user_pg, hpid);
         } else {
             ret_val = -EINVAL;
             pr_err("access not supported, vFPGA %d\n", device->id);
@@ -729,7 +733,7 @@ int tlb_put_user_pages(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, p
     return 0;
 }
 
-int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, int dirtied) {
+int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, int dirtied, bool leak) {
     int i, bkt;
     struct user_pages *tmp_entry;
     struct hlist_node *tmp_next;
@@ -740,7 +744,7 @@ int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, 
 
     hash_for_each_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_next, tmp_entry, entry) {
         // Unmap from TLB
-        if (tlb_unmap_gup(device, tmp_entry, hpid)) {
+        if (tlb_unmap_gup(device, tmp_entry, hpid) || leak) {
             // The FPGA may still reach these pages: leak them, pinned and mapped, rather than release them
             pr_warn("leaking the device-visible memory at vaddr %llx, ctid %d\n", tmp_entry->vaddr, ctid);
             hash_del(&tmp_entry->entry);

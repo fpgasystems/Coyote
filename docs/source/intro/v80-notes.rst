@@ -123,6 +123,8 @@ The configuration can be changed by setting the `PCIE_GEN` variable in CMake for
     set(PCIE_GEN 4) # for PCIe Gen 4x16
     set(PCIE_GEN 5) # for PCIe Gen 5x8
 
+.. important:: The shell BAR (PCIe BAR4) is 64 GB in every V80 bitstream. The host needs above-4G decoding and a PCIe bridge window large enough for this BAR, also after the rescan that follows programming; otherwise the BAR stays unassigned and the driver does not probe.
+
 
 .. note::  The V80 can be configured to include two QDMAs, with a theoretical bandwidth of 64 GBps. While tested, this feature is not fully supported in Coyote yet. It will be added in a future pull request.
 
@@ -230,6 +232,8 @@ Specifically, on the V80, one can configure:
 - Shell clock frequency (ACLK_F; also applicable to UltraScale+ devices)
 
 - App (vFPGA) clock frequency (UCLK_F; also applicable to UltraScale+ devices)
+
+- NVMe clock frequency (VCLK_F; with EN_NVME and EN_VCLK = 1; also applicable to UltraScale+ devices)
 
 .. note::  Since Coyote provides a static checkpoint of the static layer, SCLK_F can only be set during static build flows, which regenerate the static checkpoint (example below). In shell build flows, which link against the provided static checkpoint, it defaults to 333 MHz.
 

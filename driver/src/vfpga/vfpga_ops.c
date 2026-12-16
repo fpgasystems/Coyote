@@ -20,6 +20,7 @@
  */
 
 #include "vfpga_ops.h"
+#include "coyote_nvme.h"
 
 // Hash map holding the mapping between host process ID (hpid) and Coyote thread IDs (ctid) for each vFPGA device 
 struct hlist_head hpid_ctid_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][1 << (PID_HASH_TABLE_ORDER)];
@@ -55,10 +56,12 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
     struct vfpga_dev *device = container_of(inode->i_cdev, struct vfpga_dev, cdev);
     BUG_ON(!device);
 
-    // Traverse all Coyote threads for this vFPGA device and free their resources
+    // Traverse all Coyote threads for this vFPGA device and free their resources; if the vFPGA's
+    // NVMe commands did not finish, its pages stay pinned and mapped, without their TLB entries
     mutex_lock(&device->pid_lock);
     if(--device->ref_cnt == 0) {
         struct hlist_node *tmp_h_next;
+        bool leak = !vfpga_nvme_release_region(device);
         mutex_lock(&device->mmu_lock);
         hash_for_each_safe(hpid_ctid_map[device->bd_data->dev_id][device->id], bkt, tmp_h_next, tmp_h_entry, entry) {
             list_for_each_safe(l_p, l_n, &tmp_h_entry->ctid_list) {
@@ -71,15 +74,17 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
                         free_card_mem(device, l_entry->ctid);
                     else 
                 #endif                            
-                    tlb_put_user_pages_ctid(device, l_entry->ctid, tmp_h_entry->hpid, 1);
+                    tlb_put_user_pages_ctid(device, l_entry->ctid, tmp_h_entry->hpid, 1, leak);
                 device->pid_array[l_entry->ctid] = 0;
 
                 // Release the eventfd of a process that exited without unregistering it
                 vfpga_unregister_eventfd(device, l_entry->ctid);
 
-                // Unregister Coyote thread (if registered)
-                device->ctid_chunks[l_entry->ctid].next = device->pid_alloc;
-                device->pid_alloc = &device->ctid_chunks[l_entry->ctid];
+                // Return the ctid to the free list; if NVMe commands did not finish, keep it out of use
+                if(!leak) {
+                    device->ctid_chunks[l_entry->ctid].next = device->pid_alloc;
+                    device->pid_alloc = &device->ctid_chunks[l_entry->ctid];
+                }
 
                 // Delete entry
                 list_del(&l_entry->list);
@@ -255,7 +260,7 @@ long vfpga_dev_ioctl_impl(struct vfpga_dev *device, unsigned int command, unsign
                                         free_card_mem(device, ctid);
                                     else 
                                 #endif                            
-                                    tlb_put_user_pages_ctid(device, ctid, hpid, 1);
+                                    tlb_put_user_pages_ctid(device, ctid, hpid, 1, false);
                                 // A page fault still in flight for this thread must not pin its pages
                                 // again: nothing would release them (see vfpga_pfault_handler)
                                 device->pid_array[ctid] = 0;
@@ -610,7 +615,8 @@ long vfpga_dev_ioctl_impl(struct vfpga_dev *device, unsigned int command, unsign
             tmp[0] = ((uint64_t)device_data->n_fpga_chan << 32) | ((uint64_t)device_data->n_fpga_reg << 48) |
                      ((uint64_t)device_data->en_avx) | ((uint64_t)device_data->en_wb << 1) |
                      ((uint64_t)device_data->en_strm << 2) | ((uint64_t)device_data->en_mem << 3) | ((uint64_t)device_data->en_pr << 4) | 
-                     ((uint64_t)device_data->en_rdma << 16) | ((uint64_t)device_data->en_tcp << 17);
+                     ((uint64_t)device_data->en_rdma << 16) | ((uint64_t)device_data->en_tcp << 17) |
+                     ((uint64_t)device_data->en_nvme << 18) | ((uint64_t)device_data->nvme_attach << 19);
 
             tmp[1] = ((uint64_t)device_data->shell_cnfg->ctrl_cnfg);
             dbg_info("reading shell config 0x%llx\n", tmp[0]);
@@ -697,6 +703,85 @@ long vfpga_dev_ioctl_impl(struct vfpga_dev *device, unsigned int command, unsign
                 }
             }
             break;
+
+        case IOCTL_NVME_INIT: {
+            struct nvme_init_ioctl nvme_req;
+            if (!device->bd_data->en_nvme) {
+                ret_val = -EOPNOTSUPP;
+                break;
+            }
+            if (from_kernel) {
+                memcpy(&nvme_req, (void *) arg, sizeof(nvme_req));
+                ret_val = 0;
+            } else {
+                ret_val = copy_from_user(&nvme_req, (void __user *) arg, sizeof(nvme_req));
+            }
+            if (ret_val != 0) {
+                pr_warn("NVMe init args could not be copied, return %d\n", ret_val);
+                break;
+            }
+            nvme_req.bdf[sizeof(nvme_req.bdf) - 1] = '\0';
+            dbg_info("vFPGA device %d issuing NVMe init for bdf=%s nsid=%u size=%llu\n",
+                     device->id, nvme_req.bdf, nvme_req.nsid, nvme_req.size);
+            ret_val = vfpga_nvme_init(device, &nvme_req);
+            if (ret_val == 0) {
+                if (from_kernel) {
+                    memcpy((void *) arg, &nvme_req, sizeof(nvme_req));
+                } else if (copy_to_user((void __user *) arg, &nvme_req, sizeof(nvme_req)) != 0) {
+                    pr_warn("NVMe init result could not be copied to user space\n");
+                    ret_val = -EFAULT;
+                }
+            }
+            break;
+        }
+
+        case IOCTL_NVME_CLOSE:
+            if (!device->bd_data->en_nvme) {
+                ret_val = -EOPNOTSUPP;
+                break;
+            }
+            if (from_kernel) {
+                memcpy(&tmp, (unsigned long *) arg, sizeof(unsigned long));
+                ret_val = 0;
+            } else {
+                ret_val = copy_from_user(&tmp, (unsigned long *) arg, sizeof(unsigned long));
+            }
+            if (ret_val != 0) {
+                pr_warn("NVMe close arg could not be copied, return %d\n", ret_val);
+                break;
+            }
+            dbg_info("vFPGA device %d releasing NVMe device id %llu\n", device->id, tmp[0]);
+            ret_val = vfpga_nvme_close(device, (uint32_t) tmp[0]);
+            break;
+
+        case IOCTL_NVME_IS_REGISTERED: {
+            struct nvme_init_ioctl nvme_req;
+            if (!device->bd_data->en_nvme) {
+                ret_val = -EOPNOTSUPP;
+                break;
+            }
+            if (from_kernel) {
+                memcpy(&nvme_req, (void *) arg, sizeof(nvme_req));
+                ret_val = 0;
+            } else {
+                ret_val = copy_from_user(&nvme_req, (void __user *) arg, sizeof(nvme_req));
+            }
+            if (ret_val != 0) {
+                pr_warn("NVMe is_registered args could not be copied, return %d\n", ret_val);
+                break;
+            }
+            nvme_req.bdf[sizeof(nvme_req.bdf) - 1] = '\0';
+            ret_val = vfpga_nvme_is_registered(device, &nvme_req);
+            if (ret_val == 0) {
+                if (from_kernel) {
+                    memcpy((void *) arg, &nvme_req, sizeof(nvme_req));
+                } else if (copy_to_user((void __user *) arg, &nvme_req, sizeof(nvme_req)) != 0) {
+                    pr_warn("NVMe is_registered result could not be copied to user space\n");
+                    ret_val = -EFAULT;
+                }
+            }
+            break;
+        }
 
         default:
             dbg_info("vFPGA device %d received unknown IOCTL call %d\n", device->id, command);

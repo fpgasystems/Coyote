@@ -184,9 +184,19 @@ proc cr_bd_design_static { parentCell } {
   # Main clock
   set xclk [ create_bd_port -dir O -type clk xclk ]
   set_property -dict [ list \
-    CONFIG.ASSOCIATED_BUSIF {m_axis_h2c:s_axis_c2h:axi_cnfg:axi_main:axi_debug_hub} \
+    CONFIG.ASSOCIATED_BUSIF [expr {$cnfg(pcie_gen) eq 5 ? "m_axis_h2c:s_axis_c2h:axi_cnfg:axi_debug_hub" : "m_axis_h2c:s_axis_c2h:axi_cnfg:axi_main:axi_debug_hub"}] \
     CONFIG.ASSOCIATED_RESET {xresetn:sresetn:eos_resetn} \
   ] $xclk
+
+  # Gen5: clock (250 MHz) and reset of axi_main
+  if {$cnfg(pcie_gen) eq 5} {
+    create_bd_port -dir O -type rst bresetn
+    set bclk [ create_bd_port -dir O -type clk bclk ]
+    set_property -dict [ list \
+      CONFIG.ASSOCIATED_BUSIF {axi_main} \
+      CONFIG.ASSOCIATED_RESET {bresetn} \
+    ] $bclk
+  }
 
   # End-of-startup signal from PMC (asserted after parcial reconfiguration is done)
   set eos_pmc [ create_bd_port -dir O -type rst eos_pmc ]
@@ -240,17 +250,18 @@ proc cr_bd_design_static { parentCell } {
           CPM_PCIE1_PF0_BAR4_QDMA_AXCACHE {0} \
           CPM_PCIE1_PF0_BAR4_QDMA_ENABLED {1} \
           CPM_PCIE1_PF0_BAR4_QDMA_PREFETCHABLE {1} \
-          CPM_PCIE1_PF0_BAR4_QDMA_SCALE {Megabytes} \
-          CPM_PCIE1_PF0_BAR4_QDMA_SIZE {256} \
-          CPM_PCIE1_PF0_BAR4_QDMA_STEERING {CPM_PCIE_NOC_0} \
+          CPM_PCIE1_PF0_BAR4_QDMA_SCALE {Gigabytes} \
+          CPM_PCIE1_PF0_BAR4_QDMA_SIZE {64} \
+          CPM_PCIE1_PF0_BAR4_QDMA_STEERING {CPM_PL_AXI0} \
           CPM_PCIE1_PF0_BAR5_QDMA_AXCACHE {0} \
           CPM_PCIE1_PF0_MSIX_CAP_TABLE_SIZE {0x1F} \
           CPM_PCIE1_PF0_PCIEBAR2AXIBAR_QDMA_0 {0x020100000000} \
           CPM_PCIE1_PF0_PCIEBAR2AXIBAR_QDMA_2 {0x0} \
-          CPM_PCIE1_PF0_PCIEBAR2AXIBAR_QDMA_4 {0x020800000000} \
+          CPM_PCIE1_PF0_PCIEBAR2AXIBAR_QDMA_4 {0x021000000000} \
           CPM_PCIE1_PL_LINK_CAP_MAX_LINK_WIDTH {X8} \
           CPM_PCIE1_MAX_LINK_SPEED {32.0_GT/s} \
           CPM_PCIE1_REF_CLK_FREQ {100_MHz} \
+          CPM_PL_AXI0_EN {1} \
           PS_USE_PS_NOC_PCI_1 {1} \
         } \
         CONFIG.DEVICE_INTEGRITY_MODE {Custom} \
@@ -319,14 +330,14 @@ proc cr_bd_design_static { parentCell } {
           CPM_PCIE0_PF0_BAR4_QDMA_AXCACHE {0} \
           CPM_PCIE0_PF0_BAR4_QDMA_ENABLED {1} \
           CPM_PCIE0_PF0_BAR4_QDMA_PREFETCHABLE {1} \
-          CPM_PCIE0_PF0_BAR4_QDMA_SCALE {Megabytes} \
-          CPM_PCIE0_PF0_BAR4_QDMA_SIZE {256} \
+          CPM_PCIE0_PF0_BAR4_QDMA_SCALE {Gigabytes} \
+          CPM_PCIE0_PF0_BAR4_QDMA_SIZE {64} \
           CPM_PCIE0_PF0_BAR4_QDMA_STEERING {CPM_PCIE_NOC_0} \
           CPM_PCIE0_PF0_BAR5_QDMA_AXCACHE {0} \
           CPM_PCIE0_PF0_MSIX_CAP_TABLE_SIZE {0x1F} \
           CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_0 {0x020100000000} \
           CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_2 {0x0} \
-          CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_4 {0x020800000000} \
+          CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_4 {0x021000000000} \
           CPM_PCIE0_PL_LINK_CAP_MAX_LINK_WIDTH {X16} \
           CPM_PCIE0_MAX_LINK_SPEED {16.0_GT/s} \
           CPM_PCIE0_REF_CLK_FREQ {100_MHz} \
@@ -376,15 +387,25 @@ proc cr_bd_design_static { parentCell } {
     exit 1
   }
 
+  # BAR4 (shell BAR): AxCACHE[1] for the card memory range in its lower half
+  set cpm_pcie [expr {$cnfg(pcie_gen) eq 5 ? "CPM_PCIE1" : "CPM_PCIE0"}]
+  set_property CONFIG.CPM_CONFIG [dict merge [get_property CONFIG.CPM_CONFIG $versal_cips_0] \
+    [list ${cpm_pcie}_PF0_BAR4_QDMA_AXCACHE 1]] $versal_cips_0
+
   # AXI NoC
   # The NoC is used to route AXI-MM interfaces from the QDMA to the shell
   # Additionally, it will perform clock-domain crossing, reducing the frequency from 1000 MHz to shell frequency
+  # BAR4 (shell) passes the NoC (M01) on Gen4 only; Gen5 steers it to CPM_PL_AXI0, and the PMC and debug hub ports are M01 and M02
+  set bar4_noc [expr {$cnfg(pcie_gen) ne 5}]
+  set m_pmc [expr {$bar4_noc ? "M02_AXI" : "M01_AXI"}]
+  set m_dbg [expr {$bar4_noc ? "M03_AXI" : "M02_AXI"}]
+
   set axi_noc_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc:1.1 axi_noc_0 ]
   set_property -dict [list \
     CONFIG.MI_SIDEBAND_PINS {0} \
     CONFIG.NUM_CLKS {5} \
     CONFIG.NUM_HBM_BLI {0} \
-    CONFIG.NUM_MI {4} \
+    CONFIG.NUM_MI [expr {$bar4_noc ? 4 : 3}] \
     CONFIG.NUM_SI {3} \
     CONFIG.SI_SIDEBAND_PINS {} \
   ] $axi_noc_0
@@ -394,17 +415,19 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.CATEGORY {pl} \
   ] [get_bd_intf_pins /axi_noc_0/M00_AXI]
 
-  set_property -dict [ list \
-    CONFIG.APERTURES {{0x208_0000_0000 1G}} \
-    CONFIG.CATEGORY {pl} \
-  ] [get_bd_intf_pins /axi_noc_0/M01_AXI]
+  if {$bar4_noc} {
+    set_property -dict [ list \
+      CONFIG.APERTURES {{0x210_0000_0000 64G}} \
+      CONFIG.CATEGORY {pl} \
+    ] [get_bd_intf_pins /axi_noc_0/M01_AXI]
+  }
 
   set_property -dict [ list \
     CONFIG.DATA_WIDTH {128} \
     CONFIG.AWUSER_WIDTH {0} \
     CONFIG.ARUSER_WIDTH {0} \
     CONFIG.CATEGORY {ps_pmc} \
-  ] [get_bd_intf_pins /axi_noc_0/M02_AXI]
+  ] [get_bd_intf_pins /axi_noc_0/$m_pmc]
 
   set_property -dict [ list \
     CONFIG.APERTURES {{0x202_4000_0000 1G}} \
@@ -412,28 +435,36 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.AWUSER_WIDTH {0} \
     CONFIG.ARUSER_WIDTH {0} \
     CONFIG.CATEGORY {pl} \
-  ] [get_bd_intf_pins /axi_noc_0/M03_AXI]
+  ] [get_bd_intf_pins /axi_noc_0/$m_dbg]
 
-  # CPM_PCIE_NOC_0 is used for shell and static layer registers
+  # CPM_PCIE_NOC_0 is used for static layer registers and, on Gen4, the shell BAR
   set_property -dict [ list \
-    CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}}} \
-    CONFIG.DEST_IDS {M01_AXI:0x0:M00_AXI:0x40} \
+    CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}}} \
+    CONFIG.DEST_IDS {M00_AXI:0x40} \
     CONFIG.NOC_PARAMS {} \
     CONFIG.CATEGORY {ps_pcie} \
   ] [get_bd_intf_pins /axi_noc_0/S00_AXI]
 
+  # Shell BAR, with the bandwidth for its card memory range
+  if {$bar4_noc} {
+    set_property -dict [ list \
+      CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}} \
+      CONFIG.DEST_IDS {M01_AXI:0x0:M00_AXI:0x40} \
+    ] [get_bd_intf_pins /axi_noc_0/S00_AXI]
+  }
+
   # CPM_PCIE_NOC_1 is used for QDMA MM data transfers
   set_property -dict [ list \
-    CONFIG.CONNECTIONS {M02_AXI {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}} \
-    CONFIG.DEST_IDS {M02_AXI:0x80} \
+    CONFIG.CONNECTIONS [list $m_pmc {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}] \
+    CONFIG.DEST_IDS ${m_pmc}:0x80 \
     CONFIG.NOC_PARAMS {} \
     CONFIG.CATEGORY {ps_pcie} \
   ] [get_bd_intf_pins /axi_noc_0/S01_AXI]
 
   # PMC_NOC is used for configuring the Debug Hub IP (which sets up ILAs, VIOs etc.)
   set_property -dict [ list \
-    CONFIG.CONNECTIONS {M03_AXI {read_bw {1500} write_bw {1500} read_avg_burst {4} write_avg_burst {4}}} \
-    CONFIG.DEST_IDS {M03_AXI:0x120} \
+    CONFIG.CONNECTIONS [list $m_dbg {read_bw {1500} write_bw {1500} read_avg_burst {4} write_avg_burst {4}}] \
+    CONFIG.DEST_IDS ${m_dbg}:0x120 \
     CONFIG.NOC_PARAMS {} \
     CONFIG.CATEGORY {ps_pmc} \
   ] [get_bd_intf_pins /axi_noc_0/S02_AXI]
@@ -451,14 +482,15 @@ proc cr_bd_design_static { parentCell } {
   ] [get_bd_pins /axi_noc_0/aclk2]
 
   set_property -dict [ list \
-    CONFIG.ASSOCIATED_BUSIF {M00_AXI:M01_AXI:M03_AXI} \
+    CONFIG.ASSOCIATED_BUSIF [expr {$bar4_noc ? "M00_AXI:M01_AXI:M03_AXI" : "M00_AXI:M02_AXI"}] \
   ] [get_bd_pins /axi_noc_0/aclk3]
 
   set_property -dict [ list \
-   CONFIG.ASSOCIATED_BUSIF {M02_AXI} \
+   CONFIG.ASSOCIATED_BUSIF $m_pmc \
   ] [get_bd_pins /axi_noc_0/aclk4]
 
-  # Register slices between NoC and smartconnects (break timing path from NSU output through MMU logic)
+  # Register slices between NoC and smartconnects (break timing path from NSU output through MMU logic);
+  # on Gen5, axi_reg_slice_1 is the first register at CPM_PL_AXI0
   create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_reg_slice_0
   create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_reg_slice_1
   set_property -dict [list \
@@ -472,9 +504,15 @@ proc cr_bd_design_static { parentCell } {
   set_property CONFIG.NUM_SI {1} $smartconnect_0
   set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $smartconnect_0
   
-  set smartconnect_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_1 ]
-  set_property CONFIG.NUM_SI {1} $smartconnect_1
-  set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $smartconnect_1
+  if {$bar4_noc} {
+    set smartconnect_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_1 ]
+    set_property CONFIG.NUM_SI {1} $smartconnect_1
+    set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $smartconnect_1
+  } else {
+    # Gen5: CPM_PL_AXI0, axi_reg_slice_1 and axi_main run at 250 MHz (clk_wiz_0/clk_out2) with their own reset;
+    # static_top crosses axi_main to xclk
+    create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_bar4
+  }
 
   # Main clock gen
   create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
@@ -486,6 +524,14 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.JITTER_SEL {Min_O_Jitter} \
   ] \[get_bd_cells clk_wiz_0]"
   eval $cmd
+  # Gen5: clk_out2 (250 MHz) for the BAR4 port
+  if {!$bar4_noc} {
+    set_property -dict [list \
+      CONFIG.CLKOUT_DRIVES {BUFG,BUFG} \
+      CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY "$cnfg(sclk_f),250" \
+      CONFIG.CLKOUT_USED {true,true} \
+    ] [get_bd_cells clk_wiz_0]
+  }
 
 ########################################################################################################
 # Create interface connections
@@ -544,12 +590,18 @@ proc cr_bd_design_static { parentCell } {
   connect_bd_intf_net [get_bd_intf_pins axi_noc_0/S00_AXI] [get_bd_intf_pins versal_cips_0/CPM_PCIE_NOC_0]
   connect_bd_intf_net [get_bd_intf_pins axi_noc_0/S01_AXI] [get_bd_intf_pins versal_cips_0/CPM_PCIE_NOC_1]
   connect_bd_intf_net [get_bd_intf_pins axi_noc_0/S02_AXI] [get_bd_intf_pins versal_cips_0/PMC_NOC_AXI_0]
-  connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M02_AXI] [get_bd_intf_pins versal_cips_0/NOC_PMC_AXI_0]
+  connect_bd_intf_net [get_bd_intf_pins axi_noc_0/$m_pmc] [get_bd_intf_pins versal_cips_0/NOC_PMC_AXI_0]
 
-  # Shell config & control --- axi_main (register slice -> smartconnect for protocol conversion)
-  connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M01_AXI] [get_bd_intf_pins axi_reg_slice_1/S_AXI]
-  connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_1/M_AXI] [get_bd_intf_pins smartconnect_1/S00_AXI]
-  connect_bd_intf_net [get_bd_intf_ports axi_main] [get_bd_intf_pins smartconnect_1/M00_AXI]
+  # Shell config & control --- axi_main (Gen4: NoC -> register slice -> smartconnect for protocol conversion;
+  # Gen5: CPM_PL_AXI0 -> register slice, with the IDs of the CPM)
+  if {$bar4_noc} {
+    connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M01_AXI] [get_bd_intf_pins axi_reg_slice_1/S_AXI]
+    connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_1/M_AXI] [get_bd_intf_pins smartconnect_1/S00_AXI]
+    connect_bd_intf_net [get_bd_intf_ports axi_main] [get_bd_intf_pins smartconnect_1/M00_AXI]
+  } else {
+    connect_bd_intf_net [get_bd_intf_pins versal_cips_0/CPM_PL_AXI0] [get_bd_intf_pins axi_reg_slice_1/S_AXI]
+    connect_bd_intf_net [get_bd_intf_ports axi_main] [get_bd_intf_pins axi_reg_slice_1/M_AXI]
+  }
 
   # Static config --- axi_cnfg (register slice -> smartconnect for protocol conversion)
   connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M00_AXI] [get_bd_intf_pins axi_reg_slice_0/S_AXI]
@@ -557,7 +609,7 @@ proc cr_bd_design_static { parentCell } {
   connect_bd_intf_net [get_bd_intf_ports axi_cnfg] [get_bd_intf_pins smartconnect_0/M00_AXI]
 
   # Debug Hub config
-  connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M03_AXI] [get_bd_intf_ports axi_debug_hub]
+  connect_bd_intf_net [get_bd_intf_pins axi_noc_0/$m_dbg] [get_bd_intf_ports axi_debug_hub]
 ########################################################################################################
 # Create port connections
 ########################################################################################################
@@ -611,12 +663,18 @@ proc cr_bd_design_static { parentCell } {
   connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_ports xclk] 
   connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_noc_0/aclk3] 
   connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_reg_slice_0/aclk]
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_reg_slice_1/aclk]
   connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins smartconnect_0/aclk]
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins smartconnect_1/aclk]
   if {$cnfg(pcie_gen) eq 5} {
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins versal_cips_0/dma1_intrfc_clk]
+
+    # BAR4 port
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_ports bclk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins versal_cips_0/cpm_pl_axi0_clk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins axi_reg_slice_1/aclk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins proc_sys_reset_bar4/slowest_sync_clk]
   } elseif {$cnfg(pcie_gen) eq 4} {
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_reg_slice_1/aclk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins smartconnect_1/aclk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins versal_cips_0/dma0_intrfc_clk]
   } else {
     puts "ERROR: Unsupported PCIe configuration: Gen$cnfg(pcie_gen). Supported configurations for V80 are Gen4x16 and Gen5x8."
@@ -633,9 +691,12 @@ proc cr_bd_design_static { parentCell } {
     
     # SmartConnect and register slice reset
     connect_bd_net [get_bd_pins versal_cips_0/dma1_axi_aresetn] [get_bd_pins smartconnect_0/aresetn]
-    connect_bd_net [get_bd_pins versal_cips_0/dma1_axi_aresetn] [get_bd_pins smartconnect_1/aresetn]
     connect_bd_net [get_bd_pins versal_cips_0/dma1_axi_aresetn] [get_bd_pins axi_reg_slice_0/aresetn]
-    connect_bd_net [get_bd_pins versal_cips_0/dma1_axi_aresetn] [get_bd_pins axi_reg_slice_1/aresetn]
+
+    # BAR4 port: the system reset synchronized to clk_out2
+    connect_bd_net [get_bd_pins versal_cips_0/dma1_axi_aresetn] [get_bd_pins proc_sys_reset_bar4/ext_reset_in]
+    connect_bd_net [get_bd_ports bresetn] [get_bd_pins proc_sys_reset_bar4/peripheral_aresetn]
+    connect_bd_net [get_bd_pins proc_sys_reset_bar4/peripheral_aresetn] [get_bd_pins axi_reg_slice_1/aresetn]
   } elseif {$cnfg(pcie_gen) eq 4} {
     # System reset
     connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins proc_sys_reset_s/ext_reset_in] 
@@ -663,7 +724,7 @@ proc cr_bd_design_static { parentCell } {
 ########################################################################################################
   # Shell & static config
   assign_bd_address -offset 0x020100000000 -range 1M -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_0] [get_bd_addr_segs axi_cnfg/Reg] -force
-  assign_bd_address -offset 0x020800000000 -range 256M -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_0] [get_bd_addr_segs axi_main/Reg] -force
+  assign_bd_address -offset 0x021000000000 -range 64G -target_address_space [get_bd_addr_spaces versal_cips_0/[expr {$bar4_noc ? "CPM_PCIE_NOC_0" : "CPM_PL_AXI0"}]] [get_bd_addr_segs axi_main/Reg] -force
   
   # PR control (SBI CSR) --- currently unused
   # assign_bd_address -offset 0x000101220000 -range 64K -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_1] [get_bd_addr_segs versal_cips_0/NOC_PMC_AXI_0/pspmc_0_psv_pmc_slave_boot] -force

@@ -60,7 +60,7 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
 - Mailboxes: `ctrl_mbx`, `ack_mbx`, per-stream `host_{recv,send}_mbx[N_STRM_AXI]`, `card_*[N_CARD_AXI]`, `rdma_{rrsp,rreq}_{recv,send}_mbx[N_RDMA_AXI]`.
 - DUT port wiring: `rq_rd` only under `EN_RDMA`, `rq_wr` only under `EN_NET` (the drivers always exist).
 - "recv" = vFPGA receives data (`axis_*_recv`, driven by TB = sq_rd/LOCAL_READ path); "send" = vFPGA sends (`axis_*_send`, consumed by TB = sq_wr/LOCAL_WRITE path).
-- `tb_user` has TCP port hooks but no TCP simulation (`//TODO: TCP Simulation`). `EN_VAR_DUMP` define adds `$dumpvars` to `dump.vcd` (separate from the Tcl-driven VCD).
+- `tb_user` has TCP port hooks but no TCP simulation (`//TODO: TCP Simulation`). Under `EN_NVME` the NVMe ports are tied off (no NVMe backend): `m_nvme_sq` requests are accepted and dropped, no responses or completions arrive. `EN_VAR_DUMP` define adds `$dumpvars` to `dump.vcd` (separate from the Tcl-driven VCD).
 - `env_threads()` forks `ctrl_sim.run`, `notify_sim.run`, `mem_sim.run_sq_rd_recv/run_sq_wr_recv/run_ack`, `gen.run_gen`, and `*_mem_mock.run()` (per-stream `run_read_queue`/`run_write_queue`; `host_mem_mock.run()` only under `EN_STRM`, card under `EN_MEM`, RDMA under `EN_RDMA`).
 
 ### generator ([generator.svh](../../sim/hw/generator.svh))
@@ -135,6 +135,7 @@ Output ops: `GET_CSR=0 (u64)`, `HOST_WRITE=1 (vaddr u64, len u64, data)`, `IRQ=2
 | `checkCompleted/clearCompleted` | Supported for local ops (counters in `memory_simulation`); remote RDMA/TCP -> assert |
 | user interrupts (`uisr`) | Supported: `notify` -> IRQ -> `irq_queue` -> `uisr(value)` on `irq_thread`. `pid` is dropped on the C++ side |
 | RDMA / TCP (`initRDMA`, `invoke(rdmaSg)`, `listenTcp`/`stopListenTcp`/`openConnTcp`/`closeConnTcp`, ARP, QP, `connSync`, `closeConn`) | **Unsupported**: `ASSERT("Networking not implemented...")`. The sim `ASSERT` macro is `LOG + assert(false)`, so with `NDEBUG` (e.g. `CMAKE_BUILD_TYPE=Release`, which examples force) it only logs and execution continues (e.g. `initRDMA` returns `nullptr`) |
+| NVMe (`initNVMe`, `closeNVMe`, `isNVMeRegistered`; Example 14) | **Unsupported**: `ASSERT("NVMe not implemented in simulation target")` |
 | `lock/unlock` (scheduling) | Unsupported (assert) |
 | Multiple cThreads / vFPGAs | Not supported: `vfid` ignored, `ctid=0`, one pipe pair & one Vivado per process |
 | `printDebug` | stub |

@@ -110,6 +110,12 @@ Happy path per page chunk: `ST_IDLE -> ST_MUTEX -> ST_WAIT_1 -> ST_WAIT_2 -> ST_
 - `mmu_assign` (card, one per vFPGA x card AXI port): same `last=1` forcing, queues real `last` into `rd_fwd_last_card` -> `axis_last_rewriter` on the card read stream. Write completion path needs no forward (`wr_fwd_last_card.ready = 1`).
 - `mmu_arbiter_isr`: migration (does not force `last=1`). **Offload** (`RDWR=0`): host **read** + card **write** (`m_rd_HDMA_mig` + `m_wr_CDMA_mig`), done = card write done. **Sync** (`RDWR=1`): card read + host write (`m_wr_HDMA_mig` + `m_rd_CDMA_mig`), done = host write done. Both halves carry the same `len` and `last`; completion queue entries only for `last` requests. The CDMA for migration (`cdma inst_cdma_sync`, AXI port 0 of the card memory) is in `dynamic_top`; per-vFPGA card streams use ports 1..N.
 
+### NVMe translations (`EN_NVME`)
+
+- Port: `mmu_top.s_nvme_rd_sq` (`nvme_mmu_req_t`) / `m_nvme_rd_rsp` (`nvme_mmu_rsp_t`: `paddr`, `len`, `fault`, `is_host`, `last`) from `nvme_top` ([nvme.md](nvme.md)). `mmu_top` routes a request by `vfid` to that region's read `tlb_fsm` (`s_nvme_req`; the write FSM's port is tied off) and ORs the responses: `nvme_prp_builder` keeps one request outstanding.
+- `tlb_fsm`: in `ST_IDLE` NVMe and normal requests take turns (`nvme_turn_C`). An NVMe lookup hits entries of any stream (`nvme_ext` in `tlb_controller`); `is_host` comes from the hit entry. Responses (`ST_NVME_RSP`) are segments that end at small-page boundaries (`PG_S_SIZE`, 4 KB: `EN_NVME` requires `TLBS_BITS=12`), one per PRP entry, also in huge pages (`ST_HIT_LARGE` sets `vaddr_delta_L_N` to the small-page delta).
+- Miss: page-fault IRQ with `strm = STRM_NVME_PF` (the code of `STRM_RDMA`); the driver maps the pages without migration (`NVME_ACCESS`). A dropped fault answers `fault=1` (`ST_NVME_FAIL`). NVMe lookups are not recorded in the in-flight RAM (NVME-01).
+
 ### Credits and fairness
 
 Two layers:
