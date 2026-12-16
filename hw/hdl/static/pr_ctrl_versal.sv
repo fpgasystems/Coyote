@@ -33,6 +33,10 @@ import lynxTypes::*;
  * splits them into 32 KiB transfers and issues commands on the QDMA MM H2C interface. The partial
  * PDI is delivered to the PMC SBI through a keyhole transfer at h000102100000. Additionally,
  * it waits for completion from the PMC (eos_pmc) after which it asserts the eos_ctrl signal.
+ *
+ * The PR is complete only when eos_pmc is high AND the QDMA has reported the marker of the last
+ * descriptor: the partial PDI carries CFU data after the command that sets EOS, so EOS rises
+ * before the whole image has reached the SBI.
  */
 module pr_ctrl_versal(
     // Clock, reset
@@ -61,6 +65,7 @@ logic [2:0] state_C, state_N;
 logic eos_pmc_s; // eos_pmc synchronised to aclk
 
 logic last_C, last_N;
+logic mrkr_C, mrkr_N; // Marker status of the last descriptor seen
 
 logic [LEN_BITS-1:0] len_C, len_N;
 logic [LEN_BITS-1:0] len_prev_C, len_prev_N;
@@ -86,6 +91,7 @@ always_ff @(posedge aclk) begin: REG
     if (aresetn == 1'b0) begin
         state_C <= ST_IDLE;
 
+        mrkr_C <= 1'b0;
         last_C <= 'X; 
         len_C <= 'X;
         len_prev_C <= 'X;
@@ -94,6 +100,7 @@ always_ff @(posedge aclk) begin: REG
     end else begin
         state_C <= state_N;
 
+        mrkr_C <= mrkr_N;
         last_C <= last_N; 
         len_C <= len_N;
         len_prev_C <= len_prev_N;
@@ -130,7 +137,9 @@ always_comb begin: NSL
         end
 
         ST_WAIT_EOS: begin
-            state_N = eos_pmc_s ? ST_IDLE : ST_WAIT_EOS;
+            if (eos_pmc_s && mrkr_C) begin
+                state_N = ST_IDLE;
+            end
         end
 	endcase
 end
@@ -143,6 +152,14 @@ always_comb begin: DP
     len_prev_N = len_prev_C;
     paddr_rd_N = paddr_rd_C;
     paddr_rd_prev_N = paddr_rd_prev_C;
+
+    // Marker status (op 3: H2C-MM) of the PR queue, without error; requested only for the last descriptor
+    pr_cmd_done = s_qdma_h2c_sts.valid &&
+        (s_qdma_h2c_sts.qid == QDMA_PR_QUEUE_IDX) &&          // Check for queue
+        (s_qdma_h2c_sts.port_id == 0) &&                      // We always set port_id to 0 anyway
+        (s_qdma_h2c_sts.op == 8'h3) &&                        // OP should match H2C-MM
+        !s_qdma_h2c_sts.data[16];                             // Error bit
+    mrkr_N = mrkr_C || pr_cmd_done;
     
     // Flow control
     s_pr_dma_rd_req.ready = 1'b0;
@@ -153,8 +170,8 @@ always_comb begin: DP
     m_qdma_h2c_pr_desc.req.qid      = QDMA_PR_QUEUE_IDX;
     m_qdma_h2c_pr_desc.req.waddr    = 64'h000102100000;         // SBI keyhole address to write partial images to
     m_qdma_h2c_pr_desc.req.len      = len_prev_C[15:0];         // Per specification, only lower 16 bits of len should be set
-    // No marker: completion is eos_pmc and throttling uses the static_slave FIFO count; only pr_stats dma_rd_done (pr_cmd_done) stays 0
-    m_qdma_h2c_pr_desc.req.mrkr_req = 0;
+    // Marker on the final piece of the last request only: its status means the whole image has been written to the SBI
+    m_qdma_h2c_pr_desc.req.mrkr_req = last_C && (len_C == 0);
 
     // Tie off unused/constant
     m_qdma_h2c_pr_desc.req.func     = 0; 
@@ -172,6 +189,8 @@ always_comb begin: DP
 
     unique case (state_C)
         ST_IDLE: begin
+            mrkr_N = 1'b0;
+
             s_pr_dma_rd_req.ready = 1'b1;
             if (s_pr_dma_rd_req.valid) begin
                 len_N = s_pr_dma_rd_req.req.len;
@@ -216,18 +235,13 @@ always_comb begin: DP
         end
 
         ST_WAIT_EOS: begin
-            eos_ctrl = eos_pmc_s;
+            eos_ctrl = eos_pmc_s && mrkr_C;
         end
         
     endcase
 
     // Statistics
     pr_cmd_sent = m_qdma_h2c_pr_desc.valid && m_qdma_h2c_pr_desc.ready;
-    pr_cmd_done = s_qdma_h2c_sts.valid && 
-        (s_qdma_h2c_sts.qid == QDMA_PR_QUEUE_IDX) &&          // Check for queue
-        (s_qdma_h2c_sts.port_id == 0) &&                      // We always set port_id to 0 anyway    
-        (s_qdma_h2c_sts.op == 8'h3) &&                        // OP should match H2C-MM
-        !s_qdma_h2c_sts.data[16];                             // Error bit
 end
 
 endmodule

@@ -113,8 +113,9 @@ module static_top (
 
     // End-of-startup signals
     // The CIPS PMC asserts the eos_pmc signal after PR completion
-    // The module pr_ctrl simply set eos_ctrl if eos_pmc is asserted and
+    // The module pr_ctrl simply set eos_ctrl if eos_pmc is asserted,
     // the state machine is in the correct state (i.e. it's waiting after PR)
+    // and the QDMA has reported the marker of the last descriptor (see pr_ctrl_versal)
     // This simply prevents any erroneous eos_ctrl assertion
     logic eos_pmc;
     logic eos_ctrl;
