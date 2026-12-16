@@ -227,9 +227,18 @@ proc cr_bd_design_ctrl { parentCell } {
     set ic0_mi [expr {$cnfg(n_reg) + 1}]
   }
 
+  # When all shell clocks run at sclk, drive them straight from xclk (no clock wizard)
+  # A cascaded MMCM adds skew to the static-to-shell crossing
+  set use_single_clk [expr {
+    $cnfg(aclk_f) == $cnfg(sclk_f) &&
+    ($cnfg(en_nclk) == 0 || $cnfg(nclk_f) == $cnfg(sclk_f)) &&
+    ($cnfg(en_uclk) == 0 || $cnfg(uclk_f) == $cnfg(sclk_f))
+  }]
+
   set axi_interconnect_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_interconnect_0 ]
+  set num_clks [expr {$use_single_clk ? 1 : 2}]
   set cmd "set_property -dict \[list \
-    CONFIG.NUM_CLKS {2} \
+    CONFIG.NUM_CLKS {$num_clks} \
     CONFIG.NUM_MI {$ic0_mi} \
     CONFIG.NUM_SI {1} \
   ] \[get_bd_cells axi_interconnect_0]"
@@ -237,18 +246,69 @@ proc cr_bd_design_ctrl { parentCell } {
   set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $axi_interconnect_0
   
   # Clocking
-  create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
-  set cmd "set_property -dict \[list \
-    CONFIG.CLKOUT_DRIVES {BUFG,BUFG,BUFG} \
-    CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {[expr {$cnfg(aclk_f)}],[expr {$cnfg(nclk_f)}],[expr {$cnfg(uclk_f)}]} \
-    CONFIG.CLKOUT_USED {true,true,true} \
-    CONFIG.PRIM_IN_FREQ {[expr {$cnfg(sclk_f)}]} \
-    CONFIG.PRIM_SOURCE {No_Buffer} \
-    CONFIG.USE_PHASE_ALIGNMENT {true} \
-    CONFIG.USE_LOCKED {true} \
-    CONFIG.USE_RESET {true} \
-  ] \[get_bd_cells clk_wiz_0]"
-  eval $cmd
+  if {$use_single_clk} {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 const_locked
+    set_property -dict [list CONFIG.CONST_VAL {1} CONFIG.CONST_WIDTH {1}] [get_bd_cells const_locked]
+  } else {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
+    set cmd "set_property -dict \[list \
+      CONFIG.CLKOUT_DRIVES {BUFG,BUFG,BUFG} \
+      CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {[expr {$cnfg(aclk_f)}],[expr {$cnfg(nclk_f)}],[expr {$cnfg(uclk_f)}]} \
+      CONFIG.CLKOUT_USED {true,true,true} \
+      CONFIG.PRIM_IN_FREQ {[expr {$cnfg(sclk_f)}]} \
+      CONFIG.PRIM_SOURCE {No_Buffer} \
+      CONFIG.USE_PHASE_ALIGNMENT {true} \
+      CONFIG.USE_LOCKED {true} \
+      CONFIG.USE_RESET {true} \
+    ] \[get_bd_cells clk_wiz_0]"
+    eval $cmd
+
+    # PCIe bifurcation with shell reconfiguration: the MMCMs (clock-region row 0) are static, so each shell partition uses the DPLLs of its GT column
+    if {$cnfg(pcie_bifurcated) eq 1 && $cnfg(en_shell_pblock) eq 1} {
+      set_property -dict [list CONFIG.PRIMITIVE_TYPE {DPLL} CONFIG.CLKOUT_DRIVES {BUFG_GT,BUFG_GT,BUFG_GT}] [get_bd_cells clk_wiz_0]
+
+      # Every enabled clock gets its configured frequency; a disabled one is unused and follows aclk_f, so it does not restrict the DPLL's single oscillator
+      if {$cnfg(en_nclk) eq 1} {
+        set nclk_req $cnfg(nclk_f)
+      } else {
+        set nclk_req $cnfg(aclk_f)
+      }
+      if {$cnfg(en_uclk) eq 1} {
+        set uclk_req $cnfg(uclk_f)
+      } else {
+        set uclk_req $cnfg(aclk_f)
+      }
+      set_property CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY "$cnfg(aclk_f),$nclk_req,$uclk_req" [get_bd_cells clk_wiz_0]
+
+      # A DPLL has one oscillator and integer output dividers, so the wizard may silently pick another frequency (e.g. 248.9 instead of 250 MHz next to 280 MHz)
+      if {abs([get_property CONFIG.FREQ_HZ [get_bd_pins clk_wiz_0/clk_out1]] / 1000000.0 - $cnfg(aclk_f)) > 1.0} {
+        puts "ERROR: The shell's DPLL cannot generate ACLK_F = $cnfg(aclk_f) MHz together with the other shell clocks (it gives [expr {[get_property CONFIG.FREQ_HZ [get_bd_pins clk_wiz_0/clk_out1]] / 1000000.0}] MHz)"
+        exit 1
+      }
+      if {$cnfg(en_nclk) eq 1 && abs([get_property CONFIG.FREQ_HZ [get_bd_pins clk_wiz_0/clk_out2]] / 1000000.0 - $cnfg(nclk_f)) > 1.0} {
+        puts "ERROR: The shell's DPLL cannot generate NCLK_F = $cnfg(nclk_f) MHz together with the other shell clocks (it gives [expr {[get_property CONFIG.FREQ_HZ [get_bd_pins clk_wiz_0/clk_out2]] / 1000000.0}] MHz)"
+        exit 1
+      }
+      if {$cnfg(en_uclk) eq 1 && abs([get_property CONFIG.FREQ_HZ [get_bd_pins clk_wiz_0/clk_out3]] / 1000000.0 - $cnfg(uclk_f)) > 1.0} {
+        puts "ERROR: The shell's DPLL cannot generate UCLK_F = $cnfg(uclk_f) MHz together with the other shell clocks (it gives [expr {[get_property CONFIG.FREQ_HZ [get_bd_pins clk_wiz_0/clk_out3]] / 1000000.0}] MHz)"
+        exit 1
+      }
+
+      # BUFG_GT outputs have enable, clear and divide inputs, which would otherwise be tied to 0 (clock disabled)
+      create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 const_bufg_gt_1
+      set_property -dict [list CONFIG.CONST_VAL {1} CONFIG.CONST_WIDTH {1}] [get_bd_cells const_bufg_gt_1]
+      create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 const_bufg_gt_0
+      set_property -dict [list CONFIG.CONST_VAL {0} CONFIG.CONST_WIDTH {1}] [get_bd_cells const_bufg_gt_0]
+      create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 const_bufg_gt_div
+      set_property -dict [list CONFIG.CONST_VAL {0} CONFIG.CONST_WIDTH {3}] [get_bd_cells const_bufg_gt_div]
+      connect_bd_net [get_bd_pins const_bufg_gt_1/dout] [get_bd_pins clk_wiz_0/clk_out1_ce] [get_bd_pins clk_wiz_0/clk_out2_ce] [get_bd_pins clk_wiz_0/clk_out3_ce]
+      connect_bd_net [get_bd_pins const_bufg_gt_1/dout] [get_bd_pins clk_wiz_0/clk_out1_clrb_leaf] [get_bd_pins clk_wiz_0/clk_out2_clrb_leaf] [get_bd_pins clk_wiz_0/clk_out3_clrb_leaf]
+      connect_bd_net [get_bd_pins const_bufg_gt_0/dout] [get_bd_pins clk_wiz_0/clk_out1_cemask] [get_bd_pins clk_wiz_0/clk_out2_cemask] [get_bd_pins clk_wiz_0/clk_out3_cemask]
+      connect_bd_net [get_bd_pins const_bufg_gt_0/dout] [get_bd_pins clk_wiz_0/clk_out1_clr] [get_bd_pins clk_wiz_0/clk_out2_clr] [get_bd_pins clk_wiz_0/clk_out3_clr]
+      connect_bd_net [get_bd_pins const_bufg_gt_0/dout] [get_bd_pins clk_wiz_0/clk_out1_clrmask] [get_bd_pins clk_wiz_0/clk_out2_clrmask] [get_bd_pins clk_wiz_0/clk_out3_clrmask]
+      connect_bd_net [get_bd_pins const_bufg_gt_div/dout] [get_bd_pins clk_wiz_0/clk_out1_div] [get_bd_pins clk_wiz_0/clk_out2_div] [get_bd_pins clk_wiz_0/clk_out3_div]
+    }
+  }
 
   # Reset controllers
   create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_a
@@ -299,24 +359,36 @@ proc cr_bd_design_ctrl { parentCell } {
     connect_bd_net [get_bd_ports xresetn] [get_bd_pins axi_dbg_hub_0/aresetn]
   }
 
-  connect_bd_net [get_bd_ports xclk] [get_bd_pins clk_wiz_0/clk_in1]
-  connect_bd_net [get_bd_ports nclk] [get_bd_pins clk_wiz_0/clk_out2]
-  connect_bd_net [get_bd_ports uclk] [get_bd_pins clk_wiz_0/clk_out3]
-  connect_bd_net [get_bd_pins proc_sys_reset_a/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out1]
-  connect_bd_net [get_bd_pins proc_sys_reset_n/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out2]
-  connect_bd_net [get_bd_pins proc_sys_reset_u/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out3]
+  if {$use_single_clk} {
+    connect_bd_net [get_bd_ports xclk] [get_bd_ports aclk]
+    connect_bd_net [get_bd_ports xclk] [get_bd_ports nclk]
+    connect_bd_net [get_bd_ports xclk] [get_bd_ports uclk]
+    connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_a/slowest_sync_clk]
+    connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_n/slowest_sync_clk]
+    connect_bd_net [get_bd_ports xclk] [get_bd_pins proc_sys_reset_u/slowest_sync_clk]
+    connect_bd_net [get_bd_pins const_locked/dout] [get_bd_ports lckresetn] [get_bd_pins proc_sys_reset_a/dcm_locked] [get_bd_pins proc_sys_reset_n/dcm_locked] [get_bd_pins proc_sys_reset_u/dcm_locked]
+  } else {
+    connect_bd_net [get_bd_ports xclk] [get_bd_pins clk_wiz_0/clk_in1]
+    connect_bd_net [get_bd_ports nclk] [get_bd_pins clk_wiz_0/clk_out2]
+    connect_bd_net [get_bd_ports uclk] [get_bd_pins clk_wiz_0/clk_out3]
+    connect_bd_net [get_bd_pins proc_sys_reset_a/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out1]
+    connect_bd_net [get_bd_pins proc_sys_reset_n/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out2]
+    connect_bd_net [get_bd_pins proc_sys_reset_u/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out3]
+  }
   connect_bd_net [get_bd_ports aresetn] [get_bd_pins proc_sys_reset_a/peripheral_aresetn]
   connect_bd_net [get_bd_ports nresetn] [get_bd_pins proc_sys_reset_n/peripheral_aresetn]
   connect_bd_net [get_bd_ports uresetn] [get_bd_pins proc_sys_reset_u/peripheral_aresetn]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_a/ext_reset_in]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_n/ext_reset_in]
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_u/ext_reset_in]
-  connect_bd_net [get_bd_ports lckresetn] [get_bd_pins clk_wiz_0/locked]
-  connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_a/dcm_locked] [get_bd_pins proc_sys_reset_n/dcm_locked] [get_bd_pins proc_sys_reset_u/dcm_locked]
-  connect_bd_net [get_bd_ports sys_reset] [get_bd_pins clk_wiz_0/reset]
-  
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_ports aclk]
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_0/aclk1]
+  if {!$use_single_clk} {
+    connect_bd_net [get_bd_ports lckresetn] [get_bd_pins clk_wiz_0/locked]
+    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_a/dcm_locked] [get_bd_pins proc_sys_reset_n/dcm_locked] [get_bd_pins proc_sys_reset_u/dcm_locked]
+    connect_bd_net [get_bd_ports sys_reset] [get_bd_pins clk_wiz_0/reset]
+
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_ports aclk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_0/aclk1]
+  }
   
 ########################################################################################################
 # Create address segments
@@ -339,7 +411,12 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   if {$cnfg(en_pr) eq 0} {
-    assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+    # PCIe bifurcation: the debug hub of the second shell is at its own address (axi_debug_hub_1 in cr_pci.tcl)
+    if {$cnfg(shell_idx) eq 1} {
+      assign_bd_address -offset 0x020280000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+    } else {
+      assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+    }
   }
   
   validate_bd_design

@@ -135,6 +135,9 @@ report_drc -ruledeck bitstream_checks -name cyt_top -file "$rprt_dir/shell_drc_b
 ########################################################################################################
 if {$cfg(build_static) eq 1} {
     update_design -cell inst_shell -black_box
+    if {$cfg(pcie_bifurcated) eq 1} {
+        update_design -cell inst_shell_1 -black_box
+    }
     lock_design -level routing
     write_checkpoint -force "$dcp_dir/static_routed_locked.dcp"
     puts "[color $clr_flow "** Locked static design"]"

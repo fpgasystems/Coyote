@@ -1433,10 +1433,24 @@ module shell_top (
     // Therefore, the shell (512-bit) AXI-MM interface is passed through a data width
     // converter and a clock domain crossing. hclk is the HBM clock; to maintain
     //  line rate, it is recommended to set HCLK_F = 2 * ACLK_F.
+{% if cnfg.pcie_bifurcated and cnfg.en_shell_pblock %}
+    // DPLL with a BUFG_GT output (memory_infrastructure.tcl): enabled, not cleared, divided by 1
+    clk_gen_hbm inst_clk_gen_hbm (
+        .clk_in1(aclk),
+        .clk_out1(hclk),
+        .clk_out1_ce(1'b1),
+        .clk_out1_clr(1'b0),
+        .clk_out1_cemask(1'b0),
+        .clk_out1_clrb_leaf(1'b1),
+        .clk_out1_clrmask(1'b0),
+        .clk_out1_div(3'b000)
+    );
+{% else %}
     clk_gen_hbm inst_clk_gen_hbm (
         .clk_in1(aclk),
         .clk_out1(hclk)
     );
+{% endif %}
 
     AXI4 #(.AXI4_DATA_BITS(256)) axi_hbm_noc_in [N_MEM_CHAN] ();
 

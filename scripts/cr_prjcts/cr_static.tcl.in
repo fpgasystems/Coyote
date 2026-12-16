@@ -98,6 +98,9 @@ set_property "top" "cyt_top" [current_fileset]
 
 # Constraints
 add_files -norecurse -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/synth"
+if {$cfg(pcie_bifurcated) eq 1} {
+    add_files -norecurse -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/bifurcated"
+}
 set_property used_in_implementation false [get_files -of_objects [get_filesets constrs_1]]
 
 # Create a project-local constraint file to take debugging constraints that we don't want to propagate to the repository.

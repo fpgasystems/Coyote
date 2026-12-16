@@ -126,7 +126,33 @@ The configuration can be changed by setting the `PCIE_GEN` variable in CMake for
     set(PCIE_GEN 5) # for PCIe Gen 5x8
 
 
-.. note::  The V80 can be configured to include two QDMAs, with a theoretical bandwidth of 64 GBps. While tested, this feature is not fully supported in Coyote yet. It will be added in a future pull request.
+.. note::  The V80 can also split its PCIe slot into two Gen 5x8 links (theoretical 64 GBps), each with its own QDMA and its own shell. Set `PCIE_BIFURCATED=1` together with `PCIE_GEN=5`, `BUILD_STATIC=1`, `BUILD_SHELL=0` and `EN_SHELL_PBLOCK=0`;
+    reconfiguration and networking are not supported in this mode. With card memory (`EN_MEM`), each shell gets one HBM stack (16 GB); the driver reads its location from the shell. The host BIOS must configure the slot for x8x8 bifurcation. The driver then exposes two devices, one per link;
+    use only one of them at a time, because both share the driver's module-wide tables (known issues DRV-11 and DRV-15 in ``docs/agents/known_issues.md``).
+
+.. note::  By default, both bifurcated shells have the same configuration. To configure them differently, set the values both shells share first, then configure and save each shell in turn;
+    the second shell starts from the first shell's values and only sets what differs:
+
+    .. code-block:: cmake
+
+        set(PCIE_BIFURCATED 1)
+        set(PCIE_GEN 5)
+        set(SHELL_IDX 0)
+        set(EN_MEM 1)
+        set(N_REGIONS 2)
+        load_apps(VFPGA_C0_0 "app_a" VFPGA_C0_1 "app_a")
+        save_shell_config()
+        set(SHELL_IDX 1)
+        set(N_REGIONS 1)
+        set(EN_MEM 0)
+        load_apps(VFPGA_C0_0 "app_b")
+        save_shell_config()
+        validation_checks_hw()
+        create_hw()
+
+    Values used by the static layer or the build flow (e.g. `SCLK_F`, `N_OUTSTANDING`, `EN_SHELL_PBLOCK`, `BUILD_OPT`) must be the same for both shells; the full list is in ``docs/agents/build/build_top.md``.
+    The second shell's projects, netlists and scripts are in the same build directory, named as the first shell's with ``_1`` appended (e.g. ``<project>_shell_1``). Each partial shell image (``shell_top.pdi`` for the first shell, ``shell_top_1.pdi`` for the second) must be loaded
+    through its own shell's device; this is not checked, and an image loaded through the other device overwrites the other shell while it is running.
 
 The plot below shows the measured throughput for host-to-device transfers using the QDMA on the V80, configured in PCIe Gen 5x8 mode, compared to the XDMA on the U55C, configured in PCIe Gen 3x16 mode.
 
