@@ -36,7 +36,9 @@ import lynxTypes::*;
  *
  * The PR is complete only when eos_pmc is high AND the QDMA has reported the marker of the last
  * descriptor: the partial PDI carries CFU data after the command that sets EOS, so EOS rises
- * before the whole image has reached the SBI.
+ * before the whole image has reached the SBI. With PCIe bifurcation, two controllers share the
+ * keyhole, which takes one PDI at a time; hence, each controller holds the PR engine lock
+ * (4-phase lock_req/lock_gnt handshake with pr_arb_versal) from its first descriptor until completion.
  */
 module pr_ctrl_versal(
     // Clock, reset
@@ -46,6 +48,10 @@ module pr_ctrl_versal(
     // End-of-startup (i.e. PR has completed)
     input logic         eos_pmc,
     output logic        eos_ctrl,
+
+    // PR engine lock; without an arbiter (single QDMA), lock_gnt is driven by lock_req
+    output logic        lock_req,
+    input logic         lock_gnt,
 
     // Commands & completions
     dmaIntf.s           s_pr_dma_rd_req,
@@ -59,7 +65,7 @@ module pr_ctrl_versal(
 
 localparam integer PARSE_SIZE = 32768;
 
-typedef enum logic[2:0]  {ST_IDLE, ST_WAIT_NEXT, ST_PARSE, ST_SEND, ST_WAIT_EOS} state_t;
+typedef enum logic[2:0]  {ST_IDLE, ST_LOCK, ST_WAIT_NEXT, ST_PARSE, ST_SEND, ST_WAIT_EOS, ST_RELEASE} state_t;
 logic [2:0] state_C, state_N;
 
 logic eos_pmc_s; // eos_pmc synchronised to aclk
@@ -115,7 +121,14 @@ always_comb begin: NSL
 
 	unique case(state_C)
 		ST_IDLE: begin 
-            if (s_pr_dma_rd_req.valid) begin
+            // !lock_gnt: after a reset while owning the lock, wait until the (synchronised) grant has dropped
+            if (s_pr_dma_rd_req.valid && !lock_gnt) begin
+                state_N = ST_LOCK;
+            end
+        end
+
+        ST_LOCK: begin
+            if (lock_gnt) begin
                 state_N = ST_PARSE;
             end
         end
@@ -138,6 +151,13 @@ always_comb begin: NSL
 
         ST_WAIT_EOS: begin
             if (eos_pmc_s && mrkr_C) begin
+                state_N = ST_RELEASE;
+            end
+        end
+
+        // Wait for the grant to drop, so that a stale (synchronised) grant cannot start the next PR
+        ST_RELEASE: begin
+            if (!lock_gnt) begin
                 state_N = ST_IDLE;
             end
         end
@@ -160,6 +180,9 @@ always_comb begin: DP
         (s_qdma_h2c_sts.op == 8'h3) &&                        // OP should match H2C-MM
         !s_qdma_h2c_sts.data[16];                             // Error bit
     mrkr_N = mrkr_C || pr_cmd_done;
+
+    // PR engine lock, held from the first descriptor until completion
+    lock_req = !(state_C == ST_IDLE || state_C == ST_RELEASE);
     
     // Flow control
     s_pr_dma_rd_req.ready = 1'b0;
@@ -191,7 +214,7 @@ always_comb begin: DP
         ST_IDLE: begin
             mrkr_N = 1'b0;
 
-            s_pr_dma_rd_req.ready = 1'b1;
+            s_pr_dma_rd_req.ready = !lock_gnt;
             if (s_pr_dma_rd_req.valid) begin
                 len_N = s_pr_dma_rd_req.req.len;
                 last_N = s_pr_dma_rd_req.req.last;
@@ -237,6 +260,8 @@ always_comb begin: DP
         ST_WAIT_EOS: begin
             eos_ctrl = eos_pmc_s && mrkr_C;
         end
+
+        default: ;
         
     endcase
 

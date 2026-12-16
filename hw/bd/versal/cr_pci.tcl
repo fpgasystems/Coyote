@@ -173,7 +173,7 @@ proc cr_bd_design_static { parentCell } {
   set usr_irq [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:qdma_usr_irq_rtl:1.0 usr_irq ]
 
   # PCIe bifurcation: shell 0 (inst_shell, unsuffixed ports) is behind CPM PCIE1 (dma1_*), shell 1 (inst_shell_1, ports *_1) behind CPM PCIE0 (dma0_*)
-  # Interfaces of the second QDMA (PCIE0) and its shell, same as above without PR
+  # Interfaces of the second QDMA (PCIE0) and its shell, same as above
   if {$cnfg(pcie_bifurcated) eq 1} {
     set axi_main_1 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_main_1 ]
     set_property -dict [ list \
@@ -222,6 +222,8 @@ proc cr_bd_design_static { parentCell } {
 
     set dsc_bypass_h2c_1 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:qdma_dsc_byp_rtl:1.0 dsc_bypass_h2c_1 ]
     set dsc_bypass_c2h_1 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:qdma_dsc_byp_rtl:1.0 dsc_bypass_c2h_1 ]
+
+    set dsc_pr_1 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:qdma_dsc_byp_rtl:1.0 dsc_pr_1 ]
 
     set usr_irq_1 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:qdma_usr_irq_rtl:1.0 usr_irq_1 ]
   }
@@ -288,13 +290,14 @@ proc cr_bd_design_static { parentCell } {
     # If using a single Gen5x8 QDMA controller, PCIE1 must be selected to ensure compliance with PCI SIG
     # For more details, see: https://xilinx.github.io/AVED/latest/AVED%2BV80%2B-%2BCIPS%2BConfiguration.html#cpm5-basic-configuration
     if {$cnfg(pcie_gen) eq 5} {
-      # With PCIe bifurcation, PCIE0 is a second Gen5x8 QDMA (AXI4-Stream only, so no PR), with its BARs through CPM_PCIE_NOC_0
+      # With PCIe bifurcation, PCIE0 is a second Gen5x8 QDMA, with its BARs through CPM_PCIE_NOC_0
+      # Its MM interface carries the partial PDIs of the second shell (CPM_PCIE_NOC_1, same SBI keyhole as PCIE1)
       set cpm_pcie0 {}
       set pmc_pcie0 {}
       if {$cnfg(pcie_bifurcated) eq 1} {
         set cpm_pcie0 { \
           CPM_PCIE0_MODES {DMA} \
-          CPM_PCIE0_DMA_INTF {AXI4S} \
+          CPM_PCIE0_DMA_INTF {AXI_MM_and_AXI_Stream} \
           CPM_PCIE0_DSC_BYPASS_RD {1} \
           CPM_PCIE0_DSC_BYPASS_WR {1} \
           CPM_PCIE0_LANE_REVERSAL_EN {0} \
@@ -811,7 +814,7 @@ proc cr_bd_design_static { parentCell } {
     # Interrupts
     connect_bd_intf_net [get_bd_intf_ports usr_irq] [get_bd_intf_pins versal_cips_0/dma1_usr_irq]
 
-    # Second QDMA (PCIE0), no PR descriptor channel
+    # Second QDMA (PCIE0), PR descriptors of the second shell on MM channel 0
     if {$cnfg(pcie_bifurcated) eq 1} {
       connect_bd_intf_net [get_bd_intf_ports pcie_clk_1] [get_bd_intf_pins versal_cips_0/gt_refclk0]
       connect_bd_intf_net [get_bd_intf_ports pcie_gt_1] [get_bd_intf_pins versal_cips_0/PCIE0_GT]
@@ -824,6 +827,8 @@ proc cr_bd_design_static { parentCell } {
 
       connect_bd_intf_net [get_bd_intf_ports dsc_bypass_c2h_1] [get_bd_intf_pins versal_cips_0/dma0_c2h_byp_in_st_csh]
       connect_bd_intf_net [get_bd_intf_ports dsc_bypass_h2c_1] [get_bd_intf_pins versal_cips_0/dma0_h2c_byp_in_st]
+
+      connect_bd_intf_net [get_bd_intf_ports dsc_pr_1] [get_bd_intf_pins versal_cips_0/dma0_h2c_byp_in_mm_0]
 
       connect_bd_intf_net [get_bd_intf_ports usr_irq_1] [get_bd_intf_pins versal_cips_0/dma0_usr_irq]
     }
@@ -916,13 +921,17 @@ proc cr_bd_design_static { parentCell } {
     connect_bd_net  [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma1_c2h_byp_in_mm_1_valid]
     connect_bd_net  [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma1_c2h_byp_in_mm_0_valid]
 
-    # Second QDMA (PCIE0): same tie-offs; it is AXI4-Stream only, so it has no MM descriptor pins
+    # Second QDMA (PCIE0): same tie-offs
     if {$cnfg(pcie_bifurcated) eq 1} {
       connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_st_rx_msg_tready]
       connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_tm_dsc_sts_rdy]
       connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_c2h_byp_out_ready]
       connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_h2c_byp_out_ready]
       connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_intrfc_resetn]
+
+      connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma0_h2c_byp_in_mm_1_valid]
+      connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma0_c2h_byp_in_mm_1_valid]
+      connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma0_c2h_byp_in_mm_0_valid]
     }
   } elseif {$cnfg(pcie_gen) eq 4} {
     # QDMA unused ready signals are tied off to 1
@@ -1065,7 +1074,7 @@ proc cr_bd_design_static { parentCell } {
   # PR control (SBI CSR) --- currently unused
   # assign_bd_address -offset 0x000101220000 -range 64K -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_1] [get_bd_addr_segs versal_cips_0/NOC_PMC_AXI_0/pspmc_0_psv_pmc_slave_boot] -force
 
-  # PR data (address to write partial PDI to)
+  # PR data (address to write partial PDI to); with PCIe bifurcation, both QDMAs reach it through CPM_PCIE_NOC_1
   assign_bd_address -offset 0x000102100000 -range 64K -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_1] [get_bd_addr_segs versal_cips_0/NOC_PMC_AXI_0/pspmc_0_psv_pmc_slave_boot_stream] -force
 
   # PMC_NOC_AXI_0 for configuring the Debug Hub IP
