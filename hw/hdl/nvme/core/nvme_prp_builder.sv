@@ -170,7 +170,7 @@ module nvme_prp_builder #(
                 s_nvme_mmu_rsp.ready = 1'b1;
                 if (s_nvme_mmu_rsp.valid) begin
                     mmu_rsp_N = s_nvme_mmu_rsp.data;
-                    // Translation fault → abort
+                    // Translation fault -> abort
                     if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable)
                         state_N = ST_FAULT;
                     else begin
@@ -221,7 +221,7 @@ module nvme_prp_builder #(
                     mmu_rsp_N = s_nvme_mmu_rsp.data;
 
                     if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable || pl_reject(s_nvme_mmu_rsp.data, 1'b0)) begin
-                        // Translation fault → abort
+                        // Translation fault -> abort
                         state_N = ST_FAULT;
                     end
                     else if (s_nvme_mmu_rsp.data.last) begin
@@ -282,7 +282,7 @@ module nvme_prp_builder #(
                     mmu_rsp_N = s_nvme_mmu_rsp.data;
 
                     if (s_nvme_mmu_rsp.data.fault || !mmu_rsp_reachable || pl_reject(s_nvme_mmu_rsp.data, 1'b0)) begin
-                        // Translation fault → abort
+                        // Translation fault -> abort
                         state_N = ST_FAULT;
                     end
                     else begin

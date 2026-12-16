@@ -127,48 +127,15 @@ module nvme_pl_enum_fsm #(
     input  wire                       mmio_rsp_timeout,
 
     // Latched recognition results.
-    output wire                       busy,
     output wire                       done,
     output wire                       error,
-    output wire [7:0]                 state_dbg,
     output logic [7:0]                error_code,
-    output logic                      device_present,
-    output logic                      nvme_class_match,
-    output logic [15:0]               vendor_id,
-    output logic [15:0]               device_id,
-    output logic [23:0]               class_code,
-    output logic                      bar_is_64,
-    output logic                      bar_prefetchable,
-    output logic [63:0]               bar_size,
-    output logic [63:0]               bar_pcie_address,
-    output wire [63:0]                rp_dma_bar_size,
-    output wire [63:0]                rp_dma_pcie_base,
-    output wire [63:0]                rp_dma_pcie_limit,
-    output logic                      rp_dma_bar_programmed,
-    output logic                      bdf_table_programmed,
-    output logic [63:0]               nvme_cap,
-    output logic [31:0]               nvme_vs,
-    output logic [7:0]                rp_pcie_cap_offset,
-    output logic [7:0]                ep_pcie_cap_offset,
-    output logic [2:0]                rp_mps_supported,
-    output logic [2:0]                ep_mps_supported,
-    output logic [2:0]                selected_mps,
-    output logic [2:0]                rp_mps_configured,
-    output logic [2:0]                ep_mps_configured,
-    output logic                      mps_programmed,
-
-    // Compact debug probes.
-    output logic [CFG_ADDR_WIDTH-1:0] last_cfg_addr,
-    output logic [31:0]               last_csr_addr,
-    output logic [31:0]               last_csr_write_data,
-    output logic [MMIO_ADDR_WIDTH-1:0] last_mmio_addr,
-    output logic [63:0]               last_read_data
+    output logic [63:0]               nvme_cap
 );
 
     // Address map (lynx_pkg)
     localparam logic [63:0] NVME_BAR_BASE    = lynxTypes::NVME_PL_SSD_BAR_BASE;
     localparam logic [63:0] RP_DMA_PCIE_BASE = lynxTypes::NVME_PL_RP_DMA_PCIE_BASE;
-    localparam logic [63:0] RP_DMA_PCIE_SIZE = lynxTypes::NVME_PL_RP_DMA_PCIE_SIZE;
     // PG344 BDF table entry 0 (0x2420..0x2434 on S_AXIL_CSR)
     localparam logic [31:0] BDF_TABLE_CSR_BASE = 32'h0000_2420;
 
@@ -303,6 +270,14 @@ module nvme_pl_enum_fsm #(
     logic [5:0] cap_hop_count;
     logic [31:0] rp_device_control_dword;
     logic [31:0] ep_device_control_dword;
+    logic busy;
+    logic bar_is_64;
+    logic [63:0] bar_size;
+    logic [7:0] rp_pcie_cap_offset;
+    logic [7:0] ep_pcie_cap_offset;
+    logic [2:0] rp_mps_supported;
+    logic [2:0] ep_mps_supported;
+    logic [2:0] selected_mps;
 
     logic [63:0] bar_mask_calculated;
     logic [63:0] bar_size_calculated;
@@ -328,11 +303,6 @@ module nvme_pl_enum_fsm #(
                   (state != ST_ERROR);
     assign done = (state == ST_DONE);
     assign error = (state == ST_ERROR);
-    assign state_dbg = state;
-
-    assign rp_dma_bar_size   = RP_DMA_PCIE_SIZE;
-    assign rp_dma_pcie_base  = RP_DMA_PCIE_BASE;
-    assign rp_dma_pcie_limit = RP_DMA_PCIE_BASE + RP_DMA_PCIE_SIZE - 64'd1;
 
     // ECAM offset: [27:20] bus, [19:15] device, [14:12] function,
     // [11:0] register.  PG344 normal S_AXIL address bit 28 must remain zero.
@@ -730,27 +700,14 @@ module nvme_pl_enum_fsm #(
             link_settle_count      <= '0;
             csr_ready_count        <= '0;
             csr_write_index        <= '0;
-            device_present         <= 1'b0;
-            nvme_class_match       <= 1'b0;
-            vendor_id              <= '0;
-            device_id              <= '0;
-            class_code             <= '0;
             bar_is_64              <= 1'b0;
-            bar_prefetchable       <= 1'b0;
             bar_size               <= '0;
-            bar_pcie_address       <= '0;
-            rp_dma_bar_programmed  <= 1'b0;
-            bdf_table_programmed   <= 1'b0;
             nvme_cap               <= '0;
-            nvme_vs                <= '0;
             rp_pcie_cap_offset     <= '0;
             ep_pcie_cap_offset     <= '0;
             rp_mps_supported       <= '0;
             ep_mps_supported       <= '0;
             selected_mps           <= '0;
-            rp_mps_configured      <= '0;
-            ep_mps_configured      <= '0;
-            mps_programmed         <= 1'b0;
             bar0_mask              <= '0;
             bar1_mask              <= '0;
             rp_command_dword       <= '0;
@@ -760,30 +717,7 @@ module nvme_pl_enum_fsm #(
             cap_hop_count          <= '0;
             rp_device_control_dword <= '0;
             ep_device_control_dword <= '0;
-            last_cfg_addr          <= '0;
-            last_csr_addr          <= '0;
-            last_csr_write_data    <= '0;
-            last_mmio_addr         <= '0;
-            last_read_data         <= '0;
         end else begin
-            if (cfg_cmd_valid && cfg_cmd_ready)
-                last_cfg_addr <= cfg_cmd_addr;
-
-            if (csr_cmd_valid && csr_cmd_ready) begin
-                last_csr_addr       <= csr_cmd_addr;
-                last_csr_write_data <= csr_cmd_wdata;
-            end
-
-            if (mmio_cmd_valid && mmio_cmd_ready)
-                last_mmio_addr <= mmio_cmd_addr;
-
-            if (cfg_rsp_valid)
-                last_read_data <= {32'h0000_0000, cfg_rsp_rdata};
-            else if (csr_rsp_valid)
-                last_read_data <= {32'h0000_0000, csr_rsp_rdata};
-            else if (mmio_rsp_valid)
-                last_read_data <= mmio_rsp_rdata;
-
             // A link drop after the settling phase invalidates all in-flight
             // configuration/MMIO work. A failed response ends enumeration; it
             // arrives only in the state that waits for it.
@@ -806,9 +740,6 @@ module nvme_pl_enum_fsm #(
                         link_settle_count      <= '0;
                         csr_ready_count        <= '0;
                         csr_write_index        <= '0;
-                        rp_dma_bar_programmed <= 1'b0;
-                        bdf_table_programmed  <= 1'b0;
-                        mps_programmed        <= 1'b0;
                         state <= ST_WAIT_LINK;
                     end
 
@@ -847,7 +778,6 @@ module nvme_pl_enum_fsm #(
 
                     ST_RP_BAR1_ASSIGN_WR_RSP:
                         if (cfg_rsp_valid) begin
-                            rp_dma_bar_programmed <= 1'b1;
                             state <= ST_EP_ID_RD_REQ;
                         end
 
@@ -865,9 +795,6 @@ module nvme_pl_enum_fsm #(
                                 error_code <= ERR_NO_DEVICE;
                                 state <= ST_ERROR;
                             end else begin
-                                vendor_id <= cfg_rsp_rdata[15:0];
-                                device_id <= cfg_rsp_rdata[31:16];
-                                device_present <= 1'b1;
                                 state <= ST_EP_CLASS_RD_REQ;
                             end
                         end
@@ -878,11 +805,6 @@ module nvme_pl_enum_fsm #(
 
                     ST_EP_CLASS_RD_RSP:
                         if (cfg_rsp_valid) begin
-                            class_code <= cfg_rsp_rdata[31:8];
-                            nvme_class_match <=
-                                (cfg_rsp_rdata[31:8] ==
-                                 24'h01_08_02);
-
                             if (cfg_rsp_rdata[31:8] !=
                                 24'h01_08_02) begin
                                 error_code <= ERR_NOT_NVME;
@@ -1050,7 +972,6 @@ module nvme_pl_enum_fsm #(
 
                     ST_RP_DEVCTL_WR_RSP:
                         if (cfg_rsp_valid) begin
-                            rp_mps_configured <= selected_mps;
                             state <= ST_EP_DEVCTL_RD_REQ;
                         end
 
@@ -1070,8 +991,6 @@ module nvme_pl_enum_fsm #(
 
                     ST_EP_DEVCTL_WR_RSP:
                         if (cfg_rsp_valid) begin
-                            ep_mps_configured <= selected_mps;
-                            mps_programmed <= 1'b1;
                             state <= ST_EP_CMD_RD_REQ;
                         end
 
@@ -1099,8 +1018,6 @@ module nvme_pl_enum_fsm #(
 
                     ST_BAR0_ORIG_RD_RSP:
                         if (cfg_rsp_valid) begin
-                            bar_prefetchable <= cfg_rsp_rdata[3];
-
                             if (cfg_rsp_rdata[0]) begin
                                 error_code <= ERR_BAR_IS_IO;
                                 state <= ST_ERROR;
@@ -1201,7 +1118,6 @@ module nvme_pl_enum_fsm #(
                             state <= ST_ERROR;
                         end else begin
                             bar_size <= bar_size_calculated;
-                            bar_pcie_address <= NVME_BAR_BASE;
                             state <= ST_BAR0_ASSIGN_WR_REQ;
                         end
                     end
@@ -1281,7 +1197,6 @@ module nvme_pl_enum_fsm #(
                     ST_CSR_WRITE_RSP:
                         if (csr_rsp_valid) begin
                             if (csr_write_index == 3'd5) begin
-                                bdf_table_programmed <= 1'b1;
                                 state <= ST_NVME_CAP_RD_REQ;
                             end else begin
                                 csr_write_index <= csr_write_index + 1'b1;
@@ -1326,7 +1241,6 @@ module nvme_pl_enum_fsm #(
                                 error_code <= ERR_VS_INVALID;
                                 state <= ST_ERROR;
                             end else begin
-                                nvme_vs <= mmio_rsp_rdata[31:0];
                                 state <= ST_DONE;
                             end
                         end

@@ -546,7 +546,8 @@ protected:
 	 * writes only the permission.
 	 *
 	 * One range per device and region. HOST-connected NVMe claims only SSDs listed in the
-	 * driver's nvme_allow parameter, and an SSD stays claimed until the driver is removed.
+	 * driver's nvme_allow parameter, and an SSD stays claimed until the driver is removed or
+	 * the shell is reconfigured.
 	 *
 	 * @param bdf  PCI BDF string for HOST-connected NVMe; ignored for PL-connected NVMe
 	 * @param nsid Namespace identifier; PL-connected NVMe (one SSD) also accepts 0 for the
@@ -565,8 +566,9 @@ protected:
 	 * may release them.
 	 *
 	 * @param dev_id FPGA dev_id returned by initNVMe
-	 * @throws std::runtime_error if the shell has no NVMe support, dev_id is out of range or the
-	 *         region's commands do not finish within 30 s (the range then stays allocated);
+	 * @throws std::runtime_error if the shell has no NVMe support, dev_id is out of range, or the
+	 *         region's commands do not finish within 30 s or a fatal signal ends the wait (the range
+	 *         then stays allocated, revoked, until a later close or initNVMe finds the region idle);
 	 *         a dev_id without an allocation is not an error
 	 */
 	void closeNVMe(uint32_t dev_id);

@@ -43,6 +43,8 @@ make project && make bitgen
 
 Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80.
 
+Until new static checkpoints are provided, CMake switches every shell build to the static flow (`BUILD_STATIC=1`), as the provided checkpoints lack the shell BAR layout. `EN_PR=1` (Example 10) is then rejected, and no partial shell bitstream (`shell_top.*`, Example 5) is written.
+
 Before building, it's recommended to inspect the `CMakeLists.txt`, to understand the Coyote's configuration and synthesis parameters. For more details on the build flow and the various configuration parameters, please refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware). Once complete, a bitstream can be found in: `Coyote/examples/01_hello_world/hw/build_hw/bitstreams/cyt_top.bit`
 
 Note, when targeting the V80, a programmable device image (.pdi) instead of a bitstream (.bit), is generated. However, the flow of flashing the device remains the same. Currently, examples 1-8 and 10 work as expected on the V80. Networking examples (9 & 11) are under development and will be supported soon.

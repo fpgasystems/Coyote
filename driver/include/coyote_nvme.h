@@ -114,6 +114,7 @@ struct nvme_region_alloc {
     uint64_t lba_offset;
     uint64_t lba_count;
     bool     active;
+    bool     revoked;   /// Permission revoked; the range stays allocated until the region's commands finish
 };
 
 /**
@@ -123,26 +124,30 @@ struct nvme_manager {
     struct nvme_device_state devices[MAX_NVME_DEVICES];
     int num_devices;
     struct nvme_region_alloc region_allocs[MAX_N_REGIONS][MAX_NVME_DEVICES];
+    /* A last-close drain timed out; later closes do not wait until the region is idle or granted */
+    bool drain_timed_out[MAX_N_REGIONS];
     struct mutex lock;
 };
 
 /// Allocate and initialize bd_data->nvme_mgr; called from coyote_setup when en_nvme is true
 int  nvme_mgr_init(struct bus_driver_data *bd_data);
 
-/// Free bd_data->nvme_mgr; called during driver teardown
+/// Free bd_data->nvme_mgr; called during driver teardown and shell reconfiguration
 void nvme_mgr_free(struct bus_driver_data *bd_data);
 
 /// Initialize NVMe access for a region; HOST uses BDF discovery, while PL consumes the block-design discovery registers
 long vfpga_nvme_init(struct vfpga_dev *device, struct nvme_init_ioctl *req);
 
-/// Revoke this region's permission for dev_id, wait for the region's commands and free its LBA range
+/// Revoke this region's permission for dev_id, wait for the region's commands and free its LBA range;
+/// -EBUSY on timeout (at once after a timed-out last release), -EINTR on a fatal signal (the range stays
+/// allocated, revoked)
 long vfpga_nvme_close(struct vfpga_dev *device, uint32_t dev_id);
 
 /// Check whether the NVMe device (bdf, nsid) is registered to this region and return its LBA range
 long vfpga_nvme_is_registered(struct vfpga_dev *device, struct nvme_init_ioctl *req);
 
 /// Revoke this region's permissions and free its LBA ranges once its commands have finished, on the
-/// last release of the vFPGA device; returns false if they did not finish (the ranges stay allocated)
+/// last release of the vFPGA device; returns false on a timeout (the ranges stay allocated, revoked)
 bool vfpga_nvme_release_region(struct vfpga_dev *device);
 
 #endif // _COYOTE_NVME_H_

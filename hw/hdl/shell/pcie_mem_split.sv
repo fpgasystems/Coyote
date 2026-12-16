@@ -34,7 +34,7 @@ import lynxTypes::*;
  * Card memory half of axi_main (from BAR_MEM_BASE) to m_axi_mem (as card memory addresses), the rest
  * to m_axi_ctrl. Responses return in request order. A control write waits in a queue until every
  * memory write accepted before it has its response; memory writes accepted after it may pass it.
- * A control read waits while a control write is arriving, parked or without its response, so it cannot pass it.
+ * A control read waits until every control write accepted or offered by the time it arrives has its response.
  */
 module pcie_mem_split #(
     parameter integer N_OUTSTANDING = 64,
@@ -205,6 +205,10 @@ logic [AXI_ID_BITS-1:0]     wr_ctrl_id;
 logic [PTR_BITS:0]          wr_ctrl_cnt, cw_cred;
 logic                       aw_ctrl_ok;
 
+// Control writes accepted and without B; ar_wait: control writes the presented control read still waits for
+logic [PTR_BITS:0]          wr_ctrl_out, ar_wait, ar_wait_cur;
+logic                       ar_seen;
+
 assign pk_in = '{addr: s_axi.awaddr, burst: s_axi.awburst, cache: s_axi.awcache, id: s_axi.awid, len: s_axi.awlen,
                  lock: s_axi.awlock, prot: s_axi.awprot, qos: s_axi.awqos, region: s_axi.awregion, size: s_axi.awsize,
                  tag: mem_acc};
@@ -237,7 +241,8 @@ queue_stream_lutram #(
     .data_src(cw_out)
 );
 
-assign ar_ctrl_ok = ((rd_ctrl_cnt == 0) || (rd_ctrl_id == s_axi.arid)) && !pk_valid && !(s_axi.awvalid && !aw_mem) && (wr_ctrl_cnt == 0);
+assign ar_wait_cur = ar_seen ? ar_wait : wr_ctrl_out + (s_axi.awvalid && !aw_mem);
+assign ar_ctrl_ok = ((rd_ctrl_cnt == 0) || (rd_ctrl_id == s_axi.arid)) && (ar_wait_cur == 0);
 assign aw_ctrl_ok = ((wr_ctrl_cnt == 0) || (wr_ctrl_id == pk_out.id)) && (pk_out.tag == mem_done);
 
 assign aw_full    = (w_cnt == N_OUTSTANDING) || (b_cnt == N_OUTSTANDING);
@@ -326,6 +331,8 @@ always_ff @(posedge aclk) begin
         cw_cred     <= '0;
         mem_acc     <= '0;
         mem_done    <= '0;
+        wr_ctrl_out <= '0;
+        ar_seen     <= 1'b0;
     end
     else begin
         if (m_axi_ctrl.awvalid && m_axi_ctrl.awready)
@@ -334,6 +341,9 @@ always_ff @(posedge aclk) begin
         cw_cred     <= cw_cred + (m_axi_ctrl.awvalid && m_axi_ctrl.awready) - (m_axi_ctrl.wvalid && m_axi_ctrl.wready && m_axi_ctrl.wlast);
         mem_acc     <= mem_acc + (aw_fire && aw_mem);
         mem_done    <= mem_done + (m_axi_mem.bvalid && m_axi_mem.bready);
+        wr_ctrl_out <= wr_ctrl_out + (aw_fire && !aw_mem) - (m_axi_ctrl.bvalid && m_axi_ctrl.bready);
+        ar_seen     <= s_axi.arvalid && !s_axi.arready;
+        ar_wait     <= ar_wait_cur - (m_axi_ctrl.bvalid && m_axi_ctrl.bready && (ar_wait_cur != 0));
     end
 end
 

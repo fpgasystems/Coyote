@@ -48,41 +48,8 @@ module nvme_pl_top_wrapper #(
     input  wire                           phy_ready,
     input  wire                           csr_prog_done,
 
-    // Enumeration status. The BD uses nvme_cap; the rest are for debugging.
-    output wire                           enum_busy,
-    output wire                           enum_done,
-    output wire                           enum_error,
-    output wire [7:0]                     enum_state,
-    output wire [7:0]                     enum_error_code,
-    output wire                           device_present,
-    output wire                           nvme_class_match,
-    output wire [15:0]                    vendor_id,
-    output wire [15:0]                    device_id,
-    output wire [23:0]                    class_code,
-    output wire                           bar_is_64,
-    output wire                           bar_prefetchable,
-    output wire [63:0]                    bar_size,
-    output wire [63:0]                    bar_pcie_address,
-    output wire [63:0]                    rp_dma_bar_size,
-    output wire [63:0]                    rp_dma_pcie_base,
-    output wire [63:0]                    rp_dma_pcie_limit,
-    output wire                           rp_dma_bar_programmed,
-    output wire                           bdf_table_programmed,
+    // NVMe CAP register of the SSD
     output wire [63:0]                    nvme_cap,
-    output wire [31:0]                    nvme_vs,
-    output wire [7:0]                     rp_pcie_cap_offset,
-    output wire [7:0]                     ep_pcie_cap_offset,
-    output wire [2:0]                     rp_mps_supported,
-    output wire [2:0]                     ep_mps_supported,
-    output wire [2:0]                     selected_mps,
-    output wire [2:0]                     rp_mps_configured,
-    output wire [2:0]                     ep_mps_configured,
-    output wire                           mps_programmed,
-    output wire [31:0]                    last_cfg_addr,
-    output wire [31:0]                    last_csr_addr,
-    output wire [31:0]                    last_csr_write_data,
-    output wire [63:0]                    last_mmio_addr,
-    output wire [63:0]                    last_read_data,
 
     // ECAM -> QDMA S_AXI_LITE
     output wire [31:0]                    m_axil_ecam_awaddr,
@@ -169,41 +136,16 @@ module nvme_pl_top_wrapper #(
     input  wire                           m_axi_mmio_rvalid,
     output wire                           m_axi_mmio_rready,
 
-    // Setup and DMA status. Outputs the BD leaves open are for debugging.
-    output wire                           setup_started,
-    output wire                           setup_busy,
-    output wire                           queues_ready,
+    // Setup status
     output wire                           setup_done,
     output wire                           setup_error,
-    output wire                           discovery_done,
-    output wire                           discovery_valid,
-    output wire                           controller_info_valid,
-    output wire                           namespace_list_valid,
     output wire                           namespace_info_valid,
     output wire                           target_nsid_found,
-    output wire [15:0]                    discovered_controller_vid,
-    output wire [15:0]                    discovered_controller_ssvid,
-    output wire [31:0]                    discovered_controller_version,
-    output wire [31:0]                    discovered_controller_nn,
     output wire [7:0]                     discovered_controller_mdts,
-    output wire [7:0]                     discovered_controller_sqes,
-    output wire [7:0]                     discovered_controller_cqes,
     output wire [31:0]                    discovered_first_nsid,
     output wire [63:0]                    discovered_nsze,
-    output wire [63:0]                    discovered_ncap,
-    output wire [63:0]                    discovered_nuse,
-    output wire [7:0]                     discovered_nlbaf,
-    output wire [7:0]                     discovered_flbas,
-    output wire [5:0]                     discovered_lba_format_index,
-    output wire [7:0]                     discovered_lbads,
-    output wire [15:0]                    discovered_metadata_bytes,
     output wire [31:0]                    discovered_lba_bytes,
-
     output wire [7:0]                     setup_error_code,
-    output wire [3:0]                     dma_bridge_state,
-    output wire [63:0]                    dma_last_axi_addr,
-    output wire [1:0]                     dma_last_axi_resp,
-    output wire                           dma_protocol_error,
 
     // SSD DMA into the setup RAM <- QDMA M_AXI_BRIDGE
     input  wire [3:0]                     s_axi_dma_awid,
@@ -303,6 +245,9 @@ module nvme_pl_top_wrapper #(
     wire [RAM_ADDR_WIDTH-1:0]  ram_a_addr, ram_b_addr;
     wire [63:0]                ram_a_wdata, ram_a_rdata, ram_b_wdata, ram_b_rdata;
 
+    wire                       enum_done, enum_error;
+    wire [7:0]                 enum_error_code;
+
     // setup_error and setup_error_code also report enumeration errors, as
     // codes 0x80 + the nvme_pl_enum_fsm code
     wire                       fsm_setup_error;
@@ -356,40 +301,10 @@ module nvme_pl_top_wrapper #(
         .mmio_rsp_rdata(mmio_rsp_rdata),
         .mmio_rsp_resp(mmio_rsp_resp),
         .mmio_rsp_timeout(mmio_rsp_timeout),
-        .busy(enum_busy),
         .done(enum_done),
         .error(enum_error),
-        .state_dbg(enum_state),
         .error_code(enum_error_code),
-        .device_present(device_present),
-        .nvme_class_match(nvme_class_match),
-        .vendor_id(vendor_id),
-        .device_id(device_id),
-        .class_code(class_code),
-        .bar_is_64(bar_is_64),
-        .bar_prefetchable(bar_prefetchable),
-        .bar_size(bar_size),
-        .bar_pcie_address(bar_pcie_address),
-        .rp_dma_bar_size(rp_dma_bar_size),
-        .rp_dma_pcie_base(rp_dma_pcie_base),
-        .rp_dma_pcie_limit(rp_dma_pcie_limit),
-        .rp_dma_bar_programmed(rp_dma_bar_programmed),
-        .bdf_table_programmed(bdf_table_programmed),
-        .nvme_cap(nvme_cap),
-        .nvme_vs(nvme_vs),
-        .rp_pcie_cap_offset(rp_pcie_cap_offset),
-        .ep_pcie_cap_offset(ep_pcie_cap_offset),
-        .rp_mps_supported(rp_mps_supported),
-        .ep_mps_supported(ep_mps_supported),
-        .selected_mps(selected_mps),
-        .rp_mps_configured(rp_mps_configured),
-        .ep_mps_configured(ep_mps_configured),
-        .mps_programmed(mps_programmed),
-        .last_cfg_addr(last_cfg_addr),
-        .last_csr_addr(last_csr_addr),
-        .last_csr_write_data(last_csr_write_data),
-        .last_mmio_addr(last_mmio_addr),
-        .last_read_data(last_read_data)
+        .nvme_cap(nvme_cap)
     );
 
     nvme_pl_axi_single_master #(
@@ -570,33 +485,13 @@ module nvme_pl_top_wrapper #(
         .ram_addr(ram_b_addr),
         .ram_wdata(ram_b_wdata),
         .ram_rdata(ram_b_rdata),
-        .setup_started(setup_started),
-        .setup_busy(setup_busy),
-        .queues_ready(queues_ready),
         .setup_done(setup_done),
         .setup_error(fsm_setup_error),
-        .discovery_done(discovery_done),
-        .discovery_valid(discovery_valid),
-        .controller_info_valid(controller_info_valid),
-        .namespace_list_valid(namespace_list_valid),
         .namespace_info_valid(namespace_info_valid),
         .target_nsid_found(target_nsid_found),
-        .discovered_controller_vid(discovered_controller_vid),
-        .discovered_controller_ssvid(discovered_controller_ssvid),
-        .discovered_controller_version(discovered_controller_version),
-        .discovered_controller_nn(discovered_controller_nn),
         .discovered_controller_mdts(discovered_controller_mdts),
-        .discovered_controller_sqes(discovered_controller_sqes),
-        .discovered_controller_cqes(discovered_controller_cqes),
         .discovered_first_nsid(discovered_first_nsid),
         .discovered_nsze(discovered_nsze),
-        .discovered_ncap(discovered_ncap),
-        .discovered_nuse(discovered_nuse),
-        .discovered_nlbaf(discovered_nlbaf),
-        .discovered_flbas(discovered_flbas),
-        .discovered_lba_format_index(discovered_lba_format_index),
-        .discovered_lbads(discovered_lbads),
-        .discovered_metadata_bytes(discovered_metadata_bytes),
         .discovered_lba_bytes(discovered_lba_bytes),
         .error_code(fsm_setup_error_code)
     );
@@ -652,11 +547,7 @@ module nvme_pl_top_wrapper #(
         .ram_we(ram_a_we),
         .ram_addr(ram_a_addr),
         .ram_wdata(ram_a_wdata),
-        .ram_rdata(ram_a_rdata),
-        .state_dbg(dma_bridge_state),
-        .last_axi_addr(dma_last_axi_addr),
-        .last_axi_resp(dma_last_axi_resp),
-        .protocol_error(dma_protocol_error)
+        .ram_rdata(ram_a_rdata)
     );
 
     nvme_pl_queue_tdp_ram #(

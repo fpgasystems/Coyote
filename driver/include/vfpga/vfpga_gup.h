@@ -149,9 +149,10 @@ int tlb_put_user_pages(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, p
  * @param ctid Coyote thread ID for which the pages should be released
  * @param hpid Host process ID associated with the Coyote thread
  * @param dirtied Indicates if the pages were modified
+ * @param leak Remove the TLB entries but keep the pages pinned and mapped (the FPGA may still reach them)
  * @return 0 on success, negative error code on failure
  */
-int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, int dirtied);
+int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, int dirtied, bool leak);
 
 /**
  * @brief Helper function, migrates user pages to card memory

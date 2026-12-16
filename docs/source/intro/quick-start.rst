@@ -43,7 +43,7 @@ To get started with Coyote, cloning the repository making sure to check out all 
 Getting started examples
 ------------------------
 
-Coyote currently includes ten examples, covering the following concepts:
+Coyote currently includes fourteen examples, covering the following concepts:
 
 **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 
@@ -70,6 +70,8 @@ Coyote currently includes ten examples, covering the following concepts:
 **Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
 
 **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
+
+**Example 14: NVMe SSD bandwidth [ADVANCED]:** Shows how a vFPGA reads and writes NVMe SSDs directly, with buffers in host or card memory, and measures the bandwidth.
 
 Be sure to check out the accompanying README.md, in **Coyote/examples**, to get started with these examples and deploy them on your FPGA set-up.
 
@@ -135,6 +137,8 @@ To build the hardware, one should provide a configuration via *CMake*. The follo
 
 Since the static part never changes and is not configurable, Coyote provides a pre-routed and locked static layer checkpoint which is used for linking.
 In this example, Coyote will link to the existing static design floorplanned for the Alveo U55C chip with the above shell configuration.
+
+.. note:: Until new checkpoints are provided, ``validation_checks_hw()`` switches every shell build to the static flow (``BUILD_STATIC = 1``), as the provided checkpoints lack the shell BAR layout, and ``EN_PR = 1`` is rejected.
 
 After indicating the path to Coyote repository, the shell configuration is chosen. In this example, we enable two distinct vFPGAs. 
 Each of these functions as an *independent hardware process*, accommodating one user application (*user process*) at a time. 

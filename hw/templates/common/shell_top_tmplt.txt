@@ -433,7 +433,7 @@ module shell_top (
     AXI4 #(.AXI4_DATA_BITS(AVX_DATA_BITS)) axim_ctrl [N_REGIONS] ();
     
 {% if cnfg.en_nvme %}
-    // axi_cnfg demuxed: low 16KB → shell_slave, high 16KB → nvme_cnfg_slave
+    // axi_cnfg demuxed: low 16KB -> shell_slave, high 16KB -> nvme_cnfg_slave
     AXI4L axi_cnfg_shell ();
     AXI4L axi_nvme_cnfg ();
     {% if cnfg.nvme_attach_pl %}
@@ -611,7 +611,7 @@ module shell_top (
 {% endif %}
 {% if cnfg.en_nvme %}
 
-    // Demux the 32KB shell config window: low 16KB → shell_slave, high 16KB → nvme_cnfg_slave
+    // Demux the 32KB shell config window: low 16KB -> shell_slave, high 16KB -> nvme_cnfg_slave
     nvme_cnfg_axil_split #(
         .SPLIT_BIT(14)
     ) inst_nvme_cnfg_demux (

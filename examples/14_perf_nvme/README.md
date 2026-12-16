@@ -48,7 +48,7 @@ Local errors: 0 success, 1 unknown device or namespace, 3 buffer not usable (tra
 A successful response gives the command's `(device, CID)`; it does not complete the command. The shell rings the SSD's doorbell before it sends the response, so a completion can arrive before its response, and a CID can be reused while an older notification of it is still queued: an application that pairs them must allow for both. The benchmark only counts.
 
 Limits:
-- A device queue holds `NVME_QUEUE_DEPTH - 1` commands; with several vFPGAs, each vFPGA has at most 8 commands in flight per device.
+- A device queue holds `NVME_QUEUE_DEPTH - 1` commands; with several vFPGAs, each vFPGA has at most `(NVME_QUEUE_DEPTH - 1) / N_REGIONS` commands in flight per device.
 - `NVME_NUM_DEVICES` sets the device slots of the shell (default 1). Device IDs are 4 bits; a request to a device without a slot gets error 1.
 - The benchmark records a local error in `ERROR_REG[3:0]`, and a nonzero NVMe status as `ERROR_REG[15] = 1` with the status in `[14:0]`; the run then fails.
 
@@ -56,14 +56,14 @@ Limits:
 The vFPGA has `BENCH_MAX_DEVS` (4) FSMs, so it drives device IDs 0 to 3. Each FSM has its own in-flight counter, send pointer and timer; a round-robin arbiter merges their requests onto `m_nvme_sq`.
 
 ### Random LBAs and buffer wrap
-With `RAND_SPAN_REG` > 0, each command goes to a random chunk-aligned LBA within `RAND_SPAN_REG` chunks from `LBA_REG` (free-running xorshift32, slot = rnd × span >> 32); with 0, LBAs are sequential. The buffer address advances one chunk per command and wraps to the base after `BUF_CHUNKS_REG` commands, so a small buffer serves a large LBA range. Commands that reuse a buffer chunk while an earlier one is still in flight are not prevented.
+With `RAND_SPAN_REG` > 0, each command goes to a random chunk-aligned LBA within `RAND_SPAN_REG` chunks from `LBA_REG` (free-running xorshift32, slot = rnd * span >> 32); with 0, LBAs are sequential. The buffer address advances one chunk per command and wraps to the base after `BUF_CHUNKS_REG` commands, so a small buffer serves a large LBA range. Commands that reuse a buffer chunk while an earlier one is still in flight are not prevented.
 
 ## Software concepts
 ### `coyote::cThread::initNVMe(bdf, nsid, size)`
 Claims an SSD for this vFPGA and reserves `size` bytes of its namespace (0: the whole namespace). It returns an `nvmeInitIoctl` with `dev_id`, `lba_size`, `nsze`, the reserved range (`lba_offset`, `lba_count`), `mdts` (bytes per command, 0 = no limit) and `queue_depth`. HOST: the driver claims only SSDs listed in its `nvme_allow` parameter. PL: `bdf` is ignored, and `nsid` 0 selects the namespace the FPGA set up (returned in `nsid`).
 
 ### `coyote::cThread::closeNVMe(dev_id)`
-Releases the range reserved by `initNVMe()`; a `dev_id` out of range throws. Ranges belong to the vFPGA, so any process using the vFPGA can release them. It returns once the vFPGA has no NVMe commands in flight. A HOST SSD stays claimed by the driver until the driver is unloaded or the shell is reconfigured.
+Releases the range reserved by `initNVMe()`; a `dev_id` out of range throws. Ranges belong to the vFPGA, so any process using the vFPGA can release them. It returns once the vFPGA has no NVMe commands in flight. Keep the buffers mapped and the `cThread` alive until all completions arrive; `closeNVMe` can block up to 30 s and throws if commands are still in flight. A HOST SSD stays claimed by the driver until the driver is unloaded or the shell is reconfigured.
 
 ### `coyote::cThread::isNVMeRegistered(bdf, nsid)`
 Returns the `nvmeInitIoctl` of a `(BDF, NSID)` already claimed by this vFPGA (`result` 0), or `result` = `-ENOENT`.

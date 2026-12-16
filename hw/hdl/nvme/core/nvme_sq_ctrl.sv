@@ -182,7 +182,7 @@ module nvme_sq_ctrl #(
         .bram_we_a        ()                  // tied
     );
 
-    // byte address → entry index conversion
+    // byte address -> entry index conversion
     //   bram_addr_a = compact byte address from IP
     //   b_addr      = entry index = bram_addr_a >> 6
     assign b_addr = bram_addr_a[BRAM_ADDR_WIDTH-1 : BRAM_BYTE_BITS];

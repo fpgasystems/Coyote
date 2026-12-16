@@ -201,6 +201,9 @@ int main(int argc, char* argv[]) {
     if (max_outstanding == 0) {
         throw std::runtime_error("max_outstanding must be at least 1");
     }
+    if (clock_mhz == 0) {
+        throw std::runtime_error("clock-mhz must be at least 1");
+    }
 
     // PL-connected SSD: one device, no BDF
     if (bdfs.empty()) {
@@ -232,7 +235,8 @@ int main(int argc, char* argv[]) {
     std::cout << "Chunk:       " << formatSize(chunk_size) << std::endl;
     std::cout << "Outstanding: " << max_outstanding << " per device" << std::endl;
     std::cout << "Operations:  " << (do_read ? "READ " : "") << (do_write ? "WRITE" : "") << std::endl;
-    std::cout << "Buffer in:   " << (use_fpga_mem ? "FPGA HBM (SSD <-> HBM P2P)" : "Host DRAM") << std::endl
+    std::cout << "Buffer in:   " << (use_fpga_mem ? "FPGA HBM (SSD <-> HBM P2P)" : "Host DRAM") << std::endl;
+    std::cout << "Clock:       " << clock_mhz << " MHz" << std::endl
               << std::endl;
 
     // Create the Coyote thread for this vFPGA
@@ -453,8 +457,8 @@ int main(int argc, char* argv[]) {
     }
 
     // Cleanup
-    coyote_thread.freeMem(buf);
     for (const auto& d : devs) { coyote_thread.closeNVMe(d.dev_id); }
+    coyote_thread.freeMem(buf);
 
     std::cout << std::endl << "Done." << std::endl;
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;

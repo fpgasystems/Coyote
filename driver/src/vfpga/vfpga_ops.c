@@ -56,11 +56,12 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
     struct vfpga_dev *device = container_of(inode->i_cdev, struct vfpga_dev, cdev);
     BUG_ON(!device);
 
-    // Traverse all Coyote threads for this vFPGA device and free their resources, once the
-    // vFPGA's NVMe commands have finished; otherwise they stay until a later release
+    // Traverse all Coyote threads for this vFPGA device and free their resources; if the vFPGA's
+    // NVMe commands did not finish, its pages stay pinned and mapped, without their TLB entries
     mutex_lock(&device->pid_lock);
-    if(--device->ref_cnt == 0 && vfpga_nvme_release_region(device)) {
+    if(--device->ref_cnt == 0) {
         struct hlist_node *tmp_h_next;
+        bool leak = !vfpga_nvme_release_region(device);
         mutex_lock(&device->mmu_lock);
         hash_for_each_safe(hpid_ctid_map[device->bd_data->dev_id][device->id], bkt, tmp_h_next, tmp_h_entry, entry) {
             list_for_each_safe(l_p, l_n, &tmp_h_entry->ctid_list) {
@@ -73,15 +74,17 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
                         free_card_mem(device, l_entry->ctid);
                     else 
                 #endif                            
-                    tlb_put_user_pages_ctid(device, l_entry->ctid, tmp_h_entry->hpid, 1);
+                    tlb_put_user_pages_ctid(device, l_entry->ctid, tmp_h_entry->hpid, 1, leak);
                 device->pid_array[l_entry->ctid] = 0;
 
                 // Release the eventfd of a process that exited without unregistering it
                 vfpga_unregister_eventfd(device, l_entry->ctid);
 
-                // Unregister Coyote thread (if registered)
-                device->ctid_chunks[l_entry->ctid].next = device->pid_alloc;
-                device->pid_alloc = &device->ctid_chunks[l_entry->ctid];
+                // Return the ctid to the free list; if NVMe commands did not finish, keep it out of use
+                if(!leak) {
+                    device->ctid_chunks[l_entry->ctid].next = device->pid_alloc;
+                    device->pid_alloc = &device->ctid_chunks[l_entry->ctid];
+                }
 
                 // Delete entry
                 list_del(&l_entry->list);
@@ -257,7 +260,7 @@ long vfpga_dev_ioctl_impl(struct vfpga_dev *device, unsigned int command, unsign
                                         free_card_mem(device, ctid);
                                     else 
                                 #endif                            
-                                    tlb_put_user_pages_ctid(device, ctid, hpid, 1);
+                                    tlb_put_user_pages_ctid(device, ctid, hpid, 1, false);
                                 // A page fault still in flight for this thread must not pin its pages
                                 // again: nothing would release them (see vfpga_pfault_handler)
                                 device->pid_array[ctid] = 0;

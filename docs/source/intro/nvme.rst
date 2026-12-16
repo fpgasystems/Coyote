@@ -36,6 +36,8 @@ A ``cThread`` claims an SSD and reserves an LBA range of it for its vFPGA with `
 ``closeNVMe(dev_id)`` revokes the vFPGA's access, waits until the vFPGA has no NVMe commands in flight and releases the range.
 ``isNVMeRegistered(bdf, nsid)`` checks whether an SSD is already claimed.
 The driver does the same for all ranges of a vFPGA when the last process closes it, before it unpins the vFPGA's buffers.
+The vFPGA has commands in flight until its user logic has taken all responses (``s_nvme_cq_rsp``) and completions (``s_nvme_cpl``), so the user logic must keep taking them for these waits to finish.
+Keep the buffers mapped and the ``cThread`` alive until all completions arrive; ``closeNVMe`` and the last close can block up to 30 s, and ``closeNVMe`` throws if commands are still in flight.
 
 LBA ranges are not cleared on release: the next vFPGA that gets a range can read the previous data, so isolation does not cover data at rest.
 A range belongs to the vFPGA, not to its application: after app reconfiguration, the new application in the vFPGA inherits it.

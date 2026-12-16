@@ -96,37 +96,17 @@ module nvme_pl_setup_fsm #(
     input  wire [63:0]                  ram_rdata,
 
     // High-level status.
-    output wire                         setup_started,
-    output wire                         setup_busy,
-    output wire                         queues_ready,
     output wire                         setup_done,
     output wire                         setup_error,
 
     // Mandatory, non-destructive discovery results.  These are populated by
     // parsing the Identify Controller, Active Namespace List, and Identify
     // Namespace DMA buffers before any I/O queue is created.
-    output logic                        discovery_done,
-    output logic                        discovery_valid,
-    output logic                        controller_info_valid,
-    output logic                        namespace_list_valid,
     output logic                        namespace_info_valid,
     output wire                         target_nsid_found,
-    output logic [15:0]                 discovered_controller_vid,
-    output logic [15:0]                 discovered_controller_ssvid,
-    output logic [31:0]                 discovered_controller_version,
-    output logic [31:0]                 discovered_controller_nn,
     output logic [7:0]                  discovered_controller_mdts,
-    output logic [7:0]                  discovered_controller_sqes,
-    output logic [7:0]                  discovered_controller_cqes,
     output logic [31:0]                 discovered_first_nsid,
     output logic [63:0]                 discovered_nsze,
-    output logic [63:0]                 discovered_ncap,
-    output logic [63:0]                 discovered_nuse,
-    output logic [7:0]                  discovered_nlbaf,
-    output logic [7:0]                  discovered_flbas,
-    output logic [5:0]                  discovered_lba_format_index,
-    output logic [7:0]                  discovered_lbads,
-    output logic [15:0]                 discovered_metadata_bytes,
     output logic [31:0]                 discovered_lba_bytes,
 
     output logic [7:0]                  error_code
@@ -278,6 +258,16 @@ module nvme_pl_setup_fsm #(
 
     disc_step_t  disc_step;
     logic [31:0] selected_lba_format;
+    logic        namespace_list_valid;
+    logic [15:0] discovered_controller_vid;
+    logic [31:0] discovered_controller_version;
+    logic [31:0] discovered_controller_nn;
+    logic [7:0]  discovered_controller_sqes;
+    logic [7:0]  discovered_controller_cqes;
+    logic [63:0] discovered_ncap;
+    logic [63:0] discovered_nuse;
+    logic [7:0]  discovered_nlbaf;
+    logic [5:0]  discovered_lba_format_index;
 
     logic                        mmio_write_reg;
     logic [MMIO_ADDR_WIDTH-1:0]  mmio_addr_reg;
@@ -315,11 +305,6 @@ module nvme_pl_setup_fsm #(
     assign mmio_cmd_size  = mmio_size_reg;
     assign mmio_rsp_ready = (state == ST_MMIO_RSP);
 
-    assign setup_started       = started_latch;
-    assign setup_busy          = (state != ST_IDLE) &&
-                                 (state != ST_DONE) &&
-                                 (state != ST_ERROR) && !queues_ready_latch;
-    assign queues_ready        = queues_ready_latch;
     assign setup_done          = queues_ready_latch;
     assign setup_error         = (state == ST_ERROR);
     assign target_nsid_found   = namespace_list_valid;
@@ -585,13 +570,9 @@ module nvme_pl_setup_fsm #(
             mmio_wstrb_reg           <= 8'h00;
             mmio_size_reg            <= 3'd2;
             mmio_read32_data         <= 32'd0;
-            discovery_done           <= 1'b0;
-            discovery_valid          <= 1'b0;
-            controller_info_valid    <= 1'b0;
             namespace_list_valid     <= 1'b0;
             namespace_info_valid     <= 1'b0;
             discovered_controller_vid<= 16'd0;
-            discovered_controller_ssvid <= 16'd0;
             discovered_controller_version <= 32'd0;
             discovered_controller_nn <= 32'd0;
             discovered_controller_mdts <= 8'd0;
@@ -602,10 +583,7 @@ module nvme_pl_setup_fsm #(
             discovered_ncap          <= 64'd0;
             discovered_nuse          <= 64'd0;
             discovered_nlbaf         <= 8'd0;
-            discovered_flbas         <= 8'd0;
             discovered_lba_format_index <= 6'd0;
-            discovered_lbads         <= 8'd0;
-            discovered_metadata_bytes<= 16'd0;
             discovered_lba_bytes     <= 32'd0;
             error_code               <= ERR_NONE;
         end else begin
@@ -624,9 +602,6 @@ module nvme_pl_setup_fsm #(
                         if (enum_done) begin
                             started_latch           <= 1'b1;
                             queues_ready_latch      <= 1'b0;
-                            discovery_done          <= 1'b0;
-                            discovery_valid         <= 1'b0;
-                            controller_info_valid   <= 1'b0;
                             namespace_list_valid    <= 1'b0;
                             namespace_info_valid    <= 1'b0;
                             discovered_first_nsid   <= 32'd0;
@@ -738,8 +713,7 @@ module nvme_pl_setup_fsm #(
                     //
                     // Identify commands transfer complete 4-KiB data
                     // structures into RAM.  Only the fields required for a
-                    // safe first I/O are read back through the native port;
-                    // the entire pages remain available through debug RAM.
+                    // safe first I/O are read back through the native port.
                     // ---------------------------------------------------------
                     ST_DISC_READ_REQ:
                         state <= ST_DISC_READ_WAIT;
@@ -750,7 +724,6 @@ module nvme_pl_setup_fsm #(
                         case (disc_step)
                             DISC_CTRL_W0: begin
                                 discovered_controller_vid   <= ram_rdata[15:0];
-                                discovered_controller_ssvid <= ram_rdata[31:16];
                             end
                             // Identify Controller byte 77 is MDTS.
                             DISC_CTRL_W9:
@@ -770,11 +743,9 @@ module nvme_pl_setup_fsm #(
                             DISC_LIST: begin
                                 discovered_first_nsid <= ram_rdata[31:0];
                                 if (ram_rdata[31:0] == 32'd0) begin
-                                    discovery_done <= 1'b1;
                                     error_code <= ERR_DISC_NSID_MISSING;
                                     state <= ST_ERROR;
                                 end else if (ram_rdata[31:0] >= (32'd1 << lynxTypes::NVME_NSID_BITS)) begin
-                                    discovery_done <= 1'b1;
                                     error_code <= ERR_DISC_NSID_RANGE;
                                     state <= ST_ERROR;
                                 end else begin
@@ -792,7 +763,6 @@ module nvme_pl_setup_fsm #(
                             // may extend the format index with FLBAS bits 6:5.
                             DISC_NS_W3: begin
                                 discovered_nlbaf <= ram_rdata[15:8];
-                                discovered_flbas <= ram_rdata[23:16];
                                 discovered_lba_format_index <=
                                     {ram_rdata[22:21], ram_rdata[19:16]};
                             end
@@ -812,20 +782,15 @@ module nvme_pl_setup_fsm #(
                             (discovered_controller_version == 32'd0) ||
                             (discovered_controller_nn == 32'd0) ||
                             !controller_queue_formats_valid) begin
-                            discovery_done <= 1'b1;
                             error_code <= ERR_DISC_CTRL_INVALID;
                             state <= ST_ERROR;
                         end else begin
-                            controller_info_valid <= 1'b1;
                             state <= ST_PREP_IDENTIFY_LIST;
                         end
                     end
 
                     ST_DISC_NS_CHECK: begin
-                        discovered_metadata_bytes <= selected_lba_format[15:0];
-                        discovered_lbads <= selected_lba_format[23:16];
                         discovered_lba_bytes <= selected_lba_bytes_value;
-                        discovery_done <= 1'b1;
 
                         if (!namespace_capacity_valid) begin
                             error_code <= ERR_DISC_NS_INVALID;
@@ -838,7 +803,6 @@ module nvme_pl_setup_fsm #(
                             state <= ST_ERROR;
                         end else begin
                             namespace_info_valid <= 1'b1;
-                            discovery_valid      <= 1'b1;
                             state <= ST_PREP_SET_NUM_QUEUES;
                         end
                     end

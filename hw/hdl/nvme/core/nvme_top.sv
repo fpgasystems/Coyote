@@ -105,10 +105,10 @@ module nvme_top (
     always_ff @(posedge aclk) prp_card_base <= fpga_bar_base - BAR_MEM_BASE - MEM_OFFSET;
 `endif
 
-    // Arbitrated user interfaces (N_REGIONS → 1)
+    // Arbitrated user interfaces (N_REGIONS -> 1)
     metaIntf #(.STYPE(nvme_req_t)) user_req_arb   ();
     metaIntf #(.STYPE(nvme_req_t)) user_req_arb_q ();
-    // CID → region map for completion routing
+    // CID -> region map for completion routing
     logic [N_REGIONS_BITS-1:0]  cid_region [NVME_NUM_DEVICES][1 << NVME_QUEUE_BITS];
     logic [(1 << NVME_QUEUE_BITS)-1:0] cid_live [NVME_NUM_DEVICES];
 `ifdef MULT_REGIONS
@@ -283,7 +283,7 @@ module nvme_top (
         end
     end
 
-    // Completion routing: cqe → owning region (via CID map) → per-region FIFO
+    // Completion routing: cqe -> owning region (via CID map) -> per-region FIFO
     metaIntf #(.STYPE(nvme_cqe_t)) cpl_fin [N_REGIONS] ();
     logic [N_REGIONS-1:0] cpl_fin_rdy;
     wire [N_REGIONS_BITS-1:0] cpl_region = cid_region[cqe_strm.data.dev_id][cqe_cid];
@@ -404,7 +404,7 @@ module nvme_top (
     end
 `endif
 
-    // Single shared queue (arbiter → FIFO → pipeline)
+    // Single shared queue (arbiter -> FIFO -> pipeline)
     queue_stream_lutram #(.QTYPE(nvme_req_t), .QDEPTH(32)) inst_user_req_q (
         .aclk(aclk), .aresetn(aresetn),
         .val_snk(user_req_arb.valid), .rdy_snk(user_req_arb.ready), .data_snk(user_req_arb.data),
@@ -477,7 +477,7 @@ module nvme_top (
         .PRP_LIST_BASE        (prp_list_base)
     );
 
-    // Stage 2: Combine cmd_dispatched + prp_rsp → SQE + doorbell
+    // Stage 2: Combine cmd_dispatched + prp_rsp -> SQE + doorbell
     nvme_sqe_builder inst_nvme_sqe_builder (
         .aclk           (aclk),
         .aresetn        (aresetn),
@@ -583,7 +583,7 @@ module nvme_top (
     );
 
 `ifdef NVME_ATTACH_HOST
-    // DMA Arbiter (SQ doorbell + CQ head → single host DMA channel)
+    // DMA Arbiter (SQ doorbell + CQ head -> single host DMA channel)
     nvme_doorbell_arb inst_dma_req_mux (
         .aclk          (aclk),
         .aresetn       (aresetn),

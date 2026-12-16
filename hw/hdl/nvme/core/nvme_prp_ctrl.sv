@@ -57,7 +57,7 @@ module nvme_prp_ctrl #(
     localparam integer unsigned RAM_BITS  = NVME_QUEUE_BITS + NVME_PRP_ADDR_BITS + ((NVME_NUM_DEVICES > 1) ? $clog2(NVME_NUM_DEVICES) : 0);
 
     // AXI BRAM Controller (DATA_WIDTH=64) outputs byte addresses
-    // Each AXI word = 8 bytes → byte offset bits = log2(8) = 3
+    // Each AXI word = 8 bytes -> byte offset bits = log2(8) = 3
     localparam integer unsigned PRP_DATA_BYTES  = 8;                              // 64-bit PRP entry
     localparam integer unsigned BRAM_BYTE_BITS  = $clog2(PRP_DATA_BYTES);         // = 3
 
@@ -202,7 +202,7 @@ module nvme_prp_ctrl #(
     // The controller increments compact byte addresses within each list.
     assign b_addr = bram_addr_a[RAM_ADDR_WIDTH-1:BRAM_BYTE_BITS];
 
-    // Read data: direct connection (64-bit AXI ↔ 64-bit BRAM)
+    // Read data: direct connection (64-bit AXI <-> 64-bit BRAM)
     assign bram_rddata_wire = b_data_out;
 
     // Write path: s_prp -> BRAM

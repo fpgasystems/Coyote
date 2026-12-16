@@ -40,14 +40,14 @@ set nvme_prp_mem_depth [expr {16 * $cfg(nvme_queue_depth) * 32}]
 set nvme_sq_mem_depth [expr {16 * $cfg(nvme_queue_depth)}]
 set nvme_queue_bits [expr {int(log($cfg(nvme_queue_depth))/log(2))}]
 
-# PRP BRAM controller — 64-bit data, single port, AXI4, 1-cycle BRAM latency
+# PRP BRAM controller: 64-bit data, single port, AXI4, 1-cycle BRAM latency
 create_ip -name axi_bram_ctrl -vendor xilinx.com -library ip -version 4.1 -module_name nvme_prp_axi_bram_ctrl
 set_property -dict [list CONFIG.DATA_WIDTH {64} CONFIG.SINGLE_PORT_BRAM {1} CONFIG.PROTOCOL {AXI4} CONFIG.READ_LATENCY {1} CONFIG.MEM_DEPTH $nvme_prp_mem_depth ] [get_ips nvme_prp_axi_bram_ctrl]
 
-# SQ BRAM controller — 512-bit data, single port, AXI4, 2-cycle BRAM latency
+# SQ BRAM controller: 512-bit data, single port, AXI4, 2-cycle BRAM latency
 create_ip -name axi_bram_ctrl -vendor xilinx.com -library ip -version 4.1 -module_name nvme_sq_axi_bram_ctrl
 set_property -dict [list CONFIG.DATA_WIDTH {512} CONFIG.SINGLE_PORT_BRAM {1} CONFIG.PROTOCOL {AXI4} CONFIG.READ_LATENCY {2} CONFIG.MEM_DEPTH $nvme_sq_mem_depth ] [get_ips nvme_sq_axi_bram_ctrl]
 
-# CQ BRAM controller — 128-bit data, single port, AXI4
+# CQ BRAM controller: 128-bit data, single port, AXI4
 create_ip -name axi_bram_ctrl -vendor xilinx.com -library ip -version 4.1 -module_name nvme_cq_axi_bram_ctrl
 set_property -dict [list CONFIG.DATA_WIDTH {128} CONFIG.SINGLE_PORT_BRAM {1} CONFIG.PROTOCOL {AXI4} CONFIG.MEM_DEPTH {4096} ] [get_ips nvme_cq_axi_bram_ctrl]

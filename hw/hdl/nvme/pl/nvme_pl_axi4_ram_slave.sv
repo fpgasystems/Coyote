@@ -102,13 +102,7 @@ module nvme_pl_axi4_ram_slave #(
     output logic [(DATA_WIDTH/8)-1:0] ram_we,
     output logic [RAM_ADDR_WIDTH-1:0] ram_addr,
     output logic [DATA_WIDTH-1:0]     ram_wdata,
-    input  wire [DATA_WIDTH-1:0]      ram_rdata,
-
-    // Debug status.
-    output wire [3:0]                 state_dbg,
-    output logic [ADDR_WIDTH-1:0]     last_axi_addr,
-    output logic [1:0]                last_axi_resp,
-    output logic                      protocol_error
+    input  wire [DATA_WIDTH-1:0]      ram_rdata
 );
 
     localparam integer BYTE_LANES = DATA_WIDTH / 8;
@@ -152,8 +146,6 @@ module nvme_pl_axi4_ram_slave #(
     wire transfer_supported = supported(transfer_size, burst_type, burst_len);
 
     wire expected_last = (beat_index == burst_len);
-
-    assign state_dbg = state;
 
     // Give writes priority if AWVALID and ARVALID arrive together.  The read
     // address remains unaccepted and may be retried once the write completes.
@@ -212,9 +204,6 @@ module nvme_pl_axi4_ram_slave #(
             read_beat_resp   <= AXI_OKAY;
             read_beat_valid  <= 1'b0;
             read_data_reg    <= '0;
-            last_axi_addr    <= '0;
-            last_axi_resp    <= AXI_OKAY;
-            protocol_error   <= 1'b0;
         end else begin
             case (state)
                 ST_IDLE: begin
@@ -226,11 +215,9 @@ module nvme_pl_axi4_ram_slave #(
                         burst_len      <= s_axi_awlen;
                         transfer_size <= s_axi_awsize;
                         burst_type     <= s_axi_awburst;
-                        last_axi_addr  <= s_axi_awaddr;
 
                         if (!supported(s_axi_awsize, s_axi_awburst, s_axi_awlen)) begin
                             transaction_resp <= AXI_SLVERR;
-                            protocol_error   <= 1'b1;
                         end else begin
                             transaction_resp <= AXI_OKAY;
                         end
@@ -241,11 +228,9 @@ module nvme_pl_axi4_ram_slave #(
                         burst_len      <= s_axi_arlen;
                         transfer_size <= s_axi_arsize;
                         burst_type     <= s_axi_arburst;
-                        last_axi_addr  <= s_axi_araddr;
 
                         if (!supported(s_axi_arsize, s_axi_arburst, s_axi_arlen)) begin
                             transaction_resp <= AXI_SLVERR;
-                            protocol_error   <= 1'b1;
                         end else begin
                             transaction_resp <= AXI_OKAY;
                         end
@@ -255,11 +240,9 @@ module nvme_pl_axi4_ram_slave #(
 
                 ST_WRITE_DATA: begin
                     if (s_axi_wvalid && s_axi_wready) begin
-                        last_axi_addr <= current_addr;
 
                         if (s_axi_wlast != expected_last) begin
                             transaction_resp <= AXI_SLVERR;
-                            protocol_error   <= 1'b1;
                         end
 
                         // A conforming master asserts WLAST on the AWLEN beat.
@@ -277,7 +260,6 @@ module nvme_pl_axi4_ram_slave #(
 
                 ST_WRITE_RESP: begin
                     if (s_axi_bvalid && s_axi_bready) begin
-                        last_axi_resp <= transaction_resp;
                         state <= ST_IDLE;
                     end
                 end
@@ -296,8 +278,6 @@ module nvme_pl_axi4_ram_slave #(
 
                 ST_READ_SEND: begin
                     if (s_axi_rvalid && s_axi_rready) begin
-                        last_axi_addr <= current_addr;
-                        last_axi_resp <= read_beat_resp;
 
                         if (expected_last) begin
                             state <= ST_IDLE;
