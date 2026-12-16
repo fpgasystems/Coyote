@@ -14,6 +14,11 @@ if {$cfg(fpga_arch) eq "versal" && $cfg(en_hcard) eq 1} {
         CONFIG.PRIM_SOURCE {Global_buffer} \
     ] \[get_ips clk_gen_hbm]"
     eval $cmd
+
+    # PCIe bifurcation with shell reconfiguration: a DPLL, as for the shell clocks (cr_ctrl.tcl); aclk is already on a global buffer
+    if {$cfg(pcie_bifurcated) eq 1 && $cfg(en_shell_pblock) eq 1} {
+        set_property -dict [list CONFIG.PRIMITIVE_TYPE {DPLL} CONFIG.CLKOUT_DRIVES {BUFG_GT} CONFIG.PRIM_SOURCE {No_Buffer}] [get_ips clk_gen_hbm]
+    }
 }
 
 # DDR cores
