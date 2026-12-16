@@ -1,6 +1,6 @@
 # Coyote Simulation Environment
 
-**Purpose**: simulate ONE vFPGA's user logic (`vfpga_top.svh`) in Vivado xsim against a SystemVerilog model of the shell-facing interfaces (control AXI4L, `sq/cq/rq` descriptors, host/card/RDMA AXI4-Stream, `notify`), without hardware, driver or static/shell RTL. The same host C++ code (via an alternative `cThread`) or Python unit tests drive it through named pipes.
+**Purpose**: simulate ONE vFPGA's user logic (`vfpga_top.svh`) in Vivado xsim or in Verilator (Mode C) against a SystemVerilog model of the shell-facing interfaces (control AXI4L, `sq/cq/rq` descriptors, host/card/RDMA AXI4-Stream, `notify`), without hardware, driver or static/shell RTL. The same host C++ code (via an alternative `cThread`) or Python unit tests drive it through named pipes.
 
 Scope limits (verified in code): single vFPGA (config 0, region 0), no network (RDMA only as injected remote requests, no TCP), no PR/reconfiguration, no multi-tenancy/scheduling, no real MMU/TLB, no timing fidelity of the shell.
 
@@ -24,10 +24,11 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
 | [sim/hw/dpi/file_io.c](../../sim/hw/dpi/file_io.c), [CMakeLists.txt](../../sim/hw/dpi/CMakeLists.txt), [README.md](../../sim/hw/dpi/README.md) | DPI-C non-blocking pipe reads, compiled with `xsc` to `<SIM_DPI_LIB_NAME>.so` (default `coyote_sim.so`, no `lib` prefix) |
 | [sim/sw/CMakeLists.txt](../../sim/sw/CMakeLists.txt) | Builds `libcoyotesim.so` (target `Coyote`): real `sw/src/*.cpp` minus `cThread.cpp`, plus `sim/sw/src/cThread.cpp` |
 | [sim/sw/src/cThread.cpp](../../sim/sw/src/cThread.cpp) | Sim `cThread` (same public header [sw/include/coyote/cThread.hpp](../../sw/include/coyote/cThread.hpp)) |
-| [sim/sw/include/coyote/](../../sim/sw/include/coyote/) | `BinaryInputWriter`, `BinaryOutputReader`, `VivadoRunner`, `BlockingQueue`, `Broadcast`, `Common` (logging, `VERBOSE`) |
-| [sim/unit_test/](../../sim/unit_test/) + [README.md](../../sim/unit_test/README.md) | Python framework (`FPGATestCase`, `FPGAPerformanceTestCase`, `SimulationIOWriter`, `VivadoRunner`) |
+| [sim/sw/include/coyote/](../../sim/sw/include/coyote/) | `BinaryInputWriter`, `BinaryOutputReader`, `VivadoRunner`, `BinaryRunner` (starts the Verilator binary of `COYOTE_SIM_BIN`), `BlockingQueue`, `Broadcast`, `Common` (logging, `VERBOSE`) |
+| [sim/unit_test/](../../sim/unit_test/) + [README.md](../../sim/unit_test/README.md) | Python framework (`FPGATestCase`, `FPGAPerformanceTestCase`, `SimulationIOWriter`, `VivadoRunner`, `VerilatorRunner` with `COYOTE_SIM_VERILATOR=1`) |
 | [scripts/unit_test/__init__.in.py](../../scripts/unit_test/__init__.in.py) | Template -> `<build>/coyote_test/__init__.py`; injects CMake values into `constants` |
 | [scripts/cr_prjcts/cr_sim.tcl.in](../../scripts/cr_prjcts/cr_sim.tcl.in) | Creates the xsim Vivado project (`<build>/sim/<proj>.xpr`) |
+| [sim/vl/](../../sim/vl/) | Verilator flow without Vivado: `configure.sh`, `build.sh`, `install_verilator.sh`, `verilator.env` (the pin), `models/` (Verilog models of Xilinx IP). See "Mode C" |
 | [cmake/FindCoyoteHW.cmake](../../cmake/FindCoyoteHW.cmake) | `sim` target (`add_custom_target(sim ...)`, `sim_dpi_c` dep), cache vars `UNIT_TEST_DIR`, `SIM_DPI_LIB_NAME`, `SIM_CLOCK_PERIOD` |
 | [hw/templates/common/user_logic_tmplt.txt](../../hw/templates/common/user_logic_tmplt.txt), [lynx_pkg_tmplt.txt](../../hw/templates/common/lynx_pkg_tmplt.txt) | Rendered into `<build>/sim/user_logic_c0_0.sv` / `lynx_pkg.sv` (DUT wrapper, `CLK_PERIOD`, `BUILD_DIR`, `N_*_AXI`, `EN_*`) |
 
@@ -36,7 +37,7 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
 ## Architecture
 
 ```
- sw test (C++ app + sim cThread | Python FPGATestCase)        Vivado xsim, top = tb_user
+ sw test (C++ app + sim cThread | Python FPGATestCase)        xsim or Verilator, top = tb_user
    BinaryInputWriter / SimulationIOWriter                     generator -> ctrl_sim / memory_simulation
           |  input.bin  (mkfifo, SW -> sim)  ------------->     |            |
           |                                                     v            v
@@ -44,12 +45,13 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
           ^  output.bin (mkfifo, sim -> SW)  <-------------   |  (scoreboard)  |  c_axisr / c_meta
           |                                                     v            v
    VivadoRunner (pty, `vivado -mode tcl`) --Tcl--> xsim   [ design_user_logic_c0_0 = vfpga_top.svh ]
+   BinaryRunner / VerilatorRunner --exec--> coyote_vl
                                                           notify -> notify_sim -> scoreboard (IRQ)
                                                           waveform: sim_dump.vcd
 ```
 
 - Two independent front-ends speak the **same binary protocol** to the same testbench: C++ ([BinaryInputWriter.hpp](../../sim/sw/include/coyote/BinaryInputWriter.hpp)/[BinaryOutputReader.hpp](../../sim/sw/include/coyote/BinaryOutputReader.hpp)) and Python ([io_writer.py](../../sim/unit_test/io_writer.py)). Only one front-end at a time.
-- Files are **FIFOs** (`mkfifo`): C++ in the `cThread` ctor (`std::filesystem::remove` then `mkfifo`), Python in `SimulationIOWriter._create_named_pipe`. xsim reads `input.bin` through DPI (`open_pipe_for_non_blocking_reads` / `try_read_byte_from_file` return `-2` when empty, `-1` on EOF, `-3` on error) because `$fgetc` would block the whole simulator. Output uses plain `$fopen/$fwrite/$fflush` in the scoreboard.
+- Files are **FIFOs** (`mkfifo`): C++ in the `cThread` ctor (`std::filesystem::remove` then `mkfifo`), Python in `SimulationIOWriter._create_named_pipe`. The testbench reads `input.bin` through DPI (`open_pipe_for_non_blocking_reads` / `try_read_byte_from_file` return `-2` when empty, `-1` on EOF, `-3` on error) because `$fgetc` would block the whole simulator. Output uses plain `$fopen/$fwrite/$fflush` in the scoreboard.
 - Simulation ends when the SW closes `input.bin` (EOF) -> `gen.done` -> `tb_user` waits 10 clock cycles -> `scb.close()` -> `$finish`. SW side then sees EOF on `output.bin`.
 
 ## Testbench components (sim/hw)
@@ -98,11 +100,11 @@ Output ops: `GET_CSR=0 (u64)`, `HOST_WRITE=1 (vaddr u64, len u64, data)`, `IRQ=2
 - [c_axisr.svh](../../sim/hw/c_axisr.svh) / [c_meta.svh](../../sim/hw/c_meta.svh): `send/recv` with clocking blocks `cbm/cbs`; with `EN_RANDOMIZATION` insert idle cycles before asserting valid (`SEND_RAND_THRESHOLD=5`%) or ready (`RECV_RAND_THRESHOLD=10`%), and drive random data when not valid.
 - With `EN_RANDOMIZATION`, `ctrl_simulation` also issues dummy burst accesses to the rest of the 8-register-aligned block (writes with `wstrb=0`, reads discarded) to mimic the real shell's burst-style CSR access ([cnfg_slave.sv](../../hw/hdl/shell/cnfg_slave.sv) path). The transaction classes exist (instead of structs) because structs passed through mailboxes share one reference in older Vivado ([transactions.svh](../../sim/hw/transactions.svh)).
 
-### Defines (xvlog `-d`)
+### Defines (xvlog `-d`, Verilator `-D`)
 | Define | Effect | Set by |
 |---|---|---|
-| `EN_RANDOMIZATION` | random valid/ready stalls, CSR burst dummies | C++ runner always; Python unless `disable_input_timing_randomization` |
-| `EN_INTERACTIVE` | vFPGA reads of host memory generate `HOST_READ` to SW and stall until SW answers with `MEM_WRITE` (needs SW to still be live; deadlock if generator is in a polling op) | C++ runner always. **Python: unsupported** (`ReceiveMessageType` has no `HOST_READ=4`, so the first such message raises `ValueError` in `io_writer.py` `_read_simulation_output_entry`) |
+| `EN_RANDOMIZATION` | random valid/ready stalls, CSR burst dummies | C++ runner always (Verilator: `build.sh` when `VL_DEFINES` is unset); Python unless `disable_input_timing_randomization` |
+| `EN_INTERACTIVE` | vFPGA reads of host memory generate `HOST_READ` to SW and stall until SW answers with `MEM_WRITE` (needs SW to still be live; deadlock if generator is in a polling op) | C++ runner always (Verilator: `build.sh` when `VL_DEFINES` is unset). **Python: unsupported** (`ReceiveMessageType` has no `HOST_READ=4`, so the first such message raises `ValueError` in `io_writer.py` `_read_simulation_output_entry`) |
 | `EN_VERBOSE` | enable `` `VERBOSE`` logs (RTL side) | Python `verbose_logging=True` (default `True` in `FPGAPerformanceTestCase`, which parses these logs) |
 | `EN_VAR_DUMP` | `$dumpfile("dump.vcd")` | manual |
 | `EN_STRM/EN_MEM/EN_RDMA/...` | from generated `lynx_pkg.sv` (CMake config) | `write_hdl.py` op 3 |
@@ -114,11 +116,11 @@ Output ops: `GET_CSR=0 (u64)`, `HOST_WRITE=1 (vaddr u64, len u64, data)`, `IRQ=2
 - Rebuild only the DPI lib: `cd <build> && cmake .. && make sim_dpi_c`. To add a DPI function: add to a `.c` file listed in `DPI_FILES`, `import "DPI-C"` it in SV, rerun `make sim`.
 
 ## Software side: sim `cThread` ([sim/sw/src/cThread.cpp](../../sim/sw/src/cThread.cpp))
-- Same class/header as the real one; the sim variant defines its own `cThread::AdditionalState` (declared as `class AdditionalState; std::unique_ptr<AdditionalState> additional_state;` in the header, pimpl) so the header is layout-compatible across real and sim builds. Holds `BinaryInputWriter`, `BinaryOutputReader`, `VivadoRunner`, `tlb_pages` map (vaddr -> `uint64_t` size, guarded by `tlb_mtx`, used for bounds checks of SIM-originated writes), `map_mtx` (serialises mapping changes), `page_fault_mappings` (ranges mapped by the emulated page fault), threads (`sim_thread`, `out_thread`, `irq_thread`), mutexes for getCSR / checkCompleted ordering, and `Broadcast<return_t>` for crash propagation.
+- Same class/header as the real one; the sim variant defines its own `cThread::AdditionalState` (declared as `class AdditionalState; std::unique_ptr<AdditionalState> additional_state;` in the header, pimpl) so the header is layout-compatible across real and sim builds. Holds `BinaryInputWriter`, `BinaryOutputReader`, `VivadoRunner` or `BinaryRunner`, `tlb_pages` map (vaddr -> `uint64_t` size, guarded by `tlb_mtx`, used for bounds checks of SIM-originated writes), `map_mtx` (serialises mapping changes), `page_fault_mappings` (ranges mapped by the emulated page fault), threads (`sim_thread`, `out_thread`, `irq_thread`), mutexes for getCSR / checkCompleted ordering, and `Broadcast<return_t>` for crash propagation.
 - Build linkage: [sim/sw/CMakeLists.txt](../../sim/sw/CMakeLists.txt) globs `sw/src/*.cpp` except `cThread.cpp` (so `cBench`, `cConn`, `cSched`, `cService`, `cTask`, `cRcnfg` are compiled but only the local-memory/CSR/interrupt subset of `cThread` works), adds sim `cThread.cpp`, compiles with `-march=native`, links `Threads util`, **requires Boost** (`find_package(Boost REQUIRED)`; the ctor creates a named `boost::interprocess` mutex `vpga_mtx_user_<timestamp>`), outputs `libcoyotesim.so`, target name `Coyote` (same as the real lib; apps `target_link_libraries(... Coyote)`). Examples switch with `option(EN_SIM)`: `add_subdirectory(../../../sim/sw ...)` vs `../../../sw` (e.g. [examples/01_hello_world/sw/CMakeLists.txt](../../examples/01_hello_world/sw/CMakeLists.txt)). Install exports package `CoyoteSimulation` (`find_package(CoyoteSimulation)`).
-- Constructor flow: read `COYOTE_SIM_DIR` (build dir; relative ok) -> `<dir>/sim/{input,output}.bin` mkfifo -> `VivadoRunner::openProject` (fork a pty, exec `vivado -mode tcl`, find `*.xpr`) -> `compileProject` (sets `-d EN_RANDOMIZATION -d EN_INTERACTIVE`, `xsc.mt_level 16`, compile + elaborate) -> `sim_thread` runs `launch_simulation -step simulate`, `restart`, `open_vcd <dir>/sim/sim_dump.vcd`, `log_vcd /tb_user/inst_DUT/*`, `run -all`, `close_vcd`, `close_sim` -> `out_thread` reads `output.bin` until EOF -> main thread opens `input.bin` for write (blocks until xsim opens it) -> `ctid=0`, optional `irq_thread` calling `uisr(value)` -> `clearCompleted()`.
+- Constructor flow: read `COYOTE_SIM_DIR` (build dir; relative ok) -> `<dir>/sim/{input,output}.bin` mkfifo -> with `COYOTE_SIM_BIN` set: `BinaryRunner::start` (fork, exec the binary, stdout/stderr to `<dir>/sim/coyote_vl.log`), `sim_thread` waits for its exit; else `VivadoRunner::openProject` (fork a pty, exec `vivado -mode tcl`, find `*.xpr`) -> `compileProject` (sets `-d EN_RANDOMIZATION -d EN_INTERACTIVE`, `xsc.mt_level 16`, compile + elaborate) -> `sim_thread` runs `launch_simulation -step simulate`, `restart`, `open_vcd <dir>/sim/sim_dump.vcd`, `log_vcd /tb_user/inst_DUT/*`, `run -all`, `close_vcd`, `close_sim` -> `out_thread` reads `output.bin` until EOF -> main thread opens `input.bin` for write (blocks until xsim opens it) -> `ctid=0`, optional `irq_thread` calling `uisr(value)` -> `clearCompleted()`.
 - Destructor: frees all `mapped_pages`, closes `input.bin` (EOF = end of simulation), joins threads.
-- `executeUnlessCrash(lambda)`: runs each op in a helper thread and waits on `Broadcast` for either completion or sim/output-thread exit; on early exit prints only `FATAL: Thread with id <n> crashed` and calls `std::terminate()`; look in `<build>/sim/**/simulate.log` yourself. **There is no timeout**: if the DUT hangs (e.g. never completes a transfer), a blocking call hangs forever (`run -all`).
+- `executeUnlessCrash(lambda)`: runs each op in a helper thread and waits on `Broadcast` for either completion or sim/output-thread exit; on early exit prints only `FATAL: Thread with id <n> crashed` and calls `std::terminate()`; look in `<build>/sim/**/simulate.log` (xsim) or `<build>/sim/coyote_vl.log` (Verilator) yourself. **There is no timeout**: if the DUT hangs (e.g. never completes a transfer), a blocking call hangs forever (`run -all`).
 
 ### cThread feature support in sim
 
@@ -169,9 +171,23 @@ export PYTHONPATH=<build_hw>                  # provides coyote_test/; the gener
                                               # (add <coyote>/sim to PYTHONPATH only for IDE IntelliSense)
 cd <hw-project>/unit-tests && python -m unittest    # or pytest / IDE test explorer
 ```
-- Tests run **one at a time**; a singleton `VivadoRunner` keeps one Vivado alive across tests (restarted if the content of `vfpga_top.svh` changes between tests) and skips recompilation if nothing changed (`<build>/sim/.last_change_time`, pickled `CompilationInfo`: latest mtime of `sim/hw`, vfpga top, source folders; vfpga_top path; defines).
+- Tests run **one at a time**; a singleton `VivadoRunner` keeps one Vivado alive across tests (restarted if the content of `vfpga_top.svh` changes between tests) and skips recompilation if nothing changed (`<build>/sim/.last_change_time`, pickled `CompilationInfo`: latest mtime of `sim/hw`, vfpga top, source folders; vfpga_top path; defines). With `COYOTE_SIM_VERILATOR=1`, `VerilatorRunner` (no Vivado, no singleton) uses the same check per binary (`.last_change_time.vl`, `.last_change_time.vl_trace`), see Mode C.
 - Set `dump_vcd = False` in the test case to skip the VCD dump. Outputs in the unit-test dir: `sim_dump.vcd`, `sim.out` (if `write_simulation_output_to_file()`), `diff/` (actual vs expected per stream, as int32/int64/float views).
 - `vfpga_top.svh` is swapped for `<build>/sim/vfpga_top.svh` (copy of your top, or `alternative_vfpga_top_file` relative to the unit-test dir) via `remove_files`/`add_files` in `sim_1`.
+
+### Mode C: Verilator, without Vivado
+```bash
+<coyote>/sim/vl/configure.sh <app>/hw <build> -DFDEV_NAME=u55c   # replaces `make sim`
+<coyote>/sim/vl/build.sh <build> <build>/vl_cpp                    # -> <build>/vl_cpp/coyote_vl
+COYOTE_SIM_BIN=<build>/vl_cpp/coyote_vl COYOTE_SIM_DIR=<build> ./test     # Mode A with the Verilator binary
+COYOTE_SIM_VERILATOR=1 PYTHONPATH=<build> python -m unittest              # Mode B with the Verilator binary
+```
+- `configure.sh` runs CMake with `-DSKIP_XILINX=1` ([FindCoyoteHW.cmake](../../cmake/FindCoyoteHW.cmake): a missing Vivado and Vitis HLS is accepted, `gen_targets` skips the network stack folder), renders `lynx_pkg.sv` and `user_logic_c0_0.sv` with `write_hdl.py 3 0 0`, and writes `<build>/files.f` and `<build>/incs.f`. Only config 0 region 0. SpinalHDL kernels work (`comp_spinal.tcl` with `tclsh`, needs `sbt`); HLS kernels do not.
+- `build.sh` needs the Verilator of [verilator.env](../../sim/vl/verilator.env) or newer in `PATH` (`install_verilator.sh <prefix>` builds it). It compiles `tb_user` and [file_io.c](../../sim/hw/dpi/file_io.c) into one binary, so there is no DPI library. Env: `VL_DEFINES` (when unset `-DEN_RANDOMIZATION -DEN_INTERACTIVE`; an empty value builds without defines, as `VerilatorRunner` does for a test with `disable_input_timing_randomization` and no other defines), `VL_MODELS`, `VL_FLAGS`, `JOBS`.
+- Each Xilinx IP that the vFPGA instantiates needs a Verilog model in [sim/vl/models/](../../sim/vl/models/) or in a `VL_MODELS` folder. No VHDL.
+- C++: `COYOTE_SIM_BIN` makes the sim `cThread` ctor start that binary through `BinaryRunner` in place of `VivadoRunner`; output in `<build>/sim/coyote_vl.log`, no VCD by default.
+- Python: `COYOTE_SIM_VERILATOR=1` selects `VerilatorRunner` in [process_runner.py](../../sim/unit_test/process_runner.py). It calls `build.sh` into `<build>/vl` (or `<build>/vl_trace` for a dump) and passes the simulation time as the `+COYOTE_SIM_MAX_PS` plusarg of `tb_user.sv`.
+- CI: [run_simulation_verilator.yaml](../../.github/workflows/run_simulation_verilator.yaml) runs the host programs of examples 01, 04, 07 and 12 on a GitHub-hosted runner.
 
 ## How to write a test
 
@@ -217,11 +233,11 @@ No test harness: write a normal Coyote app using `cThread`, compile with `EN_SIM
 | `notify_simulation` -> IRQ message -> `uisr` | `notify` (`irq_not_t{pid,value}`) -> shell -> static IRQ -> driver ISR ([vfpga_uisr.c](../../driver/src/vfpga/vfpga_uisr.c)) -> eventfd -> `cThread` event thread -> `uisr` ([driver.md](driver.md)) | No latency/coalescing/vectors; `pid` discarded in C++ path |
 | `rq_rd/rq_wr` + `rdma_mem_mock_*` + `axis_rreq/rrsp` | RoCEv2 stack, QPs, network service ([services/network.md](services/network.md)) | Only injected remote requests; no network stack, no ARP/QP, no host-initiated RDMA, remote-read responses not checkable |
 | `EN_RANDOMIZATION` | Real back-pressure from shell/arbiters/DMA | Stochastic only; useful for valid/ready bugs, not for performance |
-| `VivadoRunner` + DPI + pipes | `ioctl`/BAR/DMA | Entirely test-infra |
+| `VivadoRunner`/`BinaryRunner` + DPI + pipes | `ioctl`/BAR/DMA | Entirely test-infra |
 | TCP, sniffer, multiple vFPGAs, PR/`cRcnfg`, `cSched` | see [static/reconfig.md](static/reconfig.md), [services/network.md](services/network.md) | Not simulated |
 
 ## Gotchas and limitations
-- Unmapped memory access, overlapping `userMap`s, misaligned `keep`, or missing `tlast` produce `$fatal` in xsim. The C++ side sees only "thread stopped", check `simulate.log`.
+- Unmapped memory access, overlapping `userMap`s, misaligned `keep`, or missing `tlast` produce `$fatal` in the simulator. The C++ side sees only "thread stopped", check `simulate.log` (xsim) or `coyote_vl.log` (Verilator).
 - `HOST_WRITE` data is written into the user buffer by the output thread as it arrives; since all messages share one ordered pipe, `checkCompleted` result after the data is a valid barrier. Do not read the buffer before completion.
 - `LOCAL_READ` snapshot: modifying the buffer after `invoke` has no effect on data already sent to the sim.
 - `EN_INTERACTIVE` (C++ mode only): DUT reads of host memory trigger `HOST_READ` -> SW answers with `writeMem` from the **current** user buffer. A vFPGA CARD read that page-faults (`EN_MEM`) also sends `HOST_READ` for the whole segment. Deadlock risk if the generator is in a polling op depending on that read (README warning); RDMA reads are fatal in interactive mode.
