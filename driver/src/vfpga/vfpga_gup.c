@@ -48,7 +48,8 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
         return -EINVAL;
     }
 
-    if (device->bd_data->en_block_mem) {
+    // Without striping (EN_MEM_STRIPE=0), each card stream has its own memory block
+    if (!device->bd_data->en_mem_stripe && device->bd_data->n_mem_blocks > 1) {
         if (mem_block != -1) {
             // User specified memory block; realign to current vFPGA (i.e. HBM_AXI_%d)
             *target_block = device->id * device->bd_data->n_virt_card_axi + mem_block;
@@ -58,11 +59,11 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
 
         } else {
             // No memory block specified; throw error
-            dbg_info("no target block specified, but shell was synthesized with block HBM enabled\n");
+            dbg_info("no target block specified, but the shell does not stripe the card memory\n");
             return -EINVAL;
         }
     } else {
-        // Unified implementation, allows access to entire memory as well as fine-grained allocations
+        // With striping, any block can be used, as well as fine-grained allocations
         if (mem_block != -1) {
             *target_block = device->id * device->bd_data->n_virt_card_axi + mem_block;
             *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_virt_card_axi + 1) - 1;

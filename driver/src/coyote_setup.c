@@ -89,8 +89,8 @@ int read_shell_config(struct bus_driver_data *data) {
         data->en_virt_card_mem ? data->n_virt_card_axi : 0
     );
 
-    data->en_block_mem = (data->shell_cnfg->mem_cnfg & EN_BLOCK_MEM_MASK) >> EN_BLOCK_MEM_SHIFT;
-    dbg_info("enabled block memory implementation (Versal only): %d\n", data->en_block_mem);
+    data->en_mem_stripe = (data->shell_cnfg->mem_cnfg & EN_MEM_STRIPE_MASK) >> EN_MEM_STRIPE_SHIFT;
+    dbg_info("enabled card memory striping: %d\n", data->en_mem_stripe);
 
     // Card memory layout, as reported by the shell: n_mem_blocks blocks of mem_block_size from mem_start, cut at mem_end;
     // the first half of each block holds regular pages, the second half huge pages, both in regular-page (4 KiB) chunks

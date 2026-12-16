@@ -283,7 +283,7 @@ always_ff @(posedge aclk) begin
           axi_rdata[0] <= STRM_FLOW;
           axi_rdata[1] <= HBM_FLOW;
           axi_rdata[2] <= DDR_FLOW;
-          axi_rdata[4] <= BLOCK_MEM_IMPL_EN;
+          axi_rdata[4] <= MEM_STRIPE_EN;
           axi_rdata[13:8] <= N_HOST_AXI;
           axi_rdata[21:16] <= N_VIRT_CARD_AXI;
           axi_rdata[39:32] <= N_MEM_BLOCKS;

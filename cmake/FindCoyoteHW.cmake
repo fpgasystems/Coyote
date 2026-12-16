@@ -100,13 +100,13 @@ set(STRIPE_FRAG_SIZE 1024 CACHE STRING "Stripe fragment size")
 # Currently only supported on HBM-enabled UltraScale+ devices; may be supported on Versal devices in the future
 set(HBM_SPLIT 0 CACHE STRING "Concatenate HBM ports to achieve higher throughput")
 
-# HBM implementation on Versal devices; parameter ignored on UltraScale+ devices
-# See hw/bd/versal/cr_hbm.tcl for more details
-set(HBM_IMPL "unified" CACHE STRING "HBM implementation on Versal devices, available: unified or block")
+# Card memory striping, EN_MEM_STRIPE (set with -D or set() before validation_checks_hw(); default in validation_checks_hw()):
+# 1 (default with HBM) spreads every buffer over all of the memory; 0 gives each vFPGA card stream its own HBM port (memory block),
+# where the application places its buffers with mem_block. See hw/bd/*/cr_hbm.tcl. Deprecated: HBM_IMPL=block (EN_MEM_STRIPE=0)
 
-# Address map of the HBM memory controller on Versal devices (row/bank/SID/column within a pseudo-channel), independent of HBM_IMPL
-# auto: row_bank_column_bgo for 'unified', coyote_block for 'block'; coyote_block is Coyote's user-defined map (1BG-15RA-1SID-2BA-5CA-1BG),
-# row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; both apply to either HBM_IMPL; see hw/bd/versal/cr_hbm.tcl
+# Address map of the HBM memory controller on Versal devices (row/bank/SID/column within a pseudo-channel)
+# auto: row_bank_column_bgo with striping, coyote_block without; coyote_block is Coyote's user-defined map (1BG-15RA-1SID-2BA-5CA-1BG),
+# row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; either applies with or without striping; see hw/bd/versal/cr_hbm.tcl
 set(HBM_ADDR_MAP "auto" CACHE STRING "Versal HBM address map, available: auto, coyote_block or row_bank_column_bgo")
 
 # Card memory type: auto (HBM if the board has it, else DDR), hbm or ddr
@@ -363,6 +363,17 @@ macro(validation_checks_hw)
     deprecated_option(N_STRM_AXI N_HOST_AXI)
     deprecated_option(EN_MEM EN_VIRT_CARD_MEM)
     deprecated_option(N_CARD_AXI N_VIRT_CARD_AXI)
+    # Deprecated HBM_IMPL (old caches hold 'unified', which keeps the default): 'block' is EN_MEM_STRIPE=0
+    if(DEFINED HBM_IMPL AND NOT HBM_IMPL STREQUAL "unified")
+        if(NOT HBM_IMPL STREQUAL "block")
+            message(FATAL_ERROR "Unsupported HBM_IMPL=${HBM_IMPL}; available: unified, block.")
+        endif()
+        message(DEPRECATION "HBM_IMPL is deprecated; use EN_MEM_STRIPE=0 instead of HBM_IMPL=block.")
+        if(DEFINED EN_MEM_STRIPE AND NOT EN_MEM_STRIPE STREQUAL "0")
+            message(FATAL_ERROR "HBM_IMPL=block conflicts with EN_MEM_STRIPE=${EN_MEM_STRIPE}.")
+        endif()
+        set(EN_MEM_STRIPE 0)
+    endif()
 
     # On UltraScale+ devices, Coyote floorplans the shell and the static layer
     # Since the static layer rerely changes, a routed and locked checkpoint is provided
@@ -543,7 +554,7 @@ macro(validation_checks_hw)
             set(HCLK_F 400)
             set(HBM_SIZE 35)
             
-            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address
+            # Striping over the HBM pseudo-channels (EN_MEM_STRIPE); DDR does not stripe and sits at a different NoC address
             if(CARD_MEM STREQUAL "ddr")
                 set(MC_SIZE ${DDR_SIZE})
                 set(N_STRIPE_CHAN ${N_DDR_CHAN})
@@ -842,26 +853,28 @@ macro(validation_checks_hw)
             set(EN_MEM_STRIPE_USER ${EN_MEM_STRIPE})
         endif()
 
-        # On UltraScale+ HBM devices, striping is done through the RAMA IP in the design_hbm BD, so bypass Coyote's striping module
+        # With HBM, striping is enabled by default; on UltraScale+ it is done through the RAMA IP in the design_hbm BD, otherwise with Coyote's striping module
         # On UltraScale+ DDR devices, striping is enabled when more than one DDR channel is enabled
         set(EN_MEM_STRIPE 0)
         if((N_DDR_CHAN GREATER 1) AND EN_DCARD AND (FPGA_ARCH STREQUAL "ultrascale_plus"))
             set(EN_MEM_STRIPE 1)
         endif()
-
-        # To reduce PC collisions, striping is enabled on Versal devices with 'unified' HBM implementation
-        if((FPGA_ARCH STREQUAL "versal") AND (NOT EN_DCARD) AND (HBM_IMPL STREQUAL "unified"))
+        if(AV_HBM)
             set(EN_MEM_STRIPE 1)
         endif()
 
         # A user-given EN_MEM_STRIPE (-D, or set() before validation_checks_hw()) can disable the striping chosen above,
-        # but not enable it elsewhere (e.g. one memory channel or 'block' HBM, where fragments would leave the reachable memory)
+        # but not enable it elsewhere (e.g. one DDR channel, where fragments would leave the reachable memory)
         if(DEFINED EN_MEM_STRIPE_USER)
             if(NOT EN_MEM_STRIPE_USER MATCHES "^[01]$" OR EN_MEM_STRIPE_USER GREATER EN_MEM_STRIPE)
-                message(FATAL_ERROR "EN_MEM_STRIPE=${EN_MEM_STRIPE_USER} not supported; it can be 0, or 1 where striping is enabled by default (Versal HBM_IMPL=unified, UltraScale+ DDR with more than one channel).")
+                message(FATAL_ERROR "EN_MEM_STRIPE=${EN_MEM_STRIPE_USER} not supported; it can be 0, or 1 where striping is enabled by default (HBM, UltraScale+ DDR with more than one channel).")
             endif()
             set(EN_MEM_STRIPE ${EN_MEM_STRIPE_USER})
             unset(EN_MEM_STRIPE_USER)
+        endif()
+        # UltraScale+ HBM stripes in the RAMA IP, which it cannot bypass yet
+        if(FPGA_ARCH STREQUAL "ultrascale_plus" AND EN_HCARD AND NOT EN_MEM_STRIPE)
+            message(FATAL_ERROR "EN_MEM_STRIPE=0 is not supported on UltraScale+ HBM.")
         endif()
 
         # Compare for mismatch

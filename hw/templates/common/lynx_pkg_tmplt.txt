@@ -106,7 +106,8 @@
 {% if cnfg.mult_tcp_axi %}
 `define MULT_TCP_AXI
 {% endif %}
-{% if cnfg.en_mem_stripe %}
+{# Coyote's striping module (axi_stripe); UltraScale+ HBM stripes in the RAMA IP of design_hbm instead #}
+{% if cnfg.en_mem_stripe and (cnfg.fpga_arch == 'versal' or cnfg.en_dcard) %}
 `define EN_MEM_STRIPE
 {% endif %}
 	
@@ -411,11 +412,7 @@ package lynxTypes;
     localparam integer N_RDMA_AXI = {{ cnfg.n_rdma_axi }};
     localparam integer N_TCP_AXI  = {{ cnfg.n_tcp_axi  }};
 
-    {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_virt_card_mem and cnfg.en_hcard %}
-    localparam integer BLOCK_MEM_IMPL_EN = 1;
-    {% else %}
-    localparam integer BLOCK_MEM_IMPL_EN = 0;
-    {% endif %}
+    localparam integer MEM_STRIPE_EN = {{ cnfg.en_mem_stripe }};
 
     // ========================---------------------------------------------
     // Structs

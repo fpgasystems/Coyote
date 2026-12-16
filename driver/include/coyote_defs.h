@@ -259,8 +259,8 @@ extern bool en_hmm;
 #define EN_HBM_SHIFT 0x1
 #define EN_DDR_MASK 0x4
 #define EN_DDR_SHIFT 0x2
-#define EN_BLOCK_MEM_MASK 0x10
-#define EN_BLOCK_MEM_SHIFT 0x4
+#define EN_MEM_STRIPE_MASK 0x10
+#define EN_MEM_STRIPE_SHIFT 0x4
 #define N_HOST_AXI_MASK 0x3f00
 #define N_HOST_AXI_SHIFT 0x8
 #define N_VIRT_CARD_AXI_MASK 0x3f0000
@@ -1150,7 +1150,7 @@ struct bus_driver_data {
     int en_virt_card_mem;                   /* Memory interfaces from card are enabled */
     int n_host_axi;                         /* Number of host AXI interfaces */
     int n_virt_card_axi;                    /* Number of card AXI interfaces */
-    int en_block_mem;                       /* Versal only: HBM block implementation enabled */
+    int en_mem_stripe;                      /* Card memory striping enabled (EN_MEM_STRIPE); mem_block must be -1 */
     int n_mem_blocks;                       /* Card memory: number of blocks */
     uint64_t mem_block_size;                /* Card memory: block size [B] */
     uint64_t mem_start;                     /* Card memory: first physical address handed out */
