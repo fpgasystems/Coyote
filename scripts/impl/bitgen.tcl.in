@@ -62,6 +62,15 @@ if {$cfg(en_pr) eq 0} {
         } elseif {$cfg(fpga_arch) eq "versal"} {
             foreach sfx $variants {
                 if {$sfx eq "_uncompressed"} { set_property BITSTREAM.GENERAL.COMPRESS FALSE [current_design] }
+
+                # PCIe bifurcation with shell reconfiguration: partial images of both shells, which match this build's static checkpoint
+                if {$cfg(pcie_bifurcated) eq 1 && $cfg(en_shell_pblock) eq 1} {
+                    write_device_image -force -cell "inst_shell" "$bit_dir/shell_top$sfx.pdi"
+                    write_debug_probes -force -quiet -cell "inst_shell" "$bit_dir/shell_top$sfx.ltx"
+                    write_device_image -force -cell "inst_shell_1" "$bit_dir/shell_top_1$sfx.pdi"
+                    write_debug_probes -force -quiet -cell "inst_shell_1" "$bit_dir/shell_top_1$sfx.ltx"
+                }
+
                 write_device_image -force -no_partial_pdifile "$bit_dir/cyt_top$sfx.pdi"
                 write_debug_probes -force -no_partial_ltxfile "$bit_dir/cyt_top$sfx.ltx"
 
@@ -105,6 +114,12 @@ if {$cfg(en_pr) eq 0} {
                     # Partial shell bitstream, without static layer (used for dynamic reconfiguration)
                     write_device_image -force -cell "inst_shell" "$bit_dir/shell_top$sfx.pdi"
                     write_debug_probes -force -quiet -cell "inst_shell" "$bit_dir/shell_top$sfx.ltx"
+
+                    # PCIe bifurcation: the second shell (loaded through the second QDMA)
+                    if {$cfg(pcie_bifurcated) eq 1} {
+                        write_device_image -force -cell "inst_shell_1" "$bit_dir/shell_top_1$sfx.pdi"
+                        write_debug_probes -force -quiet -cell "inst_shell_1" "$bit_dir/shell_top_1$sfx.ltx"
+                    }
                 } else {
                     puts "INFO: Skipping generation of partial shell image, since shell reconfiguration is disabled (EN_SHELL_RECONFIG=0)"
                 }

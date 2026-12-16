@@ -623,6 +623,11 @@ macro(validation_checks_hw)
                     set(N_STRIPE_CHAN 16)
                     set(N_MEM_BLOCKS 32) # 16 PCs x 2 ports
                 endif()
+                # With shell reconfiguration, each shell leaves out its stack's channel in clock region X4Y11 (HBM7, HBM8),
+                # which two shell partitions cannot share (docs/agents/build/constraints.md); HBM_IMPL=block only (see below)
+                if(PCIE_BIFURCATED AND EN_SHELL_PBLOCK)
+                    set(N_MEM_BLOCKS 28) # 14 PCs x 2 ports
+                endif()
             endif()
 
             if (BUILD_SHELL OR BUILD_APP) 
@@ -932,6 +937,11 @@ macro(validation_checks_hw)
             endif()
             set(EN_MEM_STRIPE ${EN_MEM_STRIPE_USER})
             unset(EN_MEM_STRIPE_USER)
+        endif()
+
+        # With shell reconfiguration each bifurcated shell has 14 HBM pseudo-channels; unified HBM stripes over a power of two (known_issues.md MEM-14)
+        if(PCIE_BIFURCATED AND EN_SHELL_PBLOCK AND EN_MEM AND HBM_IMPL STREQUAL "unified")
+            message(FATAL_ERROR "PCIE_BIFURCATED=1 with EN_SHELL_PBLOCK=1 gives each shell 7 HBM channels (14 pseudo-channels), which unified HBM cannot stripe over; set HBM_IMPL=block.")
         endif()
 
         # Compare for mismatch

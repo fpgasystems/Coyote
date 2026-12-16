@@ -387,7 +387,11 @@ proc cr_bd_design_hbm { parentCell } {
    }
 
    # One HBM stack per bifurcated shell (shell 0: HBM0-7, shell 1: HBM8-15); otherwise all HBM channels (MCs)
-   if {$cnfg(pcie_bifurcated) eq 1} {
+   # With shell reconfiguration, both shells leave out the channel in clock region X4Y11 (HBM7, HBM8): two shell partitions cannot share its sites (HDPR-106)
+   if {$cnfg(pcie_bifurcated) eq 1 && $cnfg(en_shell_pblock) eq 1} {
+      set hbm_first_chan [expr {9 * $cnfg(shell_idx)}]
+      set n_hbm_chan 7
+   } elseif {$cnfg(pcie_bifurcated) eq 1} {
       set hbm_first_chan [expr {8 * $cnfg(shell_idx)}]
       set n_hbm_chan 8
    } else {

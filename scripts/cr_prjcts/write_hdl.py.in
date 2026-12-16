@@ -122,10 +122,14 @@ if arg1 == 0 :
 if arg1 == 4 :
     #
     # Second shell (PCIe bifurcation): the shell flow below, for the shell that owns HBM stack 1,
-    # whose card memory starts 16 GiB above the first shell's
+    # whose card memory starts 16 GiB above the first shell's (18 GiB with shell reconfiguration, which leaves out HBM8, cr_hbm.tcl)
     #
-    cfg['mem_offset'] = cfg['mem_offset'] + (1 << 34)
-    cfg['mem_start'] = cfg['mem_start'] + (1 << 34)
+    if cfg['en_shell_pblock'] == 1:
+        cfg['mem_offset'] = cfg['mem_offset'] + (9 << 31)
+        cfg['mem_start'] = cfg['mem_start'] + (9 << 31)
+    else:
+        cfg['mem_offset'] = cfg['mem_offset'] + (1 << 34)
+        cfg['mem_start'] = cfg['mem_start'] + (1 << 34)
 
 if arg1 == 1 or arg1 == 4 :
     #
