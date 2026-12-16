@@ -162,13 +162,14 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 With `PCIE_BIFURCATED=1` ([host_dma.md](../static/host_dma.md#9-pcie-bifurcation-v80)) each shell has its own netlist and its own `design_hbm` (as in a normal V80 shell) and owns one HBM stack (8 MCs, 16 PCs, 16 GiB). Software and driver are unchanged: each shell reports its own layout in `MEM_START_REG`/`MEM_CNFG_REG` (section 8).
 | | Shell 0 (`inst_shell`, CPM PCIE1) | Shell 1 (`inst_shell_1`, CPM PCIE0) |
 |---|---|---|
-| `cfg(shell_idx)` | 0 | 1 (`cr_shell.tcl -tclargs 1`, project `<prj>_shell_1`) |
+| `cfg(shell_idx)` | 0 | 1 (`base_1.tcl`, project `<prj>_shell_1`) |
 | HBM MCs (`HBM_START_CHNL`, `HBM_NUM_CHNL`) | `HBM0..HBM7` (0, 8), stack 0 | `HBM8..HBM15` (8, 8), stack 1 |
 | Block NMU sites | `NOC_NMU_HBM2E_X<loc>Y0`, `loc` 0..31 | `NOC_NMU_HBM2E_X<32+loc>Y0` |
 | `MEM_OFFSET` = `MEM_START` | `0x40_0000_0000` | `0x44_0000_0000` (`write_hdl.py` layer 4 adds `1 << 34`) |
 | `N_MEM_BLOCKS` x block | 32 x 512 MiB | 32 x 512 MiB |
 - **BD:** `cr_bd_design_hbm` selects the shell's HBM channels (MCs) once: `hbm_first_chan = 8*shell_idx`, `n_hbm_chan = 8` (default: 0 and 16), `n_hbm_ports = 4*n_hbm_chan`. These set `HBM_START_CHNL`/`HBM_NUM_CHNL`, the `S00_AXI` and unified-NMU connection list (one loop: `PORT0`/`PORT2` of each MC) and the block placement (`loc = 4*hbm_first_chan + round(i*n_hbm_ports/N_MEM_CHAN) - 1`). The NoC address map therefore gives shell 0 only `0x40_0000_0000..0x43_FFFF_FFFF` and shell 1 only `0x44_0000_0000..0x47_FFFF_FFFF`. Invariant: two HBM NoCs in one design must not share a stack (one `hbm_phyio_control` per stack; overlapping channels fail validation with `BD 41-2772`/`41-2788`).
 - **Striping:** `N_STRIPE_CHAN=16` and `N_MEM_BLOCKS=32` (V80 device block in CMake, `if(PCIE_BIFURCATED)`); `axi_stripe` works relative to `MEM_OFFSET`, so striped addresses stay in the shell's stack.
+- **With shell reconfiguration (`EN_SHELL_PBLOCK=1`):** each shell leaves out its stack's channel in clock region X4Y11, which two shell partitions cannot share ([constraints.md](../build/constraints.md#v80-with-two-shells-pcie_bifurcated1)): shell 0 `HBM0..HBM6` (0, 7), block NMUs `X0..X27`; shell 1 `HBM9..HBM15` (9, 7), NMUs `X36..X63`, `MEM_OFFSET` `0x44_8000_0000` (`write_hdl.py` adds `9 << 31`); 7 MCs = 14 PCs = 14 GiB per shell, `N_MEM_BLOCKS=28`. Striping needs a power of two of PCs, so CMake rejects `EN_MEM` with `HBM_IMPL=unified` here (use `HBM_IMPL=block`; open limitation MEM-14). The block transform (`n_mem_blocks = 28`) and the block NMU placement (`n_hbm_ports = 28`) still match.
 - **Block transform:** `get_card_target_block` uses `n_mem_blocks = 32`, which matches the per-stack spacing, and block `b` is at `MEM_START + b*512 MiB` in the shell's stack.
 
 ## 6. Configuration knobs
