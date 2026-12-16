@@ -34,7 +34,7 @@ from jinja2 import Environment, FileSystemLoader
 # Config (see base.tcl)
 cfg = {}
 
-with open('base.tcl') as f:
+with open('base${SHELL_SFX}.tcl') as f:
     lines = f.readlines()
     columns = []
 
@@ -166,9 +166,9 @@ if arg1 == 2 :
         cfg['uclk_p'] = "{:.3f}".format(1000.0 / int(cfg['aclk_f']))
 
     # User layer
-    user_dir_hdl = proj_dir + '_config_' + str(arg2) + '/user_c' + str(arg2) + '_' + str(arg3) + '/hdl'
-    user_dir_hdl_wr = proj_dir + '_config_' + str(arg2) + '/user_c' + str(arg2) + '_' + str(arg3) + '/hdl/wrappers'
-    user_dir_xdc = proj_dir + '_config_' + str(arg2) + '/user_c' + str(arg2) + '_' + str(arg3) + '/xdc'
+    user_dir_hdl = proj_dir + '_config_' + str(arg2) + '/user_c' + str(arg2) + '_' + str(arg3) + '${SHELL_SFX}/hdl'
+    user_dir_hdl_wr = proj_dir + '_config_' + str(arg2) + '/user_c' + str(arg2) + '_' + str(arg3) + '${SHELL_SFX}/hdl/wrappers'
+    user_dir_xdc = proj_dir + '_config_' + str(arg2) + '/user_c' + str(arg2) + '_' + str(arg3) + '${SHELL_SFX}/xdc'
 
     # Package
     renderhdl(env_common, 'lynx_pkg', user_dir_hdl, 0)

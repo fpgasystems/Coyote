@@ -6,7 +6,7 @@
 
 | Path | Role |
 |---|---|
-| [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Entire HW build front-end: defaults (cache vars), `validation_checks_hw()`, `load_apps()`, `create_hw()` (= `gen_scripts()` + `gen_targets()`), dependency lists |
+| [cmake/FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) | Entire HW build front-end: defaults (cache vars), `validation_checks_hw()`, `load_apps()`, `save_shell_config()` (§2.1), `create_hw()` (= `gen_scripts()` + `gen_targets()`), dependency lists |
 | [cmake/FindVivado.cmake](../../../cmake/FindVivado.cmake) | Locates `vivado` via `VIVADO_ROOT_DIR` / `$XILINX_VIVADO` (`bin/` suffix, plus CMake default prefix paths); sets `VIVADO_BINARY`, `XSC_BINARY` |
 | [cmake/FindVitisHLS.cmake](../../../cmake/FindVitisHLS.cmake) | Locates `vitis_hls` (`$XILINX_VITIS_HLS`, `$XILINX_HLS`, `$VITIS_HLS`) else `vitis-run` (`$XILINX_VITIS`/`$VITIS`, Vitis >= 2025.1); honours `VITIS_HLS_ROOT_DIR`; sets `VITIS_HLS_BINARY`, `VITIS_HLS_MODE` = `vitis_hls`/`vitis_run`, `VITIS_HLS` (0/1) |
 | [cmake/FindCoyoteSW.cmake](../../../cmake/FindCoyoteSW.cmake) | **Deprecated** SW finder; just `add_subdirectory(${CYT_DIR}/sw)` + warning |
@@ -70,6 +70,43 @@ create_hw()                           # gen_scripts() + gen_targets()
 - **Normal-variable shadowing gotcha:** defaults are `set(... CACHE STRING ...)`. A plain `set(FDEV_NAME "u55c")` in the user file shadows `-DFDEV_NAME=...` on the command line (example 10 hard-codes `u55c`). Leave a variable unset in the CMakeLists if it should be overridable from the CLI.
 - Software CMake files are independent (see §10).
 
+### 2.1 Per-shell configuration (PCIe bifurcation)
+
+With `PCIE_BIFURCATED=1` the two shells can have different configurations. Set the global values first, then configure each shell in turn and save it; shell 1 starts from shell 0's values and sets only what differs. The order is fixed: per shell, its values, then `load_apps()`, then `save_shell_config()`; after the last save, `validation_checks_hw()` and `create_hw()`. Any other order is a fatal error (below):
+
+```cmake
+find_package(CoyoteHW REQUIRED)
+project(two_shells)
+set(PCIE_BIFURCATED 1)   # and the other values both shells share (table below)
+set(PCIE_GEN 5)
+set(SHELL_IDX 0)
+set(EN_STRM 1)
+set(EN_MEM 1)
+set(N_REGIONS 2)
+load_apps(VFPGA_C0_0 "app_a" VFPGA_C0_1 "app_a")
+save_shell_config()
+set(SHELL_IDX 1)
+set(N_REGIONS 1)
+set(EN_MEM 0)
+load_apps(VFPGA_C0_0 "app_b")
+save_shell_config()
+validation_checks_hw()
+create_hw()
+```
+
+- **`save_shell_config()`** (macro in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)) copies every variable of `SHELL_CONFIG_VARS` (plus `EN_MEM_STRIPE` if defined, `LOAD_APPS`, `APPS_ALL`) and of `SHELL_EQUAL_VARS` into `SHELL_<SHELL_IDX>_<VAR>`. Fatal if `SHELL_IDX` is not 0/1, if `SHELL_IDX=1` without `PCIE_BIFURCATED=1` or before shell 0 was saved, or if the loaded apps are for a different `N_REGIONS` (shell 1 inherits shell 0's apps; with another `N_REGIONS` it must call `load_apps()` itself).
+- **`validation_checks_hw()`**: fatal if `SHELL_IDX` was set but not saved, if a `SHELL_CONFIG_VARS` value (apps included) or `EN_MEM_STRIPE` changed after the last `save_shell_config()`, if it is called a second time, or if a `SHELL_EQUAL_VARS` value differs between the saved shells (the messages name the variable); restores shell 0 into the caller's scope and validates it as before; shell 1 is validated later, by `config_shell_1()` in `create_hw()`. Every check runs for each shell, including the bifurcation guards (no DDR, no networking, no `EN_PR`); these messages do not name the shell, the preceding `** Shell 0`/`** Shell 1` log line does. Shared values (`SHELL_EQUAL_VARS`) and unlisted ones set after the last save apply to both shells.
+- **Order guards:** `save_shell_config()` after `validation_checks_hw()` and, once a shell is saved, `load_apps()` after `validation_checks_hw()` are fatal (both detected through `N_REGIONS_1`, which `validation_checks_hw()` sets).
+- **`create_hw()`**: shell 0 and the global scripts as before; with `PCIE_BIFURCATED=1`, `gen_scripts` calls `config_shell_1()`, which validates shell 1 in a function scope (only if it was saved) and configures shell 1's copies of the per-shell scripts into the same build directory, with the suffix `_1`: `base_1.tcl`, `write_hdl_1.py`, `comp_hls_1.tcl`, `comp_spinal_1.tcl`, `cr_shell_1.tcl`, `cr_user_1.tcl`, `synth_shell_1.tcl`, `synth_user_1.tcl` (`SHELL_SFX=_1`, `SHELL_BUILD_IDX=1`, `IPREPO_DIR=<build>/iprepo_1`). They source `base_1.tcl` (`cfg(shell_idx) 1`, Tcl `shell_sfx _1`) and name everything as shell 0's scripts do, with `_1` appended: projects `<prj>_shell_1`, `<prj>_config_<i>/user_c<i>_<j>_1`, HLS IPs `iprepo_1/`, netlists and reports `checkpoints/shell/shell_synthed_1.dcp`, `checkpoints/config_<i>/user_synthed_c<i>_<j>_1.dcp`. Without `save_shell_config()` (or with shell 0 only), shell 1's scripts have shell 0's values. `cfg(n_reg_1)` is shell 1's `N_REGIONS` (0 without bifurcation), for `link.tcl`.
+- Re-entry: `validation_checks_hw()` sets `STRM_CHAN`/`CARD_CHAN` (cache default -1) and `EN_XCH_0/1` only conditionally, and treats a defined `EN_MEM_STRIPE` as a user value; `config_shell_1` resets the first four and restores `EN_MEM_STRIPE` from the snapshot. A user `EN_MEM_STRIPE` of shell 0 is inherited by shell 1 unless shell 1 calls `unset(EN_MEM_STRIPE)`.
+
+| Per shell (`SHELL_CONFIG_VARS`) | Shared (`SHELL_EQUAL_VARS`) |
+|---|---|
+| `N_REGIONS`, apps, `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `CARD_MEM`, `HBM_IMPL`, `HBM_ADDR_MAP`, `HBM_SPLIT`, `EN_MEM_STRIPE`, `STRIPE_FRAG_SIZE`, `PMTU_*`, `TLBS_*`/`TLBL_*`, `EN_NRU`, `N_TLB_ACTV`, network switches (`EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, ... ; checked per shell), `ACLK_F`, `EN_NCLK`/`NCLK_F`, `EN_UCLK`/`UCLK_F`, `HLS_CLOCK_UNCERTAINTY`, `EN_STATS`, `EN_AVX`, `EN_WB`, `SHELL_PROBE`, `DATA_DEST_BITS`, `VADDR_BITS`, shell-internal `NR_*` (`NR_SH_*`, `NR_DH_S1`, `NR_DC_*`, `NR_DN_*`, `NR_N_*`, `NR_DD`, `NR_NST`) | `FDEV_NAME`, `BUILD_*`, `PCIE_GEN`, `PCIE_BIFURCATED`, `SCLK_F`, `N_OUTSTANDING`, `N_CONFIG`, `EN_PR`, `EN_SHELL_PBLOCK`, `FPLAN_PATH`, `EOS_TIME`, `STATIC_PROBE`, static `NR_*` (`NR_ST_S0/S1`, `NR_SD`, `NR_HST`, `NR_DH_S0`, `NR_PR`), `COMP_CORES`, `BUILD_OPT`, `*_DIRECTIVE`, `PLACE_SUBDIRECTIVE`, `(UN)COMPRESSED_BITSTREAM`, `STATIC_PATH` |
+| Read only by the shell and its apps (each shell project renders its own `lynx_pkg`) | Read by the static layer (compiled with shell 0's `lynx_pkg`; `cr_pci.tcl`), the driver (`N_OUTSTANDING`), or by the flow, link and PnR, which run once |
+
+Variables in neither list (`EN_XTERM`, `SIM_*`, legacy ones) take the value they have when `validation_checks_hw()` runs, for both shells. The `shell_top` port list does not depend on any per-shell value, so the static layer links either shell.
+
 ## 3. The three build flows
 
 Exactly one of `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` must be 1 (`NN != 1` -> fatal "Choose one build flow").
@@ -98,7 +135,7 @@ make app       (EN_PR only) US+: flow_dyn.tcl (subdivide -> cfg0 PnR -> lock -> 
                             app flow: flow_app.tcl
 make bitgen    bitgen.tcl (+ fix_bif.py + bootgen on Versal)
 ```
-With `PCIE_BIFURCATED=1` (V80), each shell has its own project and netlist: `cr_shell.tcl` and `synth_shell.tcl` run once per shell with the shell index as argument (`-tclargs 0`/`1`, read into `cfg(shell_idx)`, which `base.tcl` sets to 0). The second shell gets `<prj>_shell_1` (`write_hdl 4`) and `checkpoints/shell/shell_1_synthed.dcp`; the two shell syntheses are separate rules on the static DCP, so `make -j2 synth` runs them in parallel. `link.tcl` scopes each shell DCP to its own cell (`inst_shell`, `inst_shell_1`) and the config-0 user DCPs to both.
+With `PCIE_BIFURCATED=1` (V80), each shell has its own project and netlist: shell 1 runs its own copies of the per-shell scripts (suffix `_1`, §2.1): `<prj>_shell_1` (`write_hdl_1.py 4`), `checkpoints/shell/shell_synthed_1.dcp` and its own user netlists `checkpoints/config_<i>/user_synthed_c<i>_<j>_1.dcp`. The two shell syntheses are separate rules (on the static DCP in the static flow), so `make -j2 synth` runs them in parallel; each shell's user synthesis depends only on its own shell netlist. `link.tcl` scopes each shell's netlist and config-0 user DCPs to its own cell (`inst_shell`, `inst_shell_1`). Bifurcated flows: the static flow with `EN_SHELL_PBLOCK=0` (no shell reconfiguration) or `=1` (both shells reconfigurable), and the shell flow (`EN_SHELL_PBLOCK=1`) against `static_routed_locked_v80_gen5_bifurcated.dcp` in `STATIC_PATH` (built by the static flow with `SCLK_F=333`, the value the V80 shell flow forces).
 
 ## 4. Configuration parameters
 
@@ -149,7 +186,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `HCLK_F` | *derived* (450 u55c/u280, 400 v80, 1 u200/u250) | do not set | HBM clock; **overwritten by validation** (a user value is ignored) | HBM devices |
 | `SCLK_F` | 250 | MHz | Static-layer clock | Versal only (CIPS-generated); US+ fixed 250. V80 shell flow: forced to **333** (checkpoint was built at that value); only honoured in static flow |
 | `PCIE_GEN` | 4 | 4 or 5 | V80: Gen4x16 or Gen5x8 (`PCIE_GT_BITS` 16/8); picks checkpoint `..._gen<N>.dcp` | Versal only; US+ is Gen3x16 |
-| `PCIE_BIFURCATED` | 0 | 0/1 | V80: two Gen5x8 QDMAs, each with its own shell netlist ([host_dma.md](../static/host_dma.md#9-pcie-bifurcation-v80)); exported | V80, `PCIE_GEN=5`, static flow, `EN_PR=0`, `EN_SHELL_PBLOCK=0`; card memory only as HBM, one stack per shell (V80 device block: `N_STRIPE_CHAN=16`, `N_MEM_BLOCKS=32`) |
+| `PCIE_BIFURCATED` | 0 | 0/1 | V80: two Gen5x8 QDMAs, each with its own shell netlist ([host_dma.md](../static/host_dma.md#9-pcie-bifurcation-v80)); exported | V80, `PCIE_GEN=5`, `EN_PR=0`, no networking; static flow, or shell flow with `EN_SHELL_PBLOCK=1` (§3); card memory only as HBM, one stack per shell (V80 device block: `N_STRIPE_CHAN=16`, `N_MEM_BLOCKS=32`); per-shell configuration with `SHELL_IDX` + `save_shell_config()` (§2.1) |
 | `HLS_CLOCK_UNCERTAINTY` | 27 | % | HLS clock uncertainty for user HLS kernels | |
 | `STATIC_PROBE`, `SHELL_PROBE` | 1044942 | 32-bit ID | Magic values read by driver (`probe`) | Use a unique `SHELL_PROBE` to tell shells apart (validation prints a hint if equal) |
 | `COMP_CORES` | 8 | | `launch_runs -jobs N` for synthesis only (PnR is mostly single-threaded) | |
@@ -190,7 +227,8 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
 - Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
-- `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80`, `PCIE_GEN=5`, `BUILD_STATIC=1`, or with `EN_SHELL_PBLOCK`, `EN_PR` or DDR card memory (`EN_DCARD`).
+- `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80` or `PCIE_GEN=5`, or with `EN_PR`, DDR card memory (`EN_DCARD`) or networking (`EN_NET`; also fatal on every Versal build). Checked for each shell.
+- Per-shell configuration (§2.1): `SHELL_IDX` not 0/1 or 1 without `PCIE_BIFURCATED=1` or before shell 0 is saved; apps loaded for another `N_REGIONS`; `SHELL_IDX` set but not saved; a per-shell value changed after the last save; a `SHELL_EQUAL_VARS` value differing between the shells; `save_shell_config()` or (with saved shells) `load_apps()` after `validation_checks_hw()`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
@@ -234,6 +272,7 @@ Every P&R script ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in), [f
 | `BUILD_STATIC/SHELL/APP` | `build_static/shell/app` | | `CMAKE_BINARY_DIR` | `build_dir` |
 | `FPGA_ARCH` | `fpga_arch` | | `STATIC_PATH`/`SHELL_PATH`/`FPLAN_PATH` | `static_path`/`shell_path`/`fplan_path` |
 | `STRIPE_FRAG_SIZE` | `stripe_frag_size` | | `PCIE_GT_BITS` | `pcie_gt_bits` |
+| `N_REGIONS_1` (derived, §2.1) | `n_reg_1` | | | |
 
 | Layer arg | Where | Renders |
 |---|---|---|
@@ -241,7 +280,7 @@ Every P&R script ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in), [f
 | 1 shell | `cr_shell` | into `<prj>_shell/hdl/`: `lynx_pkg.sv`, `shell_top.sv`, `shell_ctrl.sv`, `dynamic_top.sv`, `dynamic_xbar.sv` (arch dir), `user_wrapper_c<i>_<j>.sv` for every config/region; Versal: `<prj>_shell/xdc/shell_clk.xdc` |
 | 2 user | `cr_user` (per cfg i, region j) | under `<prj>_config_<i>/user_c<i>_<j>/`: `hdl/lynx_pkg.sv`, `hdl/wrappers/user_wrapper_c<i>_<j>.sv`, `hdl/wrappers/user_logic_c<i>_<j>.sv`, `xdc/user_clk_c<i>_<j>.xdc` (`uclk_p` = `1000/UCLK_F` if `EN_UCLK` else `1000/ACLK_F`) |
 | 3 sim | `cr_sim` | `<build>/sim/lynx_pkg.sv`, `user_logic_c0_0.sv` |
-| 4 second shell | `cr_shell` with `cfg(shell_idx)=1` (`PCIE_BIFURCATED`) | as layer 1, into `<prj>_shell_1/`; adds 16 GiB (`1 << 34`, HBM stack 1) to `mem_offset` and `mem_start` |
+| 4 second shell | `cr_shell` with `cfg(shell_idx)=1` (`PCIE_BIFURCATED`) | as layer 1, into `<prj>_shell_1/` (`write_hdl_1.py`, §2.1); adds 16 GiB (`1 << 34`, HBM stack 1) to `mem_offset` and `mem_start` |
 
 Template roles: [../shell/shell_top.md](../shell/shell_top.md), [../user/user_top.md](../user/user_top.md), [../static/static_top.md](../static/static_top.md). `lynx_pkg` is the single parameter package for all layers (`` `define EN_*`` macros + `localparam` such as `N_REGIONS`, `PMTU_BYTES`, `STAT_PROBE`, `SHELL_PROBE`, `AVX_FLOW`, `PR_FLOW`).
 
@@ -306,11 +345,13 @@ Build dir layout (`<build>` = cmake binary dir):
 | `checkpoints/{static,shell,config_<i>}/`, `checkpoints/*.dcp` | `*_synthed.dcp`, `shell_{linked,opted,placed,phys_opted,routed}.dcp`, `shell_subdivided/recombined/routed_locked.dcp`, `static_routed_locked.dcp` (static flow) |
 | `reports/`, `logs/` | utilization/timing/DRC per stage and config |
 | `bitstreams/` | Final images, below |
+| `*_1`, `*_1.tcl`, `iprepo_1/` | `PCIE_BIFURCATED`: shell 1's scripts, projects, HLS IPs, netlists and reports, named as shell 0's with `_1` appended (§2.1) |
 
 | Flow / arch | File | Use |
 |---|---|---|
 | Any (full image) | `bitstreams/cyt_top.bit` (US+) / `cyt_top.pdi` (Versal) + `cyt_top.ltx` | Initial programming (Vivado HW manager, [util/program_hacc_local.sh](../../../util/program_hacc_local.sh)). Versal `.pdi` is re-bootgen'd with `boot_device {pcie}` |
 | Shell flow (`BUILD_SHELL=1`; only if `EN_SHELL_PBLOCK=1`, or `EN_PR` on US+) | `bitstreams/shell_top.bin` (US+, partial, `-bin_file -no_binary_bitfile`; no `.bit` is produced) / `shell_top.pdi` + `shell_top.ltx` (Versal non-PR only) | Run-time shell reconfiguration through the driver (`cRcnfg::reconfigureShell`) |
+| `PCIE_BIFURCATED` with `EN_SHELL_PBLOCK=1` (static or shell flow) | `bitstreams/shell_top.pdi` (shell 0) and `shell_top_1.pdi` (shell 1), compressed/uncompressed variants as above | `cRcnfg::reconfigureShell` on that shell's own device (shell 0: CPM PCIE1 function, shell 1: CPM PCIE0). Not checked: a partial image carries absolute frame addresses, so loaded through the other device it rewrites the other shell while that shell is still running |
 | `EN_PR` | `bitstreams/config_<i>/vfpga_c<i>_<j>.bin` (US+) / `.pdi` (Versal) + `.ltx` | `cRcnfg::reconfigureApp(path, vfid)` |
 | Static flow (`EN_PR=0`; with `EN_PR` see §3) | **only** `bitstreams/cyt_top.{bit,pdi}` + `.ltx` (no `shell_top.*`: the `build_static` branch of `bitgen.tcl` writes just the full image; declared bitgen output `checkpoints/cyt_top.{bit,pdi}`); routed static netlist at `checkpoints/static_routed_locked.dcp` | To publish as a new provided checkpoint copy/rename to `hw/checkpoints/static_routed_locked_<dev>.dcp` (Versal: `..._<dev>_gen<N>.dcp`, `static_synthed_..`) |
 | App flow | only `bitstreams/config_<i>/vfpga_*` | Must match the running shell (same `SHELL_PATH` build) |

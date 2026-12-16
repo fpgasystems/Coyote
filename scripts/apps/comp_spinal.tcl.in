@@ -35,7 +35,7 @@ if {[catch {
 
 ########################################################################################################
 # Source config
-source "${CMAKE_BINARY_DIR}/base.tcl"
+source "${CMAKE_BINARY_DIR}/base${SHELL_SFX}.tcl"
 
 if {$cfg(load_apps) eq 1} {
 
@@ -95,8 +95,8 @@ if {$cfg(load_apps) eq 1} {
         lassign $entry i j src_dir krnl
 
         set krnl_src   "${CMAKE_SOURCE_DIR}/$src_dir/spinal/$krnl"
-        set krnl_build "$build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/$krnl\_spinal"
-        set krnl_dst   "$build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/spinal/"
+        set krnl_build "$build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/$krnl\_spinal"
+        set krnl_dst   "$build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/spinal/"
 
         file mkdir $krnl_build $krnl_dst
 

@@ -35,13 +35,8 @@ if {[catch {
 unset ::env(PYTHONPATH)
 unset ::env(PYTHONHOME)
 
-source "${CMAKE_BINARY_DIR}/base.tcl"
-
-# PCIe bifurcation: this script runs once per shell, with the shell index (0 or 1) as argument;
-# the second shell has its own project and netlist, and owns HBM stack 1 (cr_hbm.tcl)
-if {$cfg(pcie_bifurcated) eq 1} {
-    set cfg(shell_idx) [lindex $argv 0]
-}
+# PCIe bifurcation: the second shell's copy of this script (suffix _1) reads its configuration from base_1.tcl
+source "${CMAKE_BINARY_DIR}/base${SHELL_SFX}.tcl"
 
 ########################################################################################################
 # CREATE PROJECT
@@ -50,10 +45,7 @@ puts "[color $clr_flow "** Creating shell project ..."]"
 puts "[color $clr_flow "**"]"
 
 # Create project
-set proj_dir "$build_dir/$project\_shell"
-if {$cfg(shell_idx) eq 1} {
-    set proj_dir "$build_dir/$project\_shell_1"
-}
+set proj_dir "$build_dir/$project\_shell$shell_sfx"
 create_project $project $proj_dir -part $part -force
 set proj [current_project]
 set_property IP_REPO_PATHS $lib_dir [current_fileset]
@@ -87,7 +79,7 @@ file mkdir "$proj_dir/xdc"
 
 # Call write HDL scripts
 proc call_write_hdl {r_path op c_cnfg c_reg} {
-    set output [exec /usr/bin/python3 "$r_path/write_hdl.py" $op $c_cnfg $c_reg]
+    set output [exec /usr/bin/python3 "$r_path/write_hdl${SHELL_SFX}.py" $op $c_cnfg $c_reg]
     puts $output
 }
 if {$cfg(shell_idx) eq 1} {

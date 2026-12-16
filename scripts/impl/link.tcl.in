@@ -80,8 +80,8 @@ add_files "$dcp_dir/shell/shell_synthed.dcp"
 set_property SCOPED_TO_CELLS {inst_shell} [get_files "$dcp_dir/shell/shell_synthed.dcp"]
 if {$cfg(pcie_bifurcated) eq 1} {
     # The second shell has its own netlist (it owns HBM stack 1)
-    add_files "$dcp_dir/shell/shell_1_synthed.dcp"
-    set_property SCOPED_TO_CELLS {inst_shell_1} [get_files "$dcp_dir/shell/shell_1_synthed.dcp"]
+    add_files "$dcp_dir/shell/shell_synthed_1.dcp"
+    set_property SCOPED_TO_CELLS {inst_shell_1} [get_files "$dcp_dir/shell/shell_synthed_1.dcp"]
 }
 
 # User
@@ -89,10 +89,11 @@ for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
     add_files "$dcp_dir/config_0/user_synthed_c0_$j.dcp"
     set cmd "set_property SCOPED_TO_CELLS {inst_shell/inst_dynamic/inst_user_wrapper_$j} \[get_files \"$dcp_dir/config_0/user_synthed_c0_$j.dcp\"]"
     eval $cmd
-    if {$cfg(pcie_bifurcated) eq 1} {
-        # The user logic is the same in both shells (overrides the scope above)
-        set_property SCOPED_TO_CELLS "inst_shell/inst_dynamic/inst_user_wrapper_$j inst_shell_1/inst_dynamic/inst_user_wrapper_$j" [get_files "$dcp_dir/config_0/user_synthed_c0_$j.dcp"]
-    }
+}
+# PCIe bifurcation: the second shell's user logic, from its own netlists; n_reg_1 is 0 without bifurcation
+for {set j 0}  {$j < $cfg(n_reg_1)} {incr j} {
+    add_files "$dcp_dir/config_0/user_synthed_c0_$j\_1.dcp"
+    set_property SCOPED_TO_CELLS "inst_shell_1/inst_dynamic/inst_user_wrapper_$j" [get_files "$dcp_dir/config_0/user_synthed_c0_$j\_1.dcp"]
 }
 
 # Link
