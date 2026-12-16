@@ -163,7 +163,7 @@ Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_dev
 
 ## 9. PCIe bifurcation (V80)
 
-`PCIE_BIFURCATED=1` (V80, `PCIE_GEN=5`, static flow only; validation in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)) splits the x16 slot into two Gen5x8 links. **The host BIOS must set the slot to x8x8 bifurcation** for the second link to come up. Each link is a separate PCIe function, so the driver probes two devices (`coyote_fpga_<n>`, numbered in probe order). **Use one function at a time:** both devices share the driver's module-wide tables ([known_issues.md](../known_issues.md) DRV-11, DRV-15); concurrent use needs per-device driver tables.
+`PCIE_BIFURCATED=1` (V80, `PCIE_GEN=5`, static flow only; validation in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)) splits the x16 slot into two Gen5x8 links. **The host BIOS must set the slot to x8x8 bifurcation** for the second link to come up. Each link is a separate PCIe function, so the driver probes two devices (`coyote_fpga_<n>`, numbered in probe order). Both functions can be used at the same time: the driver keeps its tables per device.
 
 | | QDMA 0 (CPM PCIE1, `dma1_*`) | QDMA 1 (CPM PCIE0, `dma0_*`) |
 |---|---|---|
