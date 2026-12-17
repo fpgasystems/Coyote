@@ -90,11 +90,13 @@ void restart_mmu(struct vfpga_dev *device, bool write, int32_t ctid);
  * @param n_pages number of consecutive pages to be invalidated
  * @param hpid host process ID
  * @param last is this the last page of the buffer to be invalidated (equivalent to a tlast in an AXI stream)
+ * @return 0 on success, -ETIMEDOUT if the invalidation queue stayed full (nothing is written)
  */
-void invalidate_tlb_entry(struct vfpga_dev *device, uint64_t vaddr, uint32_t n_pages, int32_t hpid, bool last);
+int invalidate_tlb_entry(struct vfpga_dev *device, uint64_t vaddr, uint32_t n_pages, int32_t hpid, bool last);
 
 /**
  * @brief Locks or unlocks the TLB, potentially prevent new entries (if locked)
+ * Nothing is written (with a warning) if the invalidation queue stays full
  *
  * @param device vFPGA char device
  */

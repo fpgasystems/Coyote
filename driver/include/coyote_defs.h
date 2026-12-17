@@ -310,6 +310,9 @@ extern bool en_hmm;
 #define FPGA_CNFG_CTRL_IRQ_INVLDT_LAST 0x0030
 #define FPGA_CNFG_CTRL_IRQ_LOCK 0x0050
 
+// isr_meta_2 bit (STAT_READY_OFFS in cnfg_slave*): the invalidation queues can accept an INVLDT/LOCK
+#define FPGA_CNFG_ISR_INVLDT_READY 0x0001
+
 // Interrupt vectors and constants
 #define FPGA_RECONFIG_IRQ_VECTOR 15
 #define FPGA_RECONFIG_IRQ_MASK 0x8000
