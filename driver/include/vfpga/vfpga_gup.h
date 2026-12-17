@@ -161,27 +161,29 @@ void migrate_to_host(struct vfpga_dev *device, struct user_pages *user_pg);
 /**
  * @brief Trigger off-load operation; moving pages from host to card & updating mappings
  *
- * Allocates the card memory of lazily allocated buffers that were never on the card before.
+ * Every buffer overlapping the range is off-loaded as a whole. Allocates the card memory of lazily
+ * allocated buffers that were never on the card before.
  *
  * @param device vFPGA char device
- * @param vaddr Starting virtual address of the buffer to be offloaded
- * @param len Length, in bytes, of the buffer to be offloaded
+ * @param vaddr Starting virtual address of the range to be offloaded
+ * @param len Length, in bytes, of the range to be offloaded
  * @param ctid Coyote thread ID
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, negative error code on failure (-EINVAL if no buffer overlaps the range)
  */
 int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int32_t ctid);
 
 /**
  * @brief Trigger sync operation; moving pages from card to host & updating mappings
  *
- * Buffers that do not currently reside on the card (e.g., lazily allocated buffers that were never
- * off-loaded or buffers that were already migrated back to the host) are skipped.
+ * Every buffer overlapping the range is synced as a whole. Buffers that do not currently reside on the
+ * card (e.g., lazily allocated buffers that were never off-loaded or buffers that were already migrated
+ * back to the host) are skipped.
  *
  * @param device vFPGA char device
- * @param vaddr Starting virtual address of the buffer to be synced
- * @param len Length, in bytes, of the buffer to be synced
+ * @param vaddr Starting virtual address of the range to be synced
+ * @param len Length, in bytes, of the range to be synced
  * @param ctid Coyote thread ID
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, negative error code on failure (-EINVAL if no buffer overlaps the range)
  */
 int sync_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int32_t ctid);
 
