@@ -96,8 +96,8 @@ always_ff @(posedge aclk) begin
 		rr_reg <= 0;
 	end else begin
         if(valid_src & ready_src) begin 
-            rr_reg <= rr_reg + 1;
-            if(rr_reg >= N_SPLIT_CHAN-1)
+            rr_reg <= vfid + 1;
+            if(vfid >= N_SPLIT_CHAN-1)
                 rr_reg <= 0;
         end
 	end
