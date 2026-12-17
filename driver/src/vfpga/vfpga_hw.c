@@ -63,17 +63,35 @@ void restart_mmu(struct vfpga_dev *device, bool write, int32_t ctid) {
     device->cnfg_regs->isr_ctrl = write ? FPGA_CNFG_CTRL_IRQ_PF_WR_SUCCESS : FPGA_CNFG_CTRL_IRQ_PF_RD_SUCCESS;
 }
 
-void invalidate_tlb_entry(struct vfpga_dev *device, uint64_t vaddr, uint32_t n_pages, int32_t hpid, bool last) {
+// INVLDT/LOCK writes are one-cycle pulses into a 4-deep queue (cnfg_slave*), dropped when it is full
+static int wait_invldt_ready(struct vfpga_dev *device) {
+    unsigned long deadline = jiffies + msecs_to_jiffies(CYT_POLL_TIMEOUT_MS);
+    while (!(device->cnfg_regs->isr_meta_2 & FPGA_CNFG_ISR_INVLDT_READY)) {
+        if (time_after(jiffies, deadline)) {
+            pr_warn("vFPGA %d TLB invalidation queue stayed full for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
+            return -ETIMEDOUT;
+        }
+        usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
+    }
+    return 0;
+}
+
+int invalidate_tlb_entry(struct vfpga_dev *device, uint64_t vaddr, uint32_t n_pages, int32_t hpid, bool last) {
     // Set the hardware registers related to invalidation; the last one triggers the actual invalidation
     BUG_ON(!device);
+    if (wait_invldt_ready(device))
+        return -ETIMEDOUT;
     device->cnfg_regs->isr_pid = (uint64_t) hpid << 32;
     device->cnfg_regs->isr_vaddr = vaddr << PAGE_SHIFT;
     device->cnfg_regs->isr_len = ((uint64_t) n_pages) << PAGE_SHIFT;
     device->cnfg_regs->isr_ctrl = last ? FPGA_CNFG_CTRL_IRQ_INVLDT_LAST : FPGA_CNFG_CTRL_IRQ_INVLDT;
+    return 0;
 }
 
 void change_tlb_lock(struct vfpga_dev *device) {
     BUG_ON(!device);
+    if (wait_invldt_ready(device))
+        return;
     device->cnfg_regs->isr_ctrl = FPGA_CNFG_CTRL_IRQ_LOCK;
 }
 
