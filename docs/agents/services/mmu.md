@@ -76,7 +76,7 @@ Stored entry (`TLB_DATA_BITS`=104-bit RAM word; fields LSB-first, see `tlb_contr
 [TAG_BITS | PID_BITS=6 | STRM_BITS=2 | V=1 | PHY_BITS | HPID_BITS=32]
   tag        ctid        stream(0=card,1=host)  valid   phys page nr   host pid
 ```
-Hit = `tag == && pid(ctid) == && valid && (strm ==  only if EN_STRM && EN_MEM)`. A stream mismatch is therefore a **miss** -> the driver migrates the data. `hpid` is not compared on lookup; it is used for removal/invalidate matching.
+Hit = `tag == && pid(ctid) == && valid && (strm ==  only if EN_MEM)`. A stream mismatch is therefore a **miss** -> the driver migrates the data; this also holds without `EN_STRM`, where `getMem`/`userMap` still create host entries. `hpid` is not compared on lookup; it is used for removal/invalidate matching.
 
 Controller write command (128b = `{reg1, reg0}` from `tlb_slave_axil`; AXI4-L offsets +0x0 / +0x8 in each TLB window; **the write to reg1 triggers the push**, so write reg0 first):
 
