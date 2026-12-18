@@ -771,44 +771,49 @@ void migrate_to_host(struct vfpga_dev *device, struct user_pages *user_pg) {
 }
 
 int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int32_t ctid) {
-    int ret_val = 1;
+    int ret_val = -EINVAL;
 
     BUG_ON(!device);
     struct bus_driver_data *bd_data = device->bd_data;
     BUG_ON(!bd_data);
 
+    if (!len)
+        return ret_val;
+
     // Metadata
     pid_t hpid = device->pid_array[ctid];
-    uint64_t vaddr_tmp = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+    uint64_t vaddr_first = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
     uint64_t vaddr_last = ((vaddr + len - 1) & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
 
+    // Buffers are hashed by their first page, so the whole map is searched for the buffers that overlap the range
+    int bkt;
     struct user_pages *tmp_entry;
-    while (vaddr_tmp <= vaddr_last) {
-        hash_for_each_possible(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, entry, vaddr_tmp) {
-            if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
-                struct pf_aligned_desc pf_desc;
-                pf_desc.vaddr = tmp_entry->vaddr;
-                pf_desc.n_pages = tmp_entry->n_pages;
-                pf_desc.ctid = ctid;
-                pf_desc.hugepages = tmp_entry->huge;
+    hash_for_each(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_entry, entry) {
+        if(tmp_entry->vaddr <= vaddr_last && vaddr_first < tmp_entry->vaddr + tmp_entry->n_pages) {
+            struct pf_aligned_desc pf_desc;
+            pf_desc.vaddr = tmp_entry->vaddr;
+            pf_desc.n_pages = tmp_entry->n_pages;
+            pf_desc.ctid = ctid;
+            pf_desc.hugepages = tmp_entry->huge;
 
+            // Only pages that currently reside on the host are off-loaded; copying a buffer
+            // that is already on the card would overwrite its card data with the stale host copy
+            if (tmp_entry->host == HOST_ACCESS) {
                 ret_val = alloc_user_card_pages(device, tmp_entry);
                 if (ret_val) {
-                    pr_warn("card memory could not be allocated for off-load, vaddr %llx, ctid %d\n", vaddr_tmp, ctid);
+                    pr_warn("card memory could not be allocated for off-load, vaddr %llx, ctid %d\n", tmp_entry->vaddr, ctid);
                     return ret_val;
                 }
 
-                dbg_info("user triggered migration to card, vaddr %llx, ctid %d, last %llx\n", vaddr_tmp, ctid, vaddr_last);
+                dbg_info("user triggered migration to card, vaddr %llx, ctid %d, last %llx\n", tmp_entry->vaddr, ctid, vaddr_last);
                 if (tlb_unmap_gup(device, tmp_entry, hpid)) {
                     return -ETIMEDOUT;
                 }
                 tmp_entry->host = CARD_ACCESS;
                 migrate_to_card(device, tmp_entry);
                 tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
-                ret_val = 0;
-
-                vaddr_tmp += tmp_entry->n_pages;
             }
+            ret_val = 0;
         }
     }
 
@@ -817,44 +822,44 @@ int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, i
 
 // TODO: BR - We could handle return values better in the future; same applies to off-load
 int sync_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int32_t ctid) {
-    int ret_val = 1;
+    int ret_val = -EINVAL;
     
     BUG_ON(!device);
     struct bus_driver_data *bd_data = device->bd_data;
     BUG_ON(!bd_data);
 
+    if (!len)
+        return ret_val;
+
     // Metadata
     pid_t hpid = device->pid_array[ctid];
-    uint64_t vaddr_tmp = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+    uint64_t vaddr_first = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
     uint64_t vaddr_last = ((vaddr + len - 1) & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
 
-    // Iterate, until all the pages have been synced
+    // Buffers are hashed by their first page, so the whole map is searched for the buffers that overlap the range
+    int bkt;
     struct user_pages *tmp_entry;
-    while (vaddr_tmp <= vaddr_last) {
-        hash_for_each_possible(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, entry, vaddr_tmp) {
-            if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
-                struct pf_aligned_desc pf_desc;
-                pf_desc.vaddr = tmp_entry->vaddr;
-                pf_desc.n_pages = tmp_entry->n_pages;
-                pf_desc.ctid = ctid;
-                pf_desc.hugepages = tmp_entry->huge;
-                
-                // Only pages that currently reside on the card are synced. Pages that were migrated back
-                // to the host keep their (stale) card memory, and lazily allocated pages that were never
-                // off-loaded have no card memory at all
-                if (tmp_entry->host == CARD_ACCESS) {
-                    dbg_info("user triggered migration to host, vaddr %llx, ctid %d, last %llx\n", vaddr_tmp, ctid, vaddr_last);
-                    if (tlb_unmap_gup(device, tmp_entry, hpid)) {
-                        return -ETIMEDOUT;
-                    }
-                    tmp_entry->host = HOST_ACCESS;
-                    migrate_to_host(device, tmp_entry);
-                    tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
-                }
-                ret_val = 0;
+    hash_for_each(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_entry, entry) {
+        if(tmp_entry->vaddr <= vaddr_last && vaddr_first < tmp_entry->vaddr + tmp_entry->n_pages) {
+            struct pf_aligned_desc pf_desc;
+            pf_desc.vaddr = tmp_entry->vaddr;
+            pf_desc.n_pages = tmp_entry->n_pages;
+            pf_desc.ctid = ctid;
+            pf_desc.hugepages = tmp_entry->huge;
 
-                vaddr_tmp += tmp_entry->n_pages;
+            // Only pages that currently reside on the card are synced. Pages that were migrated back
+            // to the host keep their (stale) card memory, and lazily allocated pages that were never
+            // off-loaded have no card memory at all
+            if (tmp_entry->host == CARD_ACCESS) {
+                dbg_info("user triggered migration to host, vaddr %llx, ctid %d, last %llx\n", tmp_entry->vaddr, ctid, vaddr_last);
+                if (tlb_unmap_gup(device, tmp_entry, hpid)) {
+                    return -ETIMEDOUT;
+                }
+                tmp_entry->host = HOST_ACCESS;
+                migrate_to_host(device, tmp_entry);
+                tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
             }
+            ret_val = 0;
         }
     }
 
