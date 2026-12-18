@@ -70,9 +70,9 @@ always_ff @(posedge aclk) begin
 	if(aresetn == 1'b0) begin
 		rr_reg <= 0;
 	end else begin
-        if(valid_src & ready_src) begin 
-            rr_reg <= rr_reg + 1;
-            if(rr_reg >= N_ID-1)
+        if(tvalid_src & tready_src) begin
+            rr_reg <= id + 1;
+            if(id >= N_ID-1)
                 rr_reg <= 0;
         end
 	end
