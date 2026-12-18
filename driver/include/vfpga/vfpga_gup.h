@@ -162,7 +162,7 @@ void migrate_to_host(struct vfpga_dev *device, struct user_pages *user_pg);
  * @brief Trigger off-load operation; moving pages from host to card & updating mappings
  *
  * Every buffer overlapping the range is off-loaded as a whole. Allocates the card memory of lazily
- * allocated buffers that were never on the card before.
+ * allocated buffers that were never on the card before. Buffers that already reside on the card are skipped.
  *
  * @param device vFPGA char device
  * @param vaddr Starting virtual address of the range to be offloaded

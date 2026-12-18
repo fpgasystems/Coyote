@@ -796,19 +796,23 @@ int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, i
             pf_desc.ctid = ctid;
             pf_desc.hugepages = tmp_entry->huge;
 
-            ret_val = alloc_user_card_pages(device, tmp_entry);
-            if (ret_val) {
-                pr_warn("card memory could not be allocated for off-load, vaddr %llx, ctid %d\n", tmp_entry->vaddr, ctid);
-                return ret_val;
-            }
+            // Only pages that currently reside on the host are off-loaded; copying a buffer
+            // that is already on the card would overwrite its card data with the stale host copy
+            if (tmp_entry->host == HOST_ACCESS) {
+                ret_val = alloc_user_card_pages(device, tmp_entry);
+                if (ret_val) {
+                    pr_warn("card memory could not be allocated for off-load, vaddr %llx, ctid %d\n", tmp_entry->vaddr, ctid);
+                    return ret_val;
+                }
 
-            dbg_info("user triggered migration to card, vaddr %llx, ctid %d, last %llx\n", tmp_entry->vaddr, ctid, vaddr_last);
-            if (tlb_unmap_gup(device, tmp_entry, hpid)) {
-                return -ETIMEDOUT;
+                dbg_info("user triggered migration to card, vaddr %llx, ctid %d, last %llx\n", tmp_entry->vaddr, ctid, vaddr_last);
+                if (tlb_unmap_gup(device, tmp_entry, hpid)) {
+                    return -ETIMEDOUT;
+                }
+                tmp_entry->host = CARD_ACCESS;
+                migrate_to_card(device, tmp_entry);
+                tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
             }
-            tmp_entry->host = CARD_ACCESS;
-            migrate_to_card(device, tmp_entry);
-            tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
             ret_val = 0;
         }
     }
