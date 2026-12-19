@@ -78,7 +78,7 @@ All expose the same module name `cdma` and ports (`aclk, aresetn, dmaIntf.s rd_C
 
 | Variant | Used? | Notes |
 |---|---|---|
-| `cdma_u` | **Yes** - `add_files .../cdma/cdma_u` in [cr_shell.tcl.in](../../../scripts/cr_prjcts/cr_shell.tcl.in) (only if `en_card`) | Unaligned (byte-granular start/len) read/write engines (`axi_dma_rd.sv`, `axi_dma_wr.sv`, AXI-DMA style), `BURST_LEN=64`, request queue + CTL sequencing queue of depth `N_OUTSTANDING`; `last` tracking so `rd_CDMA.rsp.done` fires only on the request's final fragment. Higher resource cost. |
+| `cdma_u` | **Yes** - `add_files .../cdma/cdma_u` in [cr_shell.tcl.in](../../../scripts/cr_prjcts/cr_shell.tcl.in) (only if `en_card`) | Unaligned (byte-granular start/len) read/write engines (`axi_dma_rd.sv`, `axi_dma_wr.sv`, AXI-DMA style), `BURST_LEN=64` (each descriptor is split into bursts of at most 64 beats that do not cross 4 KiB), request queue + CTL sequencing queue of depth `N_OUTSTANDING`; `last` tracking so `rd_CDMA.rsp.done` fires only on the request's final fragment. Higher resource cost. |
 | `cdma_a` | No | Aligned engines + `krnl_counter.sv`; lower resources, requires aligned transfers. |
 | `cdma_x` | No (and not buildable as-is) | Wraps the Xilinx AXI DataMover IP `cdma_datamover`, which no script instantiates. |
 
