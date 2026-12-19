@@ -10,7 +10,7 @@
 |---|---|
 | [mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv) | Top: N_REGIONS x `mmu_region_top`, host/card arbiters, `cnfg_slave` per region, ISR (offload/sync) arbiters |
 | [mmu_region_top.sv](../../../hw/hdl/mmu/mmu_region_top.sv) | Per-vFPGA: sTLB + lTLB, 2 FSMs (rd, wr), RD/WR mutex, DMA req queues, (optional) credits |
-| [tlb_fsm.sv](../../../hw/hdl/mmu/tlb_fsm.sv) | Request FSM (`RDWR` param): lookup, page split, DMA issue, page-fault IRQ + request cache, invalidation drain |
+| [tlb_fsm.sv](../../../hw/hdl/mmu/tlb_fsm.sv) | Request FSM (`RDWR` param): lookup, translation reuse, page split, DMA issue, page-fault IRQ + request cache, invalidation drain |
 | [tlb_controller.sv](../../../hw/hdl/mmu/tlb_controller.sv) | One set-associative TLB (BRAM): lookup, insert/remove, NRU eviction |
 | [tlb_slave_axil.sv](../../../hw/hdl/mmu/tlb_slave_axil.sv) | AXI4-Lite slave (2x64b regs) that pushes a 128b TLB command to `tlb_controller` |
 | [mmu_arbiter.sv](../../../hw/hdl/mmu/mmu_arbiter.sv) | RR over vFPGAs for host DMA reqs; emits mux sequence (`mux_host_t`) + completion routing |
@@ -94,12 +94,13 @@ Controller FSM (`ST_IDLE->WAIT_1->WAIT_2->COMP`, ~4 cycles after the 128b FIFO):
 - **NRU**: `ref_r` set on any hit, `ref_m` set on write hit (`wr_ext`); every `TLB_TMR_REF_CLR`=100000 cycles a sweep clears `ref_r` of all `2^ORDER` sets (one set per cycle) and restarts. On a hit all ways' ref/mod write-enables are asserted, so non-hit ways at the same address get written with 0/stale data (eviction hints are noisy). (The `EN_NRU` macro guards dead code that references undeclared signals (`addr_C`, `hit_idx_C`, ...): the NRU eviction logic is always built, and setting `EN_NRU=1` would likely break compilation.)
 - Lookup latency: 2 cycles BRAM + registered compare; `tlb_fsm` waits `ST_WAIT_1/2` then `ST_CHECK`.
 
-`mmu_region_top` shares one lookup port per TLB between rd and wr FSMs through a 2-bit `mutex` (`[0]`=free, `[1]`=owner is wr). An FSM takes it at `ST_MUTEX` (`lock`), releases it (`unlock_C`) right after `ST_CHECK` hit or when it leaves `ST_MISS_SEND`; DMA issue then proceeds without holding it.
+`mmu_region_top` shares one lookup port per TLB between rd and wr FSMs through a 2-bit `mutex` (`[0]`=free, `[1]`=owner is wr). An FSM requests it in `ST_IDLE` and `ST_MUTEX` (`lock`), releases it (`unlock_C`) right after `ST_CHECK` hit, on a translation reuse in `ST_MUTEX`, or when it leaves `ST_MISS_SEND`; DMA issue then proceeds without holding it. Each `tlb_controller` pulses `upd` when it applies an insert or remove (`ST_COMP`); `mmu_region_top` ORs both into `tlb_upd` for both FSMs.
 
 ### Request FSM (`tlb_fsm`, one per direction)
 
-Happy path per page chunk: `ST_IDLE -> ST_MUTEX -> ST_WAIT_1 -> ST_WAIT_2 -> ST_CHECK -> ST_HIT_{LARGE|SMALL} -> ST_CALC_{LARGE|SMALL} -> ST_{HOST|CARD}_SEND -> (len left ? ST_MUTEX : ST_IDLE)`.
-- `ST_CHECK` repeats the lookup (`ST_MUTEX`) if a TLB entry was written since it started (`lup_ok_C`, from the `upd` pulses of both `tlb_controller`s), because `ST_HIT_*` takes `TLB.data` from the next read and would otherwise use a removed or replaced entry.
+Happy path per page chunk: `ST_IDLE -> ST_MUTEX -> ST_WAIT_1 -> ST_WAIT_2 -> ST_CHECK -> ST_HIT_{LARGE|SMALL} -> ST_CALC_{LARGE|SMALL} -> ST_{HOST|CARD}_SEND -> (len left ? ST_MUTEX : ST_IDLE)` (8 cycles per chunk, so one FSM issues at most one 4 KiB request every 8 cycles: 128 GB/s at 250 MHz).
+- **Translation reuse** (reuse path `ST_IDLE -> ST_MUTEX -> ST_CALC_* -> ST_*_SEND`, 4 cycles): the FSM keeps the last translation of each stream in `rc_ram` (distributed RAM, one entry per `{strm[0], dest}`, valid bits `rc_val`). Entry = `{huge, pid, strm, vpn, phy}`. `ST_IDLE` reads the entry of the incoming request into `rc_C`; `ST_MUTEX` skips the lookup if `rc_hit` (valid, same `pid`, same `strm`, same 2 MiB or 4 KiB page) and releases the mutex if `ST_IDLE` obtained it. Entries are written in `ST_HIT_*` after a lookup and cleared on every TLB insert/remove (`tlb_upd`) and invalidation (`s_invldt.valid`) and on reset; a lookup that saw a TLB update (`lup_ok_C` low) does not fill. It matters for 2 MiB pages, where consecutive PMTU-sized requests of a stream stay in one page; 4 KiB pages still need one lookup per page. A request crossing a page boundary is split as before, its next chunk misses and looks up.
+- `ST_CHECK` repeats the lookup (`ST_MUTEX`) if a TLB entry was written since it started (`lup_ok_C`), because `ST_HIT_*` takes `TLB.data` from the next read and would otherwise use a removed or replaced entry.
 - `ST_CALC_*`: `paddr = {phys_page, vaddr[PG_BITS-1:0]}`; `plen = min(len, page_size - offset)`; `vaddr += plen`. A long request therefore re-enters `ST_MUTEX` once per page: huge pages materially cut per-request overhead.
 - Routing: `strm == STRM_HOST` -> `m_HDMA`; else -> `m_DDMA[dest % N_VIRT_CARD_AXI]` (ccurr_dest). Without EN_VIRT_CARD_MEM every request is forced to host; without EN_HOST_MEM forced to card.
 - `dma_req_t.last = (len==0) && req.last`. Each issued request records `{len_C, vaddr_C}` (zero-extended; the `hpid` field is never written, so it is 0) into a circular in-flight RAM (`inst_host_ssn` / `inst_card_ssn`). The record is captured in `ST_*_SEND` *after* `ST_CALC_*` advanced `vaddr_C/len_C`, i.e. it holds the **next chunk's start and remaining length**, not the chunk just sent and an ack token (pid/dest/strm/host/last) into `queue_stream` (depth `N_TLB_ACTV`=16). When the DMA returns `rsp.done`, the ack token produces a completion (`ack_t`, opcode `LOCAL_READ/WRITE`) to `cnfg_slave` (-> `cq`) only if `last`.
@@ -313,6 +314,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 
 ## Gotchas / invariants
 
+- **Translation reuse relies on `tlb_upd`.** Any TLB change must go through `tlb_controller` (`ST_COMP`); a reused translation is valid only until the next TLB insert or remove of either TLB in the region. Reuse hits skip the TLB lookup, so they do not set the NRU reference bit unless `ST_IDLE` obtained the mutex.
 - **TLB write ordering.** Write sTLB/lTLB entries *before* `restart_mmu`; entry insertion goes through an AXI-S FIFO + 4-cycle FSM and only MMIO ordering/latency keeps the retry lookup behind it.
 - **reg1 write triggers the TLB command**; always write reg0 then reg1 (`create_tlb_mapping` does).
 - **Removal ignores ctid/stream:** `valid=0` clears every way whose `tag` and `hpid` match. Two ctids of the same process with the same VA share removal.

@@ -108,6 +108,9 @@ localparam integer RTRN_MISS = 2;
 
 localparam integer ACK_BUFFER_SIZE = 2 + STRM_BITS + DEST_BITS + PID_BITS;
 
+localparam integer RC_DEST_BITS = clog2s(N_VIRT_CARD_AXI > N_HOST_AXI ? N_VIRT_CARD_AXI : N_HOST_AXI);
+localparam integer N_RC = 2 << RC_DEST_BITS;
+
 // -- FSM ---------------------------------------------------------------------------------------------------
 typedef enum logic[4:0] {ST_IDLE, ST_LOCKED,
                          ST_MUTEX, ST_WAIT_1, ST_WAIT_2, ST_CHECK,
@@ -236,7 +239,25 @@ metaIntf #(.STYPE(ack_t)) card_done_q [N_VIRT_CARD_AXI] (.*);
 logic [VADDR_BITS-1:0] vaddr_delta_L_N, vaddr_delta_L_C;
 logic [VADDR_BITS-1:0] vaddr_delta_S_N, vaddr_delta_S_C;
 
+// Translation reuse: last translation of each stream {host, dest}, cleared on any TLB update or invalidation
+typedef struct packed {
+    logic huge;
+    logic [PID_BITS-1:0] pid;
+    logic [STRM_BITS-1:0] strm;
+    logic [VADDR_BITS-PG_S_BITS-1:0] vpn;
+    logic [PHY_S_BITS-1:0] phy; // right-aligned, PHY_L_BITS for huge pages
+} rc_t;
+
+(* ram_style = "distributed" *) logic [$bits(rc_t)-1:0] rc_ram [N_RC];
+logic [N_RC-1:0] rc_val;
+logic [$clog2(N_RC)-1:0] rc_rd_idx, rc_wr_idx;
+logic rc_we;
+rc_t rc_wr_data;
+rc_t rc_C, rc_N;
+logic rc_val_C, rc_val_N;
+logic rc_hit;
 logic lup_ok_C, lup_ok_N; // no TLB update since the lookup started
+logic flush;
 
 // -- I/O ---------------------------------------------------------------------------------------------------
 `ifdef EN_HOST_MEM
@@ -298,6 +319,9 @@ always_ff @(posedge aclk) begin: PROC_REG
         // Intermediate results
         vaddr_delta_L_C <= 'X;
         vaddr_delta_S_C <= 'X;
+        // Reuse
+        rc_C <= 'X;
+        rc_val_C <= 1'b0;
         lup_ok_C <= 1'b0;
 
     `ifdef EN_HOST_MEM
@@ -348,6 +372,9 @@ always_ff @(posedge aclk) begin: PROC_REG
         // Intermediate results
         vaddr_delta_L_C <= vaddr_delta_L_N;
         vaddr_delta_S_C <= vaddr_delta_S_N;
+        // Reuse
+        rc_C <= rc_N;
+        rc_val_C <= rc_val_N;
         lup_ok_C <= lup_ok_N;
 
     `ifdef EN_HOST_MEM
@@ -513,9 +540,12 @@ always_comb begin: NSL
         // Request states
         //
 		
-        // Obtain mutex
+        // Obtain mutex, or reuse the last translation of this stream
         ST_MUTEX:
-			state_N = ((mutex[1] == RDWR) && (mutex[0] == 1'b0)) ? ST_WAIT_1 : ST_MUTEX;
+            if(rc_hit)
+                state_N = rc_C.huge ? ST_CALC_LARGE : ST_CALC_SMALL;
+            else
+			    state_N = ((mutex[1] == RDWR) && (mutex[0] == 1'b0)) ? ST_WAIT_1 : ST_MUTEX;
 
 		// Wait on BRAM (out reg) - only with high freq. clk
 		ST_WAIT_1:
@@ -774,6 +804,19 @@ always_comb begin: DP
     // Intermediate results
     vaddr_delta_L_N = vaddr_delta_L_C;
     vaddr_delta_S_N = vaddr_delta_S_C;
+
+    // Reuse
+    rc_rd_idx = cch_buff_src.valid ? {cch_buff_src.data.strm[0], cch_buff_src.data.dest[RC_DEST_BITS-1:0]} :
+                                     {s_req.data.strm[0], s_req.data.dest[RC_DEST_BITS-1:0]};
+    rc_wr_idx = {strm_C[0], dest_C[RC_DEST_BITS-1:0]};
+    rc_we = 1'b0;
+    rc_wr_data.pid = pid_C;
+    rc_wr_data.strm = strm_C;
+    rc_wr_data.vpn = vaddr_C[VADDR_BITS-1:PG_S_BITS];
+    rc_wr_data.huge = 1'b0;
+    rc_wr_data.phy = sTlb.data[PHY_S_OFFS+:PHY_S_BITS];
+    rc_N = rc_C;
+    rc_val_N = rc_val_C && !flush;
     lup_ok_N = lup_ok_C && !tlb_upd;
 
 	unique case(state_C)
@@ -783,6 +826,9 @@ always_comb begin: DP
         //
 
 		ST_IDLE: begin
+            rc_N = rc_ram[rc_rd_idx];
+            rc_val_N = rc_val[rc_rd_idx] && !flush;
+
             if(s_invldt.valid) begin
                 s_invldt.ready = 1'b1;
 
@@ -950,8 +996,20 @@ always_comb begin: DP
         //
 
 		ST_MUTEX: begin 
-			lock = 1'b1;
-            lup_ok_N = !tlb_upd;
+            // Translation for a reuse hit (ST_HIT_* overwrites it after a lookup)
+            data_l_N[PHY_L_OFFS+:PHY_L_BITS] = rc_C.phy[PHY_L_BITS-1:0];
+            data_s_N[PHY_S_OFFS+:PHY_S_BITS] = rc_C.phy;
+            vaddr_delta_L_N = PG_L_SIZE - vaddr_C[PG_L_BITS-1:0];
+            vaddr_delta_S_N = PG_S_SIZE - vaddr_C[PG_S_BITS-1:0];
+
+            if(rc_hit) begin
+                // Release the mutex if ST_IDLE obtained it
+                unlock_N = (mutex[1] == RDWR) && (mutex[0] == 1'b0);
+            end
+            else begin
+			    lock = 1'b1;
+                lup_ok_N = !tlb_upd;
+            end
         end
 
 		ST_CHECK: begin
@@ -972,12 +1030,16 @@ always_comb begin: DP
 
 		ST_HIT_LARGE: begin
 			data_l_N = lTlb.data;
-            vaddr_delta_L_N = PG_L_SIZE - vaddr_C[PG_L_BITS-1:0];
+
+            rc_we = 1'b1;
+            rc_wr_data.huge = 1'b1;
+            rc_wr_data.phy = lTlb.data[PHY_L_OFFS+:PHY_L_BITS];
 		end
 
 		ST_HIT_SMALL: begin
             data_s_N = sTlb.data;
-            vaddr_delta_S_N = PG_S_SIZE - vaddr_C[PG_S_BITS-1:0];
+
+            rc_we = 1'b1;
 		end
 
 		ST_CALC_LARGE: begin
@@ -1123,6 +1185,24 @@ always_comb begin: DP
         default: ;
 
 	endcase // state_C
+end
+
+// Translation reuse
+assign flush = tlb_upd || s_invldt.valid;
+
+assign rc_hit = rc_val_C && (rc_C.pid == pid_C) && (rc_C.strm == strm_C) &&
+                (rc_C.vpn[VADDR_BITS-PG_S_BITS-1:PG_L_BITS-PG_S_BITS] == vaddr_C[VADDR_BITS-1:PG_L_BITS]) &&
+                (rc_C.huge || (rc_C.vpn[PG_L_BITS-PG_S_BITS-1:0] == vaddr_C[PG_L_BITS-1:PG_S_BITS]));
+
+always_ff @(posedge aclk) begin
+    if(rc_we) rc_ram[rc_wr_idx] <= rc_wr_data;
+end
+
+always_ff @(posedge aclk) begin
+    if(aresetn == 1'b0 || flush)
+        rc_val <= 0;
+    else if(rc_we)
+        rc_val[rc_wr_idx] <= lup_ok_C;
 end
 
 // Cache buff.
