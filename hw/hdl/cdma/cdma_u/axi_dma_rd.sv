@@ -160,7 +160,7 @@ logic m_axi_rready_reg = 1'b0, m_axi_rready_next;
 
 logic [AXI_DATA_WIDTH-1:0] save_axi_rdata_reg = {AXI_DATA_WIDTH{1'b0}};
 
-logic [AXI_DATA_WIDTH-1:0] shift_axi_rdata = {m_axi_rdata, save_axi_rdata_reg} >> ((AXI_STRB_WIDTH-offset_reg)*AXI_WORD_SIZE);
+wire [AXI_DATA_WIDTH-1:0] shift_axi_rdata = {m_axi_rdata, save_axi_rdata_reg} >> ((AXI_STRB_WIDTH-offset_reg)*AXI_WORD_SIZE);
 
 // internal datapath
 logic  [AXIS_DATA_WIDTH-1:0] m_axis_read_data_tdata_int;
@@ -183,8 +183,7 @@ assign m_axi_arprot = 3'b010;
 assign m_axi_arvalid = m_axi_arvalid_reg;
 assign m_axi_rready = m_axi_rready_reg;
 
-logic [AXI_ADDR_WIDTH-1:0] addr_plus_max_burst = addr_reg + AXI_MAX_BURST_SIZE;
-logic [AXI_ADDR_WIDTH-1:0] addr_plus_count = addr_reg + op_word_count_reg;
+wire [AXI_ADDR_WIDTH-1:0] addr_plus_max_burst = addr_reg + AXI_MAX_BURST_SIZE;
 
 // Outstanding queue
 queue_stream #(.QTYPE(cdma_rd_cmd_t)) inst_outstanding_que (
@@ -243,7 +242,7 @@ always_comb begin
             if (!m_axi_arvalid) begin
                 if (op_word_count_reg <= AXI_MAX_BURST_SIZE - (addr_reg & OFFSET_MASK) || AXI_MAX_BURST_SIZE >= 4096) begin
                     // packet smaller than max burst size
-                    if (addr_reg[12] != addr_plus_count[12]) begin
+                    if (op_word_count_reg[LEN_WIDTH-1:13] != 0 || addr_reg[11:0] + op_word_count_reg[12:0] > 14'h1000) begin
                         // crosses 4k boundary
                         tr_word_count_next = 13'h1000 - addr_reg[11:0];
                     end else begin

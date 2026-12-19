@@ -49,7 +49,7 @@ always_comb begin
     m_req.req      = s_req.req;
     m_req.req.last = 1'b1;
     m_req.valid    = s_req.valid && queue.ready;
-    s_req.ready    = m_req.ready;
+    s_req.ready    = m_req.ready && queue.ready;
 
     s_req.rsp = m_req.rsp;
 
