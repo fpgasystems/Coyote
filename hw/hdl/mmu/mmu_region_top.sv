@@ -161,6 +161,9 @@ assign lTlb.valid = mutex[1] ? wr_lTlb.valid : rd_lTlb.valid;
 assign sTlb.valid = mutex[1] ? wr_sTlb.valid : rd_sTlb.valid;
 
 // TLBs
+logic lTlb_upd, sTlb_upd, tlb_upd;
+assign tlb_upd = lTlb_upd | sTlb_upd;
+
 tlb_controller #(
     .TLB_ORDER(TLB_L_ORDER),
     .PG_BITS(PG_L_BITS),
@@ -171,7 +174,8 @@ tlb_controller #(
     .aclk(aclk),
     .aresetn(aresetn),
     .s_axis(axis_lTlb),
-    .TLB(lTlb)
+    .TLB(lTlb),
+    .upd(lTlb_upd)
 );
 
 tlb_controller #(
@@ -184,7 +188,8 @@ tlb_controller #(
     .aclk(aclk),
     .aresetn(aresetn),
     .s_axis(axis_sTlb),
-    .TLB(sTlb)
+    .TLB(sTlb),
+    .upd(sTlb_upd)
 );
 
 // TLB slaves
@@ -277,7 +282,8 @@ tlb_fsm #(
 
     .lock(rd_lock),
 	.unlock(rd_unlock),
-	.mutex(mutex)
+	.mutex(mutex),
+    .tlb_upd(tlb_upd)
 );
 
 // TLB wr FSM
@@ -308,7 +314,8 @@ tlb_fsm #(
 
     .lock(wr_lock),
 	.unlock(wr_unlock),
-	.mutex(mutex)
+	.mutex(mutex),
+    .tlb_upd(tlb_upd)
 );
 
 // ----------------------------------------------------------------------------------------
