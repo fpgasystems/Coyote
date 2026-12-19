@@ -777,9 +777,9 @@ always_ff @(posedge aclk) begin
         [OFFL_STAT_REG:OFFL_STAT_REG]:
             axi_rdata <= slv_reg[OFFL_STAT_REG];
         [SYNC_CTRL_REG:SYNC_CTRL_REG]:
-            axi_rdata[31:0] <= offload_queue_used[31:0];
+            axi_rdata[31:0] <= sync_queue_used[31:0];
         [SYNC_STAT_REG:SYNC_STAT_REG]:
-            axi_rdata <= slv_reg[OFFL_STAT_REG];
+            axi_rdata <= slv_reg[SYNC_STAT_REG];
 `endif
 
 `ifdef EN_NET

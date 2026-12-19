@@ -205,8 +205,8 @@ Same layout for the two on purpose: AVX reg `n` at byte `32n` overlays non-AVX r
 | 20 -> 0xA0 | 5 -> 0xA0 | `OFFL_CTRL_REG` / `offl_ctrl` | W: post, R: queue used | [0] `START`, [1] `CTL` (last), [2] `CLR`, [59:32] len (`MEM_LEN_OFFS=32`). (EN_MEM) |
 | 21, 22 -> 0xA8, 0xB0 | 5 [127:64], [191:128] | `OFFL_HOST_OFFS`, `OFFL_CARD_OFFS` / `offl_host_offs`, `offl_card_offs` | RW | physical addresses for HOST->card offload. Driver struct also has `offl_len` (idx 23) and `sync_len` (idx 31): **no RTL register exists for them**; length lives in `*_CTRL[59:32]` |
 | 24 -> 0xC0 | 6 -> 0xC0 | `OFFL_STAT_REG` / `offl_stat` | R | RTL increments a 32-bit completed-offload counter in `slv_reg[OFFL_STAT_REG][31:0]`. AVX read returns the whole reg; **non-AVX read returns only `[0] <= slv_reg[..][MEM_DONE]`** (`OFFL_STAT_REG` read case) and `MEM_DONE` is not declared anywhere (REG-03) |
-| 28..30 -> 0xE0..0xF0 | 7 -> 0xE0 | `SYNC_CTRL/HOST/CARD` / `sync_*` | as offload | card->host sync (AVX read-back: REG-04) |
-| 32 -> 0x100 | 8 -> 0x100 | `SYNC_STAT_REG` / `sync_stat` | R | sync counter; read-back bugs: REG-03, REG-04 |
+| 28..30 -> 0xE0..0xF0 | 7 -> 0xE0 | `SYNC_CTRL/HOST/CARD` / `sync_*` | as offload | card->host sync |
+| 32 -> 0x100 | 8 -> 0x100 | `SYNC_STAT_REG` / `sync_stat` | R | sync counter; read-back bug: REG-03 |
 | 36 -> 0x120 | 9 -> 0x120 | `NET_ARP_REG` | W/R | [31:0] IP (byte-swapped) -> `m_arp_lookup_request`; R[0] = ready |
 | 40..42 -> 0x140..0x150 | 10 -> 0x140 | `RDMA_CTX_REG_0..2` / `RDMA_CTX_REG` | W | QP context: qpn[23:0], rkey [63:32]; lpsn/rpsn; vaddr. Write of last word pulses `m_rdma_qp_interface.valid` |
 | 44..46 -> 0x160..0x170 | 11 -> 0x160 | `RDMA_CONN_REG_0..2` / `RDMA_CONN_REG` | W | local qpn [15:0], remote qpn [39:16], udp port [55:40], remote IP (128b) |

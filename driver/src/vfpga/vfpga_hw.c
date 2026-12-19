@@ -156,7 +156,11 @@ void trigger_dma_offload(struct vfpga_dev *device, uint64_t *host_address, uint6
                 pr_warn("vFPGA %d off-load queue made no progress for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
                 return;
             }
-            usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
+            if (bus_data->mig_no_sleep) {
+                cond_resched();
+            } else {
+                usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
+            }
         }
 
         // Write to registers for off-loading; the last one triggers the actual off-load
@@ -188,7 +192,11 @@ void trigger_dma_sync(struct vfpga_dev *device, uint64_t *host_address, uint64_t
                 pr_warn("vFPGA %d sync queue made no progress for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
                 return;
             }
-            usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
+            if (bus_data->mig_no_sleep) {
+                cond_resched();
+            } else {
+                usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
+            }
         }
 
         // Write to registers for syncing; the last one triggers the actual sync

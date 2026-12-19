@@ -79,6 +79,7 @@ int read_shell_config(struct bus_driver_data *data) {
 
     data->en_strm = (data->shell_cnfg->mem_cnfg & EN_STRM_MASK) >> EN_STRM_SHIFT; 
     data->en_mem = (data->shell_cnfg->mem_cnfg & (EN_HBM_MASK | EN_DDR_MASK)) != 0;
+    data->en_ddr = (data->shell_cnfg->mem_cnfg & EN_DDR_MASK) != 0;
     dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_strm, data->en_mem);
 
     data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_STRM_AXI_MASK) >> N_STRM_AXI_SHIFT;

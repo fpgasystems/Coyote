@@ -21,6 +21,7 @@
 
 #include <linux/idr.h>
 #include "pci_qdma.h"
+#include "pci_qdma_cpm4.h"
 
 static DEFINE_IDA(device_ids);
 
@@ -512,6 +513,10 @@ int enable_queues(struct bus_driver_data *bd_data) {
     BUG_ON(!bd_data);
     int ret_val = 0;
 
+    if (qdma_is_cpm4(bd_data)) {
+        return cpm4_enable_queues(bd_data);
+    }
+
     // Initialize the register mask to all 1s, i.e. all bits in data registers are valid    
     for (int i = 0; i < QDMA_CTX_N_DATA_REGS; i++) {
         iowrite32(QDMA_CXT_MASK_DEF_VAL, bd_data->dma_cnfg + QDMA_CTX_MASK_REG_START + i * 4);
@@ -646,6 +651,11 @@ success:
 
 void disable_queues(struct bus_driver_data *bd_data) {
     BUG_ON(!bd_data);
+
+    if (qdma_is_cpm4(bd_data)) {
+        cpm4_disable_queues(bd_data);
+        return;
+    }
 
     int num_queues = bd_data->num_queues;
     for (int i = 0; i < num_queues; i++) {

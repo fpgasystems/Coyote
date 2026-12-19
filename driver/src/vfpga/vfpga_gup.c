@@ -48,6 +48,12 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
         return -EINVAL;
     }
 
+    // DDR: one block per memory controller; card stream t of the shell can only access block t % n_mem_blocks (cr_ddr.tcl)
+    if (device->bd_data->en_ddr) {
+        *target_block = (device->id * device->bd_data->n_card_axi + (mem_block == -1 ? 0 : mem_block)) % device->bd_data->n_mem_blocks;
+        return 0;
+    }
+
     if (device->bd_data->en_block_mem) {
         if (mem_block != -1) {
             // User specified memory block; realign to current vFPGA (i.e. HBM_AXI_%d)

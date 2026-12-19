@@ -131,7 +131,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
-| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not Versal (fatal) |
+| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not Versal (fatal), except VCK5000 |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
 | `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | Not Versal |
 | `N_TCP_AXI` | 1 | >=1 | TCP streams/vFPGA | |
@@ -139,7 +139,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | 0/1, vFPGA id | Packet sniffer; turns on `EN_NET`. Needs `EN_RDMA` or `EN_TCP` too (example 11 sets `EN_RDMA=1`): the network HLS subdirs are gated on `EN_TCP OR EN_RDMA`, so a sniffer-only build has no `services` target and `make project` fails at `make services` | Not Versal |
 | `EN_XTERM` | 1 | 0/1 | Colored (`tput`) Tcl console output via `color` proc in `base.tcl`; set 0 for plain logs | |
 | `EN_NET_0` / `EN_NET_1` | 1 / 0 | exactly one (both = fatal) | QSFP port (`QSFP` = 0/1) | U55C/U280/U250/U200 |
-| `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC; fatal on Versal | |
+| `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC (VCK5000: MRMAC); fatal on the V80 | |
 | `PMTU_BYTES` | 4096 | power of 2 up to 32768 effective (FIFO sizing in `common_infrastructure.tcl`) | Max packet size; splits transfers; sizes data FIFOs (`axis_data_fifo_512` depth = `N_OUTSTANDING*pmtu/64`); also HLS RoCE config | |
 | `N_OUTSTANDING` | 8 | | Outstanding transactions; scales FIFO depths | Versal/QDMA: driver `QDMA_N_ACTIVE_QUEUES` (64) must be >= `3*N_OUTSTANDING`, else rebuild driver |
 | `ACLK_F` | 250 | MHz | Shell/system clock; `ACLK_P=1000/ACLK_F` | |
@@ -187,7 +187,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
-- Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking) on the V80; `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
@@ -264,7 +264,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 |---|---|---|
 | `base.tcl` | all | dirs (`build/{checkpoints,reports,logs,bitstreams,iprepo}`), `cfg()`; `color` helper; warns if `iprepo` missing |
 | `cr_static.tcl` | `project` (static) | project `<prj>_static`; `write_hdl 0`; adds `hw/hdl/{pkg,static}`, constraints `hw/constraints/<dev>/static/synth`; sources `pci_infrastructure.tcl` + `hw/bd/<arch>/cr_pci.tcl` (`design_static` BD, hierarchical) |
-| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net; IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
+| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net (VCK5000: `mrmac` instead of `cmac`); IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
 | `cr_user.tcl` | `project` | project per (cfg, region) `<prj>_config_<i>/user_c<i>_<j>`, top `design_user_wrapper_<j>`; `write_hdl 2`; with `load_apps`: copies `hdl/` (raw), creates `<kernel>_hls_ip` instances, adds Spinal Verilog, copies `vfpga_top.svh`, sources `init_ip.tcl`. Versal: synthesised **out-of-context** (ILA/DebugHub reasons) |
 | `cr_sim.tcl` | `sim` | single project `<build>/sim`, top `tb_user`, config 0 region 0 only |
 | `synth_*.tcl` | `synth` | `launch_runs -jobs COMP_CORES synth_1`, write `*_synthed.dcp` + utilization report. `synth_user` loops serially over configs/regions |

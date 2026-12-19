@@ -360,7 +360,7 @@ Cross-layer summary: [coyote_top.md](../coyote_top.md#ultrascale-vs-versal-summa
 | Debug IPs | `vio_link`, `vio_ip`, `vio_shell_nstats` are instantiated | n/a |
 | HLS cores | arch-independent (HLS part from `FPGA_PART`) | would be reusable; the CMAC wrapper, GT pins, `network_infrastructure.tcl`, clocking would need a DCMAC/MRMAC port |
 
-See also [v80-notes.rst](../../../docs/source/intro/v80-notes.rst) ("Networking support will be added shortly"). No MRMAC/DCMAC logic exists, only MRMAC sites reserved in the shell pblock ([v80_static_floorplan.xdc](../../../hw/constraints/v80/fplan/v80_static_floorplan.xdc), `resize_pblock` for `pblock_inst_shell`).
+See also [v80-notes.rst](../../../docs/source/intro/v80-notes.rst) ("Networking support will be added shortly"). The VCK5000 has an MRMAC instead of the CMAC: [vck5000.md](../vck5000.md#networking). On the V80, no MRMAC/DCMAC logic exists, only MRMAC sites reserved in the shell pblock ([v80_static_floorplan.xdc](../../../hw/constraints/v80/fplan/v80_static_floorplan.xdc), `resize_pblock` for `pblock_inst_shell`).
 
 ## Gotchas and known issues
 

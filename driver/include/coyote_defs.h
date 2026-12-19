@@ -1147,6 +1147,7 @@ struct bus_driver_data {
     int en_wb;                              /* Shell is built with writeback support */
     int en_strm;                            /* Streaming interfaces from host are enabled */
     int en_mem;                             /* Memory interfaces from card are enabled */
+    int en_ddr;                             /* Card memory is DDR */
     int n_host_axi;                         /* Number of host AXI interfaces */
     int n_card_axi;                         /* Number of card AXI interfaces */
     int en_block_mem;                       /* Versal only: HBM block implementation enabled */
@@ -1173,6 +1174,9 @@ struct bus_driver_data {
 
     /// Pointer to the DMA engine configuration registers; points into bar[BAR_DMA_CONFIG] and is not unmapped separately
     void __iomem *dma_cnfg;
+
+    /// Don't sleep between two polls of the off-load and sync queues; only set for the VCK5000
+    bool mig_no_sleep;
     
     /*
      * The following are pointers to the vFPGA and reconfiguration devices.

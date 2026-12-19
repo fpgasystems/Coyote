@@ -37,7 +37,7 @@ file(MAKE_DIRECTORY ${IPREPO_DIR})
 ############################################
 ##            USER CONFIGURATION          ##
 ############################################
-# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80
+# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80, VCK5000
 set(FDEV_NAME "0" CACHE STRING "Target FPGA device")
 
 ##
@@ -549,6 +549,46 @@ macro(validation_checks_hw)
                 set(SCLK_F 333)
             endif()
         
+        # vck5000
+        elseif(FDEV_NAME STREQUAL "vck5000")
+            # Platform details
+            set(FPGA_ARCH "versal")
+            set(FPGA_PART xcvc1902-vsvd1760-2MP-e-S CACHE STRING "FPGA Part" FORCE)
+
+            # The static layer runs on the user clock of the CPM4 QDMA
+            set(SCLK_F 250)
+
+            # DDR configuration: four 4 GiB channels, each with its own NoC (cr_ddr.tcl). The card memory has one block per controller and
+            # card stream t uses block t % 4, i.e., no striping in the shell
+            set(DDR_SIZE 32)
+            set(N_DDR_CHAN 4)
+
+            # No HBM on the vck5000
+            set(HCLK_F 1)
+            set(HBM_SIZE 0)
+
+            set(MC_SIZE ${DDR_SIZE})
+            set(N_STRIPE_CHAN ${N_DDR_CHAN})
+            set(MEM_OFFSET 34359738368) # 0x800000000
+            set(MEM_START ${MEM_OFFSET})
+            set(N_MEM_BLOCKS 4)
+            set(MEM_BLOCK_BITS 32)
+
+            # There is no prebuilt static checkpoint and no shell floorplan
+            if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
+                message(FATAL_ERROR "The VCK5000 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
+            endif()
+
+            # Networking: RDMA through QSFP port 0. The retransmission buffer (256 MiB) is in the lower half of controller 0, and
+            # the four blocks have 2 GiB each
+            if(EN_TCP OR EN_SNIFFER OR (EN_RDMA AND EN_NET_1))
+                message(FATAL_ERROR "The VCK5000 only supports RDMA through QSFP port 0 (no EN_TCP, EN_SNIFFER or EN_NET_1).")
+            endif()
+            if(EN_RDMA)
+                MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
+                set(MEM_BLOCK_BITS 31)
+            endif()
+
         # Fail on unsupported device
         else()
             message(FATAL_ERROR "Target device not supported.")
@@ -594,8 +634,8 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "Versal devices only support PCIe Gen4x16 or Gen5x8.")
             else()
                 # PCIe transceiver signal is 16 bits for Gen4x16
-                # and 8 bits for Gen5x8
-                if (PCIE_GEN EQUAL 4)
+                # and 8 bits for Gen5x8 and the VCK5000 (Gen4x8)
+                if (PCIE_GEN EQUAL 4 AND NOT FDEV_NAME STREQUAL "vck5000")
                     set(PCIE_GT_BITS 16)
                 else()
                     set(PCIE_GT_BITS 8)
@@ -705,7 +745,7 @@ macro(validation_checks_hw)
         endif()
 
         # TODO (Versal): Add networking
-        if (EN_NET AND FPGA_ARCH STREQUAL "versal")
+        if (EN_NET AND FPGA_ARCH STREQUAL "versal" AND NOT FDEV_NAME STREQUAL "vck5000")
             message(FATAL_ERROR "Networking not supported yet on Versal devices.")
         endif()
         

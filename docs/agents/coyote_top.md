@@ -2,7 +2,7 @@
 
 **Purpose:** Orientation map for coding agents working on Coyote (open-source FPGA shell, "OS for FPGAs"). Read this first, then follow links to the layer docs. Code is the source of truth; the published papers/thesis (external, not in this repo) may be stale.
 
-**Supported devices:** AMD Alveo U55C, U280, U250, U200 (UltraScale+, `FPGA_ARCH=ultrascale_plus`) and V80 (Versal, `FPGA_ARCH=versal`). Deprecated/ignore: U50, VCU118, Enzian and everything under [scripts/LEGACY](../../scripts/LEGACY/), [driver/LEGACY](../../driver/LEGACY/), [hw/hdl/LEGACY](../../hw/hdl/LEGACY/), [hw/constraints/LEGACY](../../hw/constraints/LEGACY/).
+**Supported devices:** AMD Alveo U55C, U280, U250, U200 (UltraScale+, `FPGA_ARCH=ultrascale_plus`) and V80 (Versal, `FPGA_ARCH=versal`). The VCK5000 (Versal) is described in [vck5000.md](vck5000.md). Deprecated/ignore: U50, VCU118, Enzian and everything under [scripts/LEGACY](../../scripts/LEGACY/), [driver/LEGACY](../../driver/LEGACY/), [hw/hdl/LEGACY](../../hw/hdl/LEGACY/), [hw/constraints/LEGACY](../../hw/constraints/LEGACY/).
 
 ## What Coyote is / problem it solves
 - Data-center FPGAs are usually used as raw devices: each project re-implements host communication, memory controllers, networking and isolation, and that infrastructure is rarely reusable (Coyote v2 paper, §1).
@@ -73,7 +73,7 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
 | Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only) |
-| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set |
+| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set (VCK5000: MRMAC 100G for RDMA, see [vck5000.md](vck5000.md#networking)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`) |
 | Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma.c`) |
