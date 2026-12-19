@@ -47,7 +47,10 @@ module tlb_controller #(
   input  logic              aresetn,
 
   AXI4S.s                   s_axis,
-  tlbIntf.s                 TLB
+  tlbIntf.s                 TLB,
+
+  // Pulses when an entry is inserted or removed
+  output logic              upd
 );
 
 // -- Decl ----------------------------------------------------------
@@ -304,6 +307,8 @@ always_comb begin
 
     endcase
 end
+
+assign upd = (state_C == ST_COMP);
 
 // Find first order
 always_comb begin   
