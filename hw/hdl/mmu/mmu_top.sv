@@ -59,10 +59,10 @@ module mmu_top #(
 
 	// Requests user
     // Host requests, one command queue per stream
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     metaIntf.m                          m_host_sq_host [N_REGIONS],
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     metaIntf.m                          m_host_sq_card [N_REGIONS],
 `endif
 `ifdef EN_NET
@@ -75,7 +75,7 @@ module mmu_top #(
     metaIntf.m                          m_bpss_rd_cq [N_REGIONS],
     metaIntf.m                          m_bpss_wr_cq [N_REGIONS],
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 	// Streaming read/write requests from/to vFPGAs
     dmaIntf.m                           m_rd_HDMA_host,
     dmaIntf.m                           m_wr_HDMA_host,
@@ -86,16 +86,16 @@ module mmu_top #(
 
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     // Card DMA request: host and card migration channel, card to/from vFPGA streaming channel
     dmaIntf.m                           m_rd_HDMA_mig,
     dmaIntf.m                           m_wr_HDMA_mig,
     dmaIntf.m                           m_rd_CDMA_mig,
     dmaIntf.m                           m_wr_CDMA_mig,
-    dmaIntf.m                           m_rd_CDMA_card [N_REGIONS*N_CARD_AXI],
-    dmaIntf.m                           m_wr_CDMA_card [N_REGIONS*N_CARD_AXI],
+    dmaIntf.m                           m_rd_CDMA_card [N_REGIONS*N_VIRT_CARD_AXI],
+    dmaIntf.m                           m_wr_CDMA_card [N_REGIONS*N_VIRT_CARD_AXI],
 
-    metaIntf.m                          m_rd_fwd_last_card [N_REGIONS * N_CARD_AXI],
+    metaIntf.m                          m_rd_fwd_last_card [N_REGIONS * N_VIRT_CARD_AXI],
 
 `endif
 
@@ -132,7 +132,7 @@ module mmu_top #(
 // MMU
 //
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     dmaIntf rd_HDMA_arb [N_REGIONS] ();
     dmaIntf wr_HDMA_arb [N_REGIONS] ();
 
@@ -140,14 +140,14 @@ module mmu_top #(
     metaIntf #(.STYPE(ack_t)) wr_host_done [N_REGIONS] (.*);
 `endif
 
-`ifdef EN_MEM
-    dmaIntf rd_DDMA_assign [N_REGIONS*N_CARD_AXI] ();
-    dmaIntf wr_DDMA_assign [N_REGIONS*N_CARD_AXI] ();
+`ifdef EN_VIRT_CARD_MEM
+    dmaIntf rd_DDMA_assign [N_REGIONS*N_VIRT_CARD_AXI] ();
+    dmaIntf wr_DDMA_assign [N_REGIONS*N_VIRT_CARD_AXI] ();
 
     metaIntf #(.STYPE(ack_t)) rd_card_done [N_REGIONS] (.*);
     metaIntf #(.STYPE(ack_t)) wr_card_done [N_REGIONS] (.*);
 
-    metaIntf #(.STYPE(logic)) wr_fwd_last_card [N_REGIONS * N_CARD_AXI] (.*);
+    metaIntf #(.STYPE(logic)) wr_fwd_last_card [N_REGIONS * N_VIRT_CARD_AXI] (.*);
 `endif
 
 metaIntf #(.STYPE(irq_pft_t)) rd_pfault_irq [N_REGIONS] (.*);
@@ -173,15 +173,15 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
         .s_axi_ctrl_lTlb(s_axi_ctrl_lTlb[i]), //
         .s_bpss_rd_sq(s_bpss_rd_sq[i]), // 
 		.s_bpss_wr_sq(s_bpss_wr_sq[i]), // 
-    `ifdef EN_STRM
+    `ifdef EN_HOST_MEM
         .m_rd_HDMA(rd_HDMA_arb[i]), // 
         .m_wr_HDMA(wr_HDMA_arb[i]), // 
         .m_rd_host_done(rd_host_done[i]),
         .m_wr_host_done(wr_host_done[i]),
     `endif
-    `ifdef EN_MEM
-        .m_rd_DDMA(rd_DDMA_assign[i*N_CARD_AXI+:N_CARD_AXI]), // 
-        .m_wr_DDMA(wr_DDMA_assign[i*N_CARD_AXI+:N_CARD_AXI]), // 
+    `ifdef EN_VIRT_CARD_MEM
+        .m_rd_DDMA(rd_DDMA_assign[i*N_VIRT_CARD_AXI+:N_VIRT_CARD_AXI]), // 
+        .m_wr_DDMA(wr_DDMA_assign[i*N_VIRT_CARD_AXI+:N_VIRT_CARD_AXI]), // 
         .m_rd_card_done(rd_card_done[i]), 
         .m_wr_card_done(wr_card_done[i]),
     `endif  
@@ -201,13 +201,13 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
 end
 
 // Arbitration
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     mmu_arbiter inst_hdma_arb_rd (.aclk(aclk), .aresetn(aresetn), .s_req(rd_HDMA_arb), .m_req(m_rd_HDMA_host), .m_mux(m_mux_host_rd));
     mmu_arbiter inst_hdma_arb_wr (.aclk(aclk), .aresetn(aresetn), .s_req(wr_HDMA_arb), .m_req(m_wr_HDMA_host), .m_mux(m_mux_host_wr));
 `endif
 
-`ifdef EN_MEM
-    for(genvar i = 0; i < N_CARD_AXI * N_REGIONS; i++) begin
+`ifdef EN_VIRT_CARD_MEM
+    for(genvar i = 0; i < N_VIRT_CARD_AXI * N_REGIONS; i++) begin
         mmu_assign inst_ddma_assign_rd (.aclk(aclk), .aresetn(aresetn), .s_req(rd_DDMA_assign[i]), .m_req(m_rd_CDMA_card[i]), .m_fwd_last(m_rd_fwd_last_card[i]));
         mmu_assign inst_ddma_assign_wr (.aclk(aclk), .aresetn(aresetn), .s_req(wr_DDMA_assign[i]), .m_req(m_wr_CDMA_card[i]), .m_fwd_last(wr_fwd_last_card[i]));
 
@@ -219,7 +219,7 @@ end
 // Config
 //
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     dmaIsrIntf dma_offload [N_REGIONS] ();
     dmaIsrIntf dma_sync [N_REGIONS] ();
 `endif
@@ -252,10 +252,10 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
     `else
             .s_axi_ctrl(s_axi_ctrl_cnfg[i]),
     `endif
-    `ifdef EN_STRM
+    `ifdef EN_HOST_MEM
             .m_host_sq_host(m_host_sq_host[i]),
     `endif
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
             .m_host_sq_card(m_host_sq_card[i]),
     `endif
     `ifdef EN_NET
@@ -263,11 +263,11 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
     `endif
             .m_bpss_done_rd(m_bpss_rd_cq[i]),
             .m_bpss_done_wr(m_bpss_wr_cq[i]),
-    `ifdef EN_STRM
+    `ifdef EN_HOST_MEM
             .s_host_done_rd(rd_host_done[i]),
             .s_host_done_wr(wr_host_done[i]),
     `endif
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
             .m_dma_offload(dma_offload[i]),
             .m_dma_sync(dma_sync[i]),
             .s_card_done_rd(rd_card_done[i]),
@@ -311,7 +311,7 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
 end
 
 // Arbitration
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     mmu_arbiter_isr #(.RDWR(0)) inst_card_offload_arb (.aclk(aclk), .aresetn(aresetn), .s_req(dma_offload), .m_req_host(m_rd_HDMA_mig), .m_req_card(m_wr_CDMA_mig));
     mmu_arbiter_isr #(.RDWR(1)) inst_card_sync_arb    (.aclk(aclk), .aresetn(aresetn), .s_req(dma_sync),    .m_req_host(m_wr_HDMA_mig), .m_req_card(m_rd_CDMA_mig));
 `endif

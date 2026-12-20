@@ -77,29 +77,30 @@ int read_shell_config(struct bus_driver_data *data) {
     data->dif_order_page_mask = data->dif_order_page_size - 1;
     data->n_pages_in_huge = 1 << data->dif_order_page_shift;
 
-    data->en_strm = (data->shell_cnfg->mem_cnfg & EN_STRM_MASK) >> EN_STRM_SHIFT; 
-    data->en_mem = (data->shell_cnfg->mem_cnfg & (EN_HBM_MASK | EN_DDR_MASK)) != 0;
-    dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_strm, data->en_mem);
+    data->en_host_mem = (data->shell_cnfg->mem_cnfg & EN_HOST_MEM_MASK) >> EN_HOST_MEM_SHIFT; 
+    data->en_virt_card_mem = (data->shell_cnfg->mem_cnfg & (EN_HBM_MASK | EN_DDR_MASK)) != 0;
+    dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_host_mem, data->en_virt_card_mem);
 
-    data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_STRM_AXI_MASK) >> N_STRM_AXI_SHIFT;
-    data->n_card_axi = (data->shell_cnfg->mem_cnfg & N_CARD_AXI_MASK) >> N_CARD_AXI_SHIFT;
+    data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_HOST_AXI_MASK) >> N_HOST_AXI_SHIFT;
+    data->n_virt_card_axi = (data->shell_cnfg->mem_cnfg & N_VIRT_CARD_AXI_MASK) >> N_VIRT_CARD_AXI_SHIFT;
     dbg_info(
         "number of host AXI interfaces %d, number of card AXI interfaces %d\n", 
-        data->en_strm ? data->n_host_axi : 0, 
-        data->en_mem ? data->n_card_axi : 0
+        data->en_host_mem ? data->n_host_axi : 0, 
+        data->en_virt_card_mem ? data->n_virt_card_axi : 0
     );
 
-    data->en_block_mem = (data->shell_cnfg->mem_cnfg & EN_BLOCK_MEM_MASK) >> EN_BLOCK_MEM_SHIFT;
-    dbg_info("enabled block memory implementation (Versal only): %d\n", data->en_block_mem);
+    data->en_mem_stripe = (data->shell_cnfg->mem_cnfg & EN_MEM_STRIPE_MASK) >> EN_MEM_STRIPE_SHIFT;
+    dbg_info("enabled card memory striping: %d\n", data->en_mem_stripe);
 
-    // Card memory layout, as reported by the shell: n_mem_blocks blocks of mem_block_size from mem_start;
+    // Card memory layout, as reported by the shell: n_mem_blocks blocks of mem_block_size from mem_start, cut at mem_end;
     // the first half of each block holds regular pages, the second half huge pages, both in regular-page (4 KiB) chunks
     data->mem_start = data->shell_cnfg->mem_start;
+    data->mem_end = data->shell_cnfg->mem_end;
     data->n_mem_blocks = (data->shell_cnfg->mem_cnfg & N_MEM_BLOCKS_MASK) >> N_MEM_BLOCKS_SHIFT;
     data->mem_block_size = 1UL << ((data->shell_cnfg->mem_cnfg & MEM_BLOCK_BITS_MASK) >> MEM_BLOCK_BITS_SHIFT);
     data->n_small_chunks = data->mem_block_size / 2 / data->stlb_meta->page_size;
     data->n_large_chunks = data->mem_block_size / 2 / data->stlb_meta->page_size;
-    dbg_info("card memory: %d blocks of %llu bytes from 0x%llx\n", data->n_mem_blocks, data->mem_block_size, data->mem_start);
+    dbg_info("card memory: %d blocks of %llu bytes from 0x%llx, end 0x%llx\n", data->n_mem_blocks, data->mem_block_size, data->mem_start, data->mem_end);
 
     data->card_reg_offs = 0;
     data->card_huge_offs = data->n_small_chunks * data->stlb_meta->page_size;
@@ -148,7 +149,7 @@ int allocate_card_resources(struct bus_driver_data *data) {
     int ret_val = 0;
 
     // If memory not enabled, skip
-    if (!data->en_mem) {
+    if (!data->en_virt_card_mem) {
         goto end;
     }
 
@@ -168,7 +169,9 @@ int allocate_card_resources(struct bus_driver_data *data) {
     // Separate allocations for large and small chunks, corresponding to regular and huge pages
     int i;
     for (i = 0; i < data->n_mem_blocks; i++) {
-        // All chunks are initially free
+        uint64_t block_start = data->mem_start + i * data->mem_block_size;
+
+        // All chunks are initially free, except those past the end of the card memory, which are never handed out
         data->card_lblocks[i].free_chunks = data->n_large_chunks;
         data->card_sblocks[i].free_chunks = data->n_small_chunks;
 
@@ -180,7 +183,9 @@ int allocate_card_resources(struct bus_driver_data *data) {
         }
         for (int j = 0; j < data->n_large_chunks; j++) {
             data->card_lblocks[i].chunks[j].id = j;
-            data->card_lblocks[i].chunks[j].used = false;
+            data->card_lblocks[i].chunks[j].used = block_start + data->card_huge_offs + ((uint64_t) j << data->stlb_meta->page_shift) >= data->mem_end;
+            if (data->card_lblocks[i].chunks[j].used)
+                data->card_lblocks[i].free_chunks--;
             if (j == data->n_large_chunks - 1) {
                 data->card_lblocks[i].chunks[j].next = &data->card_lblocks[i].chunks[0];
             } else {
@@ -196,7 +201,9 @@ int allocate_card_resources(struct bus_driver_data *data) {
         }
         for (int j = 0; j < data->n_small_chunks; j++) {
             data->card_sblocks[i].chunks[j].id = j;
-            data->card_sblocks[i].chunks[j].used = false;
+            data->card_sblocks[i].chunks[j].used = block_start + data->card_reg_offs + ((uint64_t) j << data->stlb_meta->page_shift) >= data->mem_end;
+            if (data->card_sblocks[i].chunks[j].used)
+                data->card_sblocks[i].free_chunks--;
             if (j == data->n_small_chunks - 1) {
                 data->card_sblocks[i].chunks[j].next = &data->card_sblocks[i].chunks[0];
             } else {
@@ -233,7 +240,7 @@ end:
 
 void free_card_resources(struct bus_driver_data *data) {
     // Free the dynamically allocated card memory structs from allocate_card_resources
-    if (data->en_mem) {
+    if (data->en_virt_card_mem) {
         for (int i = 0; i < data->n_mem_blocks; i++) {
             vfree(data->card_lblocks[i].chunks);
             vfree(data->card_sblocks[i].chunks);

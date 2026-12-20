@@ -40,10 +40,10 @@ module cnfg_slave_avx #(
 
     // Host request
     // Host requests, one command queue per stream
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     metaIntf.m                  m_host_sq_host,
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     metaIntf.m                  m_host_sq_card,
 `endif
 `ifdef EN_NET
@@ -53,13 +53,13 @@ module cnfg_slave_avx #(
     metaIntf.m                  m_bpss_done_wr,
 
     // Host
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     metaIntf.s                  s_host_done_rd,
     metaIntf.s                  s_host_done_wr,
 `endif
     
     // Memory
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     dmaIsrIntf.m                m_dma_offload,
     dmaIsrIntf.m                m_dma_sync,
     metaIntf.s                  s_card_done_rd,
@@ -227,7 +227,7 @@ metaIntf #(.STYPE(wback_t)) wback_q [N_WBS] (.*);
 metaIntf #(.STYPE(wback_t)) wback_arb (.*);
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 logic offload_post, sync_post;
 
 logic [31:0] offload_queue_used;
@@ -394,7 +394,7 @@ always_ff @(posedge aclk) begin
         local_post <= 1'b0;
         remote_post <= 1'b0;
         invldt_post <= 1'b0;
-`ifdef EN_MEM        
+`ifdef EN_VIRT_CARD_MEM 
         offload_post <= 1'b0;
         sync_post <= 1'b0;
         offload_rsp <= 1'b0;
@@ -449,7 +449,7 @@ always_ff @(posedge aclk) begin
         remote_post <= 1'b0;
         invldt_post <= 1'b0;
 
-`ifdef EN_MEM                
+`ifdef EN_VIRT_CARD_MEM      
         offload_post <= 1'b0;
         sync_post <= 1'b0;
 `endif        
@@ -491,7 +491,7 @@ always_ff @(posedge aclk) begin
         end
 `endif
 
-`ifdef EN_MEM                
+`ifdef EN_VIRT_CARD_MEM      
         offload_rsp <= m_dma_offload.rsp.done ? 1'b1 : offload_rsp;
         sync_rsp <= m_dma_sync.rsp.done ? 1'b1 : sync_rsp;
 
@@ -628,7 +628,7 @@ always_ff @(posedge aclk) begin
                     end
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
                 OFFL_CTRL_REG: // OFFL control
                     for (int i = 0; i < AVX_DATA_BITS/8; i++) begin
                         if(s_axim_ctrl.wstrb[i]) begin
@@ -771,7 +771,7 @@ always_ff @(posedge aclk) begin
             axi_rdata <= slv_reg[WBACK_REG];
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
         [OFFL_CTRL_REG:OFFL_CTRL_REG]:
             axi_rdata[31:0] <= offload_queue_used[31:0];
         [OFFL_STAT_REG:OFFL_STAT_REG]:
@@ -830,8 +830,8 @@ assign rd_clear = post && slv_reg[CTRL_REG][CTRL_CLR_STAT];
 assign rd_clear_addr = slv_reg[CTRL_REG][CTRL_PID_OFFS+:PID_BITS];
 
 // Completion muxing
-`ifdef EN_STRM
-    `ifdef EN_MEM
+`ifdef EN_HOST_MEM
+    `ifdef EN_VIRT_CARD_MEM
         metaIntf #(.STYPE(ack_t)) host_done_rd (.*);
         metaIntf #(.STYPE(ack_t)) card_done_rd (.*);
 
@@ -880,7 +880,7 @@ assign rd_clear_addr = slv_reg[CTRL_REG][CTRL_PID_OFFS+:PID_BITS];
         assign s_host_done_rd.ready = 1'b1;
     `endif
 `else
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         queue_stream #(.QTYPE(ack_t), .QDEPTH(8)) inst_card_cmplt_q_rd (
             .aclk(aclk), 
             .aresetn(aresetn), 
@@ -933,8 +933,8 @@ assign wr_clear = post && slv_reg[CTRL_REG][WR_OFFS+CTRL_CLR_STAT];
 assign wr_clear_addr = slv_reg[CTRL_REG][WR_OFFS+CTRL_PID_OFFS+:PID_BITS];
 
 // Completion muxing
-`ifdef EN_STRM
-    `ifdef EN_MEM
+`ifdef EN_HOST_MEM
+    `ifdef EN_VIRT_CARD_MEM
         metaIntf #(.STYPE(ack_t)) host_done_wr (.*);
         metaIntf #(.STYPE(ack_t)) card_done_wr (.*);
 
@@ -983,7 +983,7 @@ assign wr_clear_addr = slv_reg[CTRL_REG][WR_OFFS+CTRL_PID_OFFS+:PID_BITS];
         assign s_host_done_wr.ready = 1'b1;
     `endif
 `else
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         queue_stream #(.QTYPE(ack_t), .QDEPTH(8)) inst_card_cmplt_q_wr (
             .aclk(aclk), 
             .aresetn(aresetn), 
@@ -1125,8 +1125,8 @@ assign post_remote = remote_post;
 assign post_remote = 1'b0;
 `endif
 
-`ifdef EN_STRM
-`ifdef EN_MEM
+`ifdef EN_HOST_MEM
+`ifdef EN_VIRT_CARD_MEM
 assign rd_card = host_req.data.req_1.strm != STRM_HOST;
 assign wr_card = host_req.data.req_2.strm != STRM_HOST;
 `else
@@ -1176,7 +1176,7 @@ end
 
 assign host_req.ready = 1'b1;
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 axis_data_fifo_req_256_used inst_cmd_queue_host (
   .s_axis_aresetn(aresetn),
   .s_axis_aclk(aclk),
@@ -1192,7 +1192,7 @@ axis_data_fifo_req_256_used inst_cmd_queue_host (
 assign host_queue_used = 0;
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 axis_data_fifo_req_256_used inst_cmd_queue_card (
   .s_axis_aresetn(aresetn),
   .s_axis_aclk(aclk),
@@ -1227,7 +1227,7 @@ assign remote_queue_used = 0;
 // ---------------------------------------------------------------------------------------- 
 // MEMORY
 // ----------------------------------------------------------------------------------------
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 
 assign offload_req.valid = offload_post & slv_reg[OFFL_CTRL_REG][MEM_START];
 assign offload_req.data.paddr_host = slv_reg[OFFL_CTRL_REG][MEM_HOST_OFFS+:PADDR_BITS];

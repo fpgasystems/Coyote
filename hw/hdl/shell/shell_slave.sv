@@ -125,6 +125,8 @@ localparam integer CTRL_DP_REG_SET        = 9;
 localparam integer CTRL_DP_REG_CLR        = 10;
 // 11 (RO) : Card memory start address
 localparam integer MEM_START_REG          = 11;
+// 12 (RO) : Card memory end address (first address past the card memory)
+localparam integer MEM_END_REG            = 12;
 // NETWORK 
 // 32 (RW) : IP address
 localparam integer NET_IPADDR_REG         = 32;
@@ -134,6 +136,10 @@ localparam integer NET_MACADDR_REG        = 33;
 localparam integer TCP_OFFS_REG           = 34;
 // 35 - (RW) : RDMA ddr offset
 localparam integer RDMA_OFFS_REG          = 35;
+
+// Card memory of the network stacks, below MEM_START on UltraScale+ (reset values of TCP_OFFS_REG, RDMA_OFFS_REG)
+localparam logic [63:0] TCP_MEM_OFFS      = 0;
+localparam logic [63:0] RDMA_MEM_OFFS     = 64'h1000_0000; // 256 MiB
 
 // Host DMA (XDMA/QDMA) STATS
 localparam integer HDMA_STAT_0_BPSS       = 64;
@@ -170,11 +176,11 @@ always_ff @(posedge aclk) begin
 `endif
 
 `ifdef EN_RDMA
-    slv_reg[RDMA_OFFS_REG] <= 0;
+    slv_reg[RDMA_OFFS_REG] <= RDMA_MEM_OFFS;
 `endif 
 
 `ifdef EN_TCP
-    slv_reg[TCP_OFFS_REG] <= 0;
+    slv_reg[TCP_OFFS_REG] <= TCP_MEM_OFFS;
 `endif
 
   end
@@ -277,9 +283,9 @@ always_ff @(posedge aclk) begin
           axi_rdata[0] <= STRM_FLOW;
           axi_rdata[1] <= HBM_FLOW;
           axi_rdata[2] <= DDR_FLOW;
-          axi_rdata[8:3] <= N_STRM_AXI;
-          axi_rdata[14:9] <= N_CARD_AXI;
-          axi_rdata[15] <= BLOCK_MEM_IMPL_EN;
+          axi_rdata[4] <= MEM_STRIPE_EN;
+          axi_rdata[13:8] <= N_HOST_AXI;
+          axi_rdata[21:16] <= N_VIRT_CARD_AXI;
           axi_rdata[39:32] <= N_MEM_BLOCKS;
           axi_rdata[45:40] <= MEM_BLOCK_BITS;
         end
@@ -297,6 +303,8 @@ always_ff @(posedge aclk) begin
         end
         MEM_START_REG: // Card memory start address
           axi_rdata <= MEM_START;
+        MEM_END_REG: // Card memory end address
+          axi_rdata <= MEM_END;
 
 `ifdef EN_RDMA
         RDMA_OFFS_REG: // Offset

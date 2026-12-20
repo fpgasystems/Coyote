@@ -61,6 +61,7 @@ Coyote facilitates direct access to host memory from the FPGA through the ``axis
 This capability allows the vFPGA accelerators to directly access host memory, with no intermediate copies to card memory. 
 On the card, Coyote automatically instantiates the necessary controllers for High Bandwidth Memory (HBM) or Double Data Rate (DDR) memory on the card. 
 Additionally, Coyote implements striping, ensuring that the data buffer is equally partitioned accorss all the HBM banks, thus maximising bandwidth and reducing pipeline stalls.
+With HBM, striping can be disabled (``EN_MEM_STRIPE=0``): each card stream then has its own HBM port and memory block, selected with the ``mem_block`` parameter of ``getMem`` (see the V80 notes).
 This simplifies the development effort, enabling the developers to focus on application implementation and performance tuning. 
 The data from card memory is through the ``axis_card_recv|send`` interface.
 

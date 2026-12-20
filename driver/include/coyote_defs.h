@@ -253,18 +253,18 @@ extern bool en_hmm;
 #define TLB_L_PG_SHFT_MASK 0xfc000000
 #define TLB_L_PG_SHIFT_SHIFT 0x1a
 
-#define EN_STRM_MASK 0x1
-#define EN_STRM_SHIFT 0x0
+#define EN_HOST_MEM_MASK 0x1
+#define EN_HOST_MEM_SHIFT 0x0
 #define EN_HBM_MASK 0x2
 #define EN_HBM_SHIFT 0x1
 #define EN_DDR_MASK 0x4
 #define EN_DDR_SHIFT 0x2
-#define N_STRM_AXI_MASK 0x1f8
-#define N_STRM_AXI_SHIFT 0x3
-#define N_CARD_AXI_MASK 0x7e00
-#define N_CARD_AXI_SHIFT 0x9
-#define EN_BLOCK_MEM_MASK 0x8000
-#define EN_BLOCK_MEM_SHIFT 0xf
+#define EN_MEM_STRIPE_MASK 0x10
+#define EN_MEM_STRIPE_SHIFT 0x4
+#define N_HOST_AXI_MASK 0x3f00
+#define N_HOST_AXI_SHIFT 0x8
+#define N_VIRT_CARD_AXI_MASK 0x3f0000
+#define N_VIRT_CARD_AXI_SHIFT 0x10
 #define N_MEM_BLOCKS_MASK 0xff00000000
 #define N_MEM_BLOCKS_SHIFT 0x20
 #define MEM_BLOCK_BITS_MASK 0x3f0000000000
@@ -539,7 +539,8 @@ struct cyt_shell_cnfg_regs {
     uint64_t reconfig_dcpl_app_set;
     uint64_t reconfig_dcpl_app_clr;
     uint64_t mem_start;
-    uint64_t reserved_0[20];
+    uint64_t mem_end;
+    uint64_t reserved_0[19];
     uint64_t net_ip;
     uint64_t net_mac; 
     uint64_t tcp_offs; 
@@ -871,11 +872,9 @@ struct chunk {
 /**
  * @brief A partition of the card memory
  * For allocating card memory, this struct keeps track of the available memory,
- * allocated and free pages. On Versal platforms, users have fine-grained
- * control over the memory allocation, being able to specify what HBM "block" to store a buffer in
- * Therefore, on Versal devices, one instance of this struct is created for each HBM "block"
- * (pseudo-channel) is created. On UltraScale+, there is only instance of this struct, 
- * representing the entire memory 
+ * allocated and free pages. One instance is created for each memory block reported by the shell
+ * (N_MEM_BLOCKS): one per HBM port for V80 HBM and for UltraScale+ HBM without striping, otherwise one
+ * for the entire memory. Without striping, users can choose the block of a buffer (mem_block)
  */
 struct memory_partition {
     struct chunk *chunks;   /* Array of available chunks */
@@ -1145,14 +1144,15 @@ struct bus_driver_data {
     int n_fpga_reg;                         /* Number of vFPGA regions */
     int en_avx;                             /* Shell is built with AVX support */
     int en_wb;                              /* Shell is built with writeback support */
-    int en_strm;                            /* Streaming interfaces from host are enabled */
-    int en_mem;                             /* Memory interfaces from card are enabled */
+    int en_host_mem;                        /* Streaming interfaces from host are enabled */
+    int en_virt_card_mem;                   /* Memory interfaces from card are enabled */
     int n_host_axi;                         /* Number of host AXI interfaces */
-    int n_card_axi;                         /* Number of card AXI interfaces */
-    int en_block_mem;                       /* Versal only: HBM block implementation enabled */
+    int n_virt_card_axi;                    /* Number of card AXI interfaces */
+    int en_mem_stripe;                      /* Card memory striping enabled (EN_MEM_STRIPE); mem_block must be -1 */
     int n_mem_blocks;                       /* Card memory: number of blocks */
     uint64_t mem_block_size;                /* Card memory: block size [B] */
     uint64_t mem_start;                     /* Card memory: first physical address handed out */
+    uint64_t mem_end;                       /* Card memory: first address past the card memory, never handed out */
     uint64_t n_small_chunks;                /* Card memory: 4 KiB chunks for regular pages, per block */
     uint64_t n_large_chunks;                /* Card memory: 4 KiB chunks for huge pages, per block */
     int en_pr;                              /* vFPGA partial reconfiguration is enabled */

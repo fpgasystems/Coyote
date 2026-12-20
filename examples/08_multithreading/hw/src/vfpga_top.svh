@@ -29,18 +29,18 @@
 ///////////////////////////////////////////////////////
 localparam integer AXI_AES_BITS = 128;
 
-logic [N_STRM_AXI-1:0][AXI_AES_BITS-1:0]        axis_host_recv_tdata;
-logic [N_STRM_AXI-1:0]                          axis_host_recv_tvalid;
-logic [N_STRM_AXI-1:0]                          axis_host_recv_tready;
-logic [N_STRM_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_host_recv_tkeep;
-logic [N_STRM_AXI-1:0]                          axis_host_recv_tlast;
-logic [N_STRM_AXI-1:0][AXI_ID_BITS-1:0]         axis_host_recv_tid;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS-1:0]        axis_host_recv_tdata;
+logic [N_HOST_AXI-1:0]                          axis_host_recv_tvalid;
+logic [N_HOST_AXI-1:0]                          axis_host_recv_tready;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_host_recv_tkeep;
+logic [N_HOST_AXI-1:0]                          axis_host_recv_tlast;
+logic [N_HOST_AXI-1:0][AXI_ID_BITS-1:0]         axis_host_recv_tid;
 
 // Data width converter: Coyote is built around 512-bit AXI streams but the encryption block expects 128-bit inputs
 // NOTE: Coyote makes no assumptions (or guarantees) about the TID of a stream
 // And here, the i-th stream should have TID = i, to match the i-th Coyote Thread in software
 // Therefore, pass i here to the s_axis_tid port and it will be propagated all the way to the output through all the other blocks
-for (genvar i = 0; i < N_STRM_AXI; i++) begin
+for (genvar i = 0; i < N_HOST_AXI; i++) begin
     dwidth_input_512_128 inst_dwidth_input (
         .aclk(aclk),
         .aresetn(aresetn),
@@ -71,22 +71,22 @@ That is output[t] = AES(input[t] XOR output[t-1]), for t = 0, output[0] = iv
 In our case, output[t-1] is called axis_fback_out
 To avoid back-pressure, it's buffered in a FIFO, producing axis_fback_in, which is then used to calculate the next input
 */
-logic [N_STRM_AXI-1:0][AXI_AES_BITS-1:0]        axis_fback_in_tdata;
-logic [N_STRM_AXI-1:0]                          axis_fback_in_tvalid;
-logic [N_STRM_AXI-1:0]                          axis_fback_in_tready;
-logic [N_STRM_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_fback_in_tkeep;
-logic [N_STRM_AXI-1:0]                          axis_fback_in_tlast;
-logic [N_STRM_AXI-1:0][AXI_ID_BITS-1:0]         axis_fback_in_tid;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS-1:0]        axis_fback_in_tdata;
+logic [N_HOST_AXI-1:0]                          axis_fback_in_tvalid;
+logic [N_HOST_AXI-1:0]                          axis_fback_in_tready;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_fback_in_tkeep;
+logic [N_HOST_AXI-1:0]                          axis_fback_in_tlast;
+logic [N_HOST_AXI-1:0][AXI_ID_BITS-1:0]         axis_fback_in_tid;
 
-logic [N_STRM_AXI-1:0][AXI_AES_BITS-1:0]        axis_fback_out_tdata;
-logic [N_STRM_AXI-1:0]                          axis_fback_out_tvalid;
-logic [N_STRM_AXI-1:0]                          axis_fback_out_tready;
-logic [N_STRM_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_fback_out_tkeep;
-logic [N_STRM_AXI-1:0]                          axis_fback_out_tlast;
-logic [N_STRM_AXI-1:0][AXI_ID_BITS-1:0]         axis_fback_out_tid;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS-1:0]        axis_fback_out_tdata;
+logic [N_HOST_AXI-1:0]                          axis_fback_out_tvalid;
+logic [N_HOST_AXI-1:0]                          axis_fback_out_tready;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_fback_out_tkeep;
+logic [N_HOST_AXI-1:0]                          axis_fback_out_tlast;
+logic [N_HOST_AXI-1:0][AXI_ID_BITS-1:0]         axis_fback_out_tid;
 
 // Buffer feedback in FIFO, to avoid back-pressure
-for (genvar i = 0; i < N_STRM_AXI; i++) begin
+for (genvar i = 0; i < N_HOST_AXI; i++) begin
     axis_data_fifo_cbc inst_axis_data_fifo_cbc (
         .s_axis_aclk(aclk),
         .s_axis_aresetn(aresetn),
@@ -108,14 +108,14 @@ for (genvar i = 0; i < N_STRM_AXI; i++) begin
 end
 
 // Compute new input for AES block, from current host input and the feedback value (IV or prev. encrypted text) 
-logic [N_STRM_AXI-1:0][AXI_AES_BITS-1:0]        axis_aes_in_tdata;
-logic [N_STRM_AXI-1:0]                          axis_aes_in_tvalid;
-logic [N_STRM_AXI-1:0]                          axis_aes_in_tready;
-logic [N_STRM_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_aes_in_tkeep;
-logic [N_STRM_AXI-1:0]                          axis_aes_in_tlast;
-logic [N_STRM_AXI-1:0][AXI_ID_BITS-1:0]         axis_aes_in_tid;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS-1:0]        axis_aes_in_tdata;
+logic [N_HOST_AXI-1:0]                          axis_aes_in_tvalid;
+logic [N_HOST_AXI-1:0]                          axis_aes_in_tready;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS/8-1:0]      axis_aes_in_tkeep;
+logic [N_HOST_AXI-1:0]                          axis_aes_in_tlast;
+logic [N_HOST_AXI-1:0][AXI_ID_BITS-1:0]         axis_aes_in_tid;
 
-for (genvar i = 0; i < N_STRM_AXI; i++) begin
+for (genvar i = 0; i < N_HOST_AXI; i++) begin
     assign axis_aes_in_tvalid[i]    = axis_host_recv_tvalid[i] & axis_fback_in_tvalid[i];
     assign axis_aes_in_tkeep[i]     = axis_host_recv_tkeep[i];
     assign axis_aes_in_tlast[i]     = axis_host_recv_tlast[i];
@@ -143,7 +143,7 @@ logic [AXI_ID_BITS-1:0]         axis_aes_active_in_tid;
 
 // Coyote provides a Round Robin IP that can be instantiated in the vFPGA
 axisr_arbiter #(
-    .N_ID(N_STRM_AXI),
+    .N_ID(N_HOST_AXI),
     .DATA_BITS(AXI_AES_BITS),
     .ID_BITS(AXI_ID_BITS)
 ) inst_arbiter (
@@ -191,9 +191,9 @@ aes_axi_ctrl_parser inst_aes_axi_ctrl_parser (
     .iv_valid(iv_valid)
 );
 
-logic [N_STRM_AXI-1:0] iv_start;
+logic [N_HOST_AXI-1:0] iv_start;
 always_comb begin
-    for(int i = 0; i < N_STRM_AXI; i++) begin
+    for(int i = 0; i < N_HOST_AXI; i++) begin
         iv_start[i] = (iv_dest == i) ? iv_valid : 1'b0;
     end
 end
@@ -240,7 +240,7 @@ assign axis_aes_active_out_tready = axis_host_send_tready[axis_aes_active_out_ti
 // Calculate the feedback:
 //  - On the first time-step, it's equal to the IV
 //  - On all others, it's equal to the previous output 
-for (genvar i = 0; i < N_STRM_AXI; i++) begin
+for (genvar i = 0; i < N_HOST_AXI; i++) begin
     assign axis_fback_out_tvalid[i] =  iv_start[i] ? 1'b1 :
                                             (((i == axis_aes_active_out_tid) && ~axis_aes_active_out_tlast) ? axis_aes_active_out_tvalid & axis_aes_active_out_tready : 1'b0);
 
@@ -253,14 +253,14 @@ end
 /////////////////////////////////////////////////////////
 //                    OUTPUTS                         //
 ///////////////////////////////////////////////////////
-logic [N_STRM_AXI-1:0][AXI_AES_BITS-1:0]       axis_host_send_tdata;
-logic [N_STRM_AXI-1:0]                         axis_host_send_tvalid;
-logic [N_STRM_AXI-1:0]                         axis_host_send_tready;
-logic [N_STRM_AXI-1:0][AXI_AES_BITS/8-1:0]     axis_host_send_tkeep;
-logic [N_STRM_AXI-1:0]                         axis_host_send_tlast;
-logic [N_STRM_AXI-1:0][AXI_ID_BITS-1:0]        axis_host_send_tid;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS-1:0]       axis_host_send_tdata;
+logic [N_HOST_AXI-1:0]                         axis_host_send_tvalid;
+logic [N_HOST_AXI-1:0]                         axis_host_send_tready;
+logic [N_HOST_AXI-1:0][AXI_AES_BITS/8-1:0]     axis_host_send_tkeep;
+logic [N_HOST_AXI-1:0]                         axis_host_send_tlast;
+logic [N_HOST_AXI-1:0][AXI_ID_BITS-1:0]        axis_host_send_tid;
 
-for (genvar i = 0; i < N_STRM_AXI; i++) begin
+for (genvar i = 0; i < N_HOST_AXI; i++) begin
     assign axis_host_send_tdata[i]  = axis_aes_active_out_tdata;
     assign axis_host_send_tvalid[i] = (i == axis_aes_active_out_tid) ? axis_aes_active_out_tvalid & axis_aes_active_out_tready : 0;
     assign axis_host_send_tkeep[i]  = axis_aes_active_out_tkeep;
@@ -269,7 +269,7 @@ for (genvar i = 0; i < N_STRM_AXI; i++) begin
 end
 
 // Data width converter: Coyote is built around 512-bit AXI streams but the encryption block produces 128-bit outputs
-for (genvar i = 0; i < N_STRM_AXI; i++) begin
+for (genvar i = 0; i < N_HOST_AXI; i++) begin
     dwidth_output_128_512 inst_dwidth_output (
         .aclk(aclk),
         .aresetn(aresetn),

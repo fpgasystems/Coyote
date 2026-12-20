@@ -34,11 +34,11 @@ project(example_02_hls_vadd)
 message("*** Coyote Example 2: HLS Vector Addition [Hardware] ***")
 
 # Enables two streams from host memory (CPU DDR)
-set(EN_STRM 1)
-set(N_STRM_AXI 2)
+set(EN_HOST_MEM 1)
+set(N_HOST_AXI 2)
 
 # Disable card memory for this example
-set(EN_MEM 0)
+set(EN_VIRT_CARD_MEM 0)
 
 # Number of vFPGAs (user applications)
 set(N_REGIONS 1)

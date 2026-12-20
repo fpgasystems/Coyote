@@ -225,7 +225,7 @@ set_property -dict [list CONFIG.TDATA_NUM_BYTES {64} CONFIG.FIFO_DEPTH {32} ] [g
 
 # Each path is sized for its own PMTU
 set paths {host}
-if {$cfg(en_mem)} { lappend paths card }
+if {$cfg(en_virt_card_mem)} { lappend paths card }
 if {$cfg(en_rdma)} { lappend paths rdma }
 if {$cfg(en_tcp)} { lappend paths tcp }
 

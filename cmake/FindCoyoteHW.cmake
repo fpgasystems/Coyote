@@ -75,17 +75,19 @@ set(SIM_CLOCK_PERIOD "4ns" CACHE STRING "Clock period used in the simulation. Ca
 ## MEMORY & STREAMS
 ##
 
-# Enable streams from host
-set(EN_STRM 1 CACHE STRING "Enable host streams")
+# Enable streams from host memory
+set(EN_HOST_MEM 1 CACHE STRING "Enable host memory streams")
 
-# Number of parallel streams from host (per vFPGA)
-set(N_STRM_AXI 1 CACHE STRING "Number of host streams")
+# Number of parallel streams from host memory (per vFPGA)
+set(N_HOST_AXI 1 CACHE STRING "Number of host memory streams")
 
-# Enable streams from card memory (HBM/DDR)
-set(EN_MEM 0 CACHE STRING "Enable memory streams")
+# Enable virtualized streams from card memory (HBM/DDR)
+set(EN_VIRT_CARD_MEM 0 CACHE STRING "Enable virtualized card memory streams")
 
-# Number of parallel streams from card memory (per vFPGA)
-set(N_CARD_AXI 1 CACHE STRING "Number of memory streams")
+# Number of parallel virtualized streams from card memory (per vFPGA)
+set(N_VIRT_CARD_AXI 1 CACHE STRING "Number of virtualized card memory streams")
+
+# Deprecated: EN_STRM, N_STRM_AXI, EN_MEM and N_CARD_AXI; if set, they override the four options above
 
 # Enable automatic placement of DDRs (only applicable for DDR-enabled UltraScale+ devices)
 set(DDR_AUTO 1 CACHE STRING "Automatic placement of DDRs")
@@ -98,13 +100,13 @@ set(STRIPE_FRAG_SIZE 1024 CACHE STRING "Stripe fragment size")
 # Currently only supported on HBM-enabled UltraScale+ devices; may be supported on Versal devices in the future
 set(HBM_SPLIT 0 CACHE STRING "Concatenate HBM ports to achieve higher throughput")
 
-# HBM implementation on Versal devices; parameter ignored on UltraScale+ devices
-# See hw/bd/versal/cr_hbm.tcl for more details
-set(HBM_IMPL "unified" CACHE STRING "HBM implementation on Versal devices, available: unified or block")
+# Card memory striping, EN_MEM_STRIPE (set with -D or set() before validation_checks_hw(); default in validation_checks_hw()):
+# 1 (default with HBM) spreads every buffer over all of the memory; 0 gives each vFPGA card stream its own HBM port (memory block),
+# where the application places its buffers with mem_block. See hw/bd/*/cr_hbm.tcl. Deprecated: HBM_IMPL=block (EN_MEM_STRIPE=0)
 
-# Address map of the HBM memory controller on Versal devices (row/bank/SID/column within a pseudo-channel), independent of HBM_IMPL
-# auto: row_bank_column_bgo for 'unified', coyote_block for 'block'; coyote_block is Coyote's user-defined map (1BG-15RA-1SID-2BA-5CA-1BG),
-# row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; both apply to either HBM_IMPL; see hw/bd/versal/cr_hbm.tcl
+# Address map of the HBM memory controller on Versal devices (row/bank/SID/column within a pseudo-channel)
+# auto: row_bank_column_bgo with striping, coyote_block without; coyote_block is Coyote's user-defined map (1BG-15RA-1SID-2BA-5CA-1BG),
+# row_bank_column_bgo is Vivado's ROW_BANK_COLUMN_BGO; either applies with or without striping; see hw/bd/versal/cr_hbm.tcl
 set(HBM_ADDR_MAP "auto" CACHE STRING "Versal HBM address map, available: auto, coyote_block or row_bank_column_bgo")
 
 # Card memory type: auto (HBM if the board has it, else DDR), hbm or ddr
@@ -343,10 +345,34 @@ function(period_calc expr out)
     set(${out} ${__out} PARENT_SCOPE)
 endfunction()
 
+# Maps a deprecated option to its new name; a deprecated option that is set overrides the new one
+macro(deprecated_option OLD NEW)
+    if(DEFINED ${OLD})
+        message(DEPRECATION "${OLD} is deprecated; use ${NEW}.")
+        set(${NEW} ${${OLD}})
+    endif()
+endmacro()
+
 # Performs base validation checks of configured parmeters and sets the other params
 macro(validation_checks_hw)
     if(NOT DEFINED CYT_DIR)
         message(FATAL_ERROR "Coyote directory not set.")
+    endif()
+
+    deprecated_option(EN_STRM EN_HOST_MEM)
+    deprecated_option(N_STRM_AXI N_HOST_AXI)
+    deprecated_option(EN_MEM EN_VIRT_CARD_MEM)
+    deprecated_option(N_CARD_AXI N_VIRT_CARD_AXI)
+    # Deprecated HBM_IMPL (old caches hold 'unified', which keeps the default): 'block' is EN_MEM_STRIPE=0
+    if(DEFINED HBM_IMPL AND NOT HBM_IMPL STREQUAL "unified")
+        if(NOT HBM_IMPL STREQUAL "block")
+            message(FATAL_ERROR "Unsupported HBM_IMPL=${HBM_IMPL}; available: unified, block.")
+        endif()
+        message(DEPRECATION "HBM_IMPL is deprecated; use EN_MEM_STRIPE=0 instead of HBM_IMPL=block.")
+        if(DEFINED EN_MEM_STRIPE AND NOT EN_MEM_STRIPE STREQUAL "0")
+            message(FATAL_ERROR "HBM_IMPL=block conflicts with EN_MEM_STRIPE=${EN_MEM_STRIPE}.")
+        endif()
+        set(EN_MEM_STRIPE 0)
     endif()
 
     # On UltraScale+ devices, Coyote floorplans the shell and the static layer
@@ -413,8 +439,9 @@ macro(validation_checks_hw)
         ## the addresses start from 0x4000000000, so keep track of the variable using MEM_OFFSET
         ## When using Coyote's stripe module (axi_stripe), it's necessary to know the memory size
         ## per channel (memory controller), stored in the variable MC_SIZE
-        ## The driver allocates card memory in N_MEM_BLOCKS blocks of 2^MEM_BLOCK_BITS bytes from MEM_START;
-        ## the shell reports these values in MEM_START_REG and MEM_CNFG_REG (shell_slave.sv)
+        ## The driver allocates card memory in N_MEM_BLOCKS blocks of 2^MEM_BLOCK_BITS bytes from MEM_START, below MEM_END
+        ## (the end of the card memory, set below); the shell reports these values in MEM_START_REG, MEM_END_REG and MEM_CNFG_REG (shell_slave.sv).
+        ## On UltraScale+, the first 512 MiB belong to the network stacks (TCP buffers at 0, RDMA buffers at 256 MiB; shell_slave.sv)
         ##
         
         # u55c
@@ -436,8 +463,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN 32)
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB (EN_MEM_STRIPE=0: one block per HBM port, set below)
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -460,8 +487,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -484,8 +511,8 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -508,8 +535,9 @@ macro(validation_checks_hw)
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
             set(MEM_OFFSET 0)
 
-            # Driver allocator: one 8 GiB block from 256 MiB (card address 0 is never handed out)
-            set(MEM_START 268435456)
+            # Driver allocator: one 8 GiB block from 512 MiB (with HBM, the driver stops at its end, MEM_END;
+            # EN_MEM_STRIPE=0: one block per HBM port, set below)
+            set(MEM_START 536870912)
             set(N_MEM_BLOCKS 1)
             set(MEM_BLOCK_BITS 33)
         
@@ -527,7 +555,7 @@ macro(validation_checks_hw)
             set(HCLK_F 400)
             set(HBM_SIZE 35)
             
-            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address
+            # Striping over the HBM pseudo-channels (EN_MEM_STRIPE); DDR does not stripe and sits at a different NoC address
             if(CARD_MEM STREQUAL "ddr")
                 set(MC_SIZE ${DDR_SIZE})
                 set(N_STRIPE_CHAN ${N_DDR_CHAN})
@@ -569,6 +597,13 @@ macro(validation_checks_hw)
             set(AV_DDR 1)
         else()
             message(FATAL_ERROR "CARD_MEM=${CARD_MEM} is not supported on ${FDEV_NAME}.")
+        endif()
+
+        # End of the card memory (first address past it); the driver never hands out an address at or above it
+        if(AV_HBM)
+            MATH(EXPR MEM_END "${MEM_OFFSET} + (1 << ${HBM_SIZE})")
+        else()
+            MATH(EXPR MEM_END "${MEM_OFFSET} + ${N_DDR_CHAN} * (1 << ${DDR_SIZE})")
         endif()
 
         ##
@@ -686,7 +721,7 @@ macro(validation_checks_hw)
                 set(EN_HCARD 1)
             endif()
         else()
-            if(EN_MEM)
+            if(EN_VIRT_CARD_MEM)
                 if(AV_DDR)
                     set(EN_DCARD 1)
                     set(EN_HCARD 0)
@@ -769,11 +804,23 @@ macro(validation_checks_hw)
         set(N_MEM_CHAN 0)
         set(N_NET_CHAN 0)
         MATH(EXPR N_NET_CHAN "${N_TCP_CHAN} + ${N_RDMA_CHAN}")
-        if(EN_MEM)
-            MATH(EXPR N_MEM_CHAN "${N_REGIONS} * ${N_CARD_AXI} + 1 + ${N_MEM_CHAN}")
+        if(EN_VIRT_CARD_MEM)
+            MATH(EXPR N_MEM_CHAN "${N_REGIONS} * ${N_VIRT_CARD_AXI} + 1 + ${N_MEM_CHAN}")
         endif()
         if(EN_TCP OR EN_RDMA)
             MATH(EXPR N_MEM_CHAN "${N_NET_CHAN} + ${N_MEM_CHAN}")
+        endif()
+
+        # UltraScale+ HBM: each memory channel needs its own HBM port (two with HBM_SPLIT)
+        if(FPGA_ARCH STREQUAL "ultrascale_plus" AND EN_HCARD)
+            if(HBM_SPLIT)
+                set(MAX_MEM_CHAN 16)
+            else()
+                set(MAX_MEM_CHAN 32)
+            endif()
+            if(N_MEM_CHAN GREATER MAX_MEM_CHAN)
+                message(FATAL_ERROR "${FDEV_NAME} HBM supports at most ${MAX_MEM_CHAN} memory channels (32 HBM ports, two per channel with HBM_SPLIT=1; vFPGA card streams, sync/offload and network channels count); this configuration has ${N_MEM_CHAN}.")
+            endif()
         endif()
 
         # Most boards only up to 4
@@ -807,26 +854,44 @@ macro(validation_checks_hw)
             set(EN_MEM_STRIPE_USER ${EN_MEM_STRIPE})
         endif()
 
-        # On UltraScale+ HBM devices, striping is done through the RAMA IP in the design_hbm BD, so bypass Coyote's striping module
+        # With HBM, striping is enabled by default; on UltraScale+ it is done through the RAMA IP in the design_hbm BD, otherwise with Coyote's striping module
         # On UltraScale+ DDR devices, striping is enabled when more than one DDR channel is enabled
         set(EN_MEM_STRIPE 0)
         if((N_DDR_CHAN GREATER 1) AND EN_DCARD AND (FPGA_ARCH STREQUAL "ultrascale_plus"))
             set(EN_MEM_STRIPE 1)
         endif()
-
-        # To reduce PC collisions, striping is enabled on Versal devices with 'unified' HBM implementation
-        if((FPGA_ARCH STREQUAL "versal") AND (NOT EN_DCARD) AND (HBM_IMPL STREQUAL "unified"))
+        if(AV_HBM)
             set(EN_MEM_STRIPE 1)
         endif()
 
         # A user-given EN_MEM_STRIPE (-D, or set() before validation_checks_hw()) can disable the striping chosen above,
-        # but not enable it elsewhere (e.g. one memory channel or 'block' HBM, where fragments would leave the reachable memory)
+        # but not enable it elsewhere (e.g. one DDR channel, where fragments would leave the reachable memory)
         if(DEFINED EN_MEM_STRIPE_USER)
             if(NOT EN_MEM_STRIPE_USER MATCHES "^[01]$" OR EN_MEM_STRIPE_USER GREATER EN_MEM_STRIPE)
-                message(FATAL_ERROR "EN_MEM_STRIPE=${EN_MEM_STRIPE_USER} not supported; it can be 0, or 1 where striping is enabled by default (Versal HBM_IMPL=unified, UltraScale+ DDR with more than one channel).")
+                message(FATAL_ERROR "EN_MEM_STRIPE=${EN_MEM_STRIPE_USER} not supported; it can be 0, or 1 where striping is enabled by default (HBM, UltraScale+ DDR with more than one channel).")
             endif()
             set(EN_MEM_STRIPE ${EN_MEM_STRIPE_USER})
             unset(EN_MEM_STRIPE_USER)
+        endif()
+        if(EN_HCARD AND HBM_SPLIT AND NOT EN_MEM_STRIPE)
+            message(FATAL_ERROR "EN_MEM_STRIPE=0 does not support HBM_SPLIT=1.")
+        endif()
+
+        # UltraScale+ HBM: the vFPGA card streams are spread over the HBM ports above MEM_START (hw/bd/ultrascale_plus/cr_hbm.tcl);
+        # without striping, the driver allocates one block per such port (get_card_target_block)
+        if(FPGA_ARCH STREQUAL "ultrascale_plus" AND EN_HCARD AND NOT HBM_SPLIT)
+            MATH(EXPR port_bits "${HBM_SIZE} - 5")
+            MATH(EXPR n_ports "32 - (${MEM_START} >> ${port_bits})")
+            if(NOT EN_MEM_STRIPE)
+                set(N_MEM_BLOCKS ${n_ports})
+                set(MEM_BLOCK_BITS ${port_bits})
+            endif()
+            if(EN_VIRT_CARD_MEM)
+                MATH(EXPR N_VFPGA_CHAN "${N_REGIONS} * ${N_VIRT_CARD_AXI}")
+                if(N_VFPGA_CHAN GREATER n_ports)
+                    message(FATAL_ERROR "${FDEV_NAME} HBM supports at most ${n_ports} vFPGA card streams (N_REGIONS * N_VIRT_CARD_AXI); this configuration has ${N_VFPGA_CHAN}.")
+                endif()
+            endif()
         endif()
 
         # Compare for mismatch
@@ -879,10 +944,10 @@ macro(validation_checks_hw)
         MATH(EXPR N_SCHAN "${N_HCHAN}-1")
 
         set(N_CHAN 0)
-        if(EN_STRM)
+        if(EN_HOST_MEM)
             MATH(EXPR N_CHAN "${N_CHAN}+1")
         endif()
-        if(EN_MEM)
+        if(EN_VIRT_CARD_MEM)
             MATH(EXPR N_CHAN "${N_CHAN}+1")
         endif()
 
@@ -891,17 +956,17 @@ macro(validation_checks_hw)
         set(CARD_CHAN -1 CACHE STRING "Memory channel.")
         set(MULT_STRM_AXI 0)
         set(MULT_CARD_AXI 0)
-        if(EN_STRM)
+        if(EN_HOST_MEM)
             set(STRM_CHAN ${NN})
             MATH(EXPR NN "${NN}+1")
-            if(N_STRM_AXI GREATER 1)
+            if(N_HOST_AXI GREATER 1)
                 set(MULT_STRM_AXI 1)
             endif()
         endif()
-        if(EN_MEM)
+        if(EN_VIRT_CARD_MEM)
             set(CARD_CHAN ${NN})
             MATH(EXPR NN "${NN}+1")
-            if(N_CARD_AXI GREATER 1)
+            if(N_VIRT_CARD_AXI GREATER 1)
                 set(MULT_CARD_AXI 1)
             endif()
         endif()

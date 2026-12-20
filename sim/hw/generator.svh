@@ -197,7 +197,7 @@ class generator;
                     end else if (trs.data.opcode == LOCAL_TRANSFER) begin
                         mem_sim.invokeWrite(trs);
                         mem_sim.invokeRead(trs);
-                `ifdef EN_MEM
+                `ifdef EN_VIRT_CARD_MEM
                     end else if (trs.data.opcode == LOCAL_OFFLOAD) begin
                         mem_sim.invokeOffload(trs.data.vaddr, trs.data.len);
                         `DEBUG(("Offload at addr %x with length %0d", trs.data.vaddr, trs.data.len))

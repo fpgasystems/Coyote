@@ -47,7 +47,10 @@ module tlb_controller #(
   input  logic              aresetn,
 
   AXI4S.s                   s_axis,
-  tlbIntf.s                 TLB
+  tlbIntf.s                 TLB,
+
+  // Pulses when an entry is inserted or removed
+  output logic              upd
 );
 
 // -- Decl ----------------------------------------------------------
@@ -305,6 +308,8 @@ always_comb begin
     endcase
 end
 
+assign upd = (state_C == ST_COMP);
+
 // Find first order
 always_comb begin   
     filled = 1'b1;
@@ -401,7 +406,7 @@ always_comb begin
         tag_cmp[i] = 
         (tlb_data_lup[i][0+:TAG_BITS] == tag_ext[1]) && //TLB.addr[PG_BITS+TLB_ORDER+:TAG_BITS]) && // tag hit
         (tlb_data_lup[i][TAG_BITS+:PID_BITS] == pid_ext[1]) && //TLB.pid) && // pid hit
-`ifdef EN_MEM // host entries exist even without EN_STRM
+`ifdef EN_VIRT_CARD_MEM // host entries exist even without EN_HOST_MEM
         (tlb_data_lup[i][TAG_BITS+PID_BITS+:STRM_BITS] == strm_ext[1]) && //TLB.strm) && // strm hit
 `endif
         tlb_data_lup[i][TLB_VAL_BIT_OFFS];

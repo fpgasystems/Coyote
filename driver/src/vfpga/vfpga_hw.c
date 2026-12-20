@@ -219,20 +219,24 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
     // concurrent allocations can pick the same block and then fail the space check
     spin_lock(&bus_data->card_lock);
 
-    // If mem_block = -1, find first block with free space to store the buffer
-    // Otherwise, use user-requested memory block
+    // If mem_block = -1, use the first block with free space for the whole buffer, or else
+    // the free space of all blocks, in order; otherwise, use the user-requested memory block
     int32_t target_block = mem_block;
+    uint64_t n_free = 0;
     if (target_block == -1) {
         for (int i = 0; i < bus_data->n_mem_blocks; i++) {
-            if (blocks[i].free_chunks >= n_pages) {
+            n_free += blocks[i].free_chunks;
+            if (target_block == -1 && blocks[i].free_chunks >= n_pages)
                 target_block = i;
-                break;
-            }
         }
+        if (target_block == -1 && n_free >= n_pages)
+            target_block = 0;
+    } else {
+        n_free = blocks[target_block].free_chunks;
     }
 
     // Check sufficient space is available
-    if (target_block == -1 || blocks[target_block].free_chunks < n_pages) {
+    if (target_block == -1 || n_free < n_pages) {
         spin_unlock(&bus_data->card_lock);
         pr_warn("insufficient memory on card to store buffer\n");
         return -ENOMEM;
@@ -241,6 +245,12 @@ int alloc_card_memory(struct vfpga_dev *device, uint64_t *card_physical_address,
     // Obtain the next available physical address, mark it as used and update the card_physical_address list with this page
     struct memory_partition *partition = &blocks[target_block];
     for (int i = 0; i < n_pages; i++) {
+        // Continue in the next block with free space; only a spilled mem_block = -1 buffer gets here,
+        // a single block was checked above to hold all n_pages
+        while (!partition->free_chunks) {
+            partition = &blocks[++target_block];
+        }
+
         // The chunks form a ring and freed chunks become the next allocation candidate, so the
         // chunks following it can still be in use; skip them. This terminates, since there are
         // at least n_pages free chunks

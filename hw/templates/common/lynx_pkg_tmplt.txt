@@ -26,11 +26,13 @@
 
 `timescale 1ns / 1ps
 
-{% if cnfg.en_strm %}
-`define EN_STRM
+{% if cnfg.en_host_mem %}
+`define EN_HOST_MEM
+`define EN_STRM // Deprecated; use EN_HOST_MEM
 {% endif %}
-{% if cnfg.en_mem %}
-`define EN_MEM
+{% if cnfg.en_virt_card_mem %}
+`define EN_VIRT_CARD_MEM
+`define EN_MEM // Deprecated; use EN_VIRT_CARD_MEM
 {% endif %}
 {% if cnfg.en_pr %}
 `define EN_PR
@@ -104,7 +106,8 @@
 {% if cnfg.mult_tcp_axi %}
 `define MULT_TCP_AXI
 {% endif %}
-{% if cnfg.en_mem_stripe %}
+{# Coyote's striping module (axi_stripe); UltraScale+ HBM stripes in the RAMA IP of design_hbm instead #}
+{% if cnfg.en_mem_stripe and (cnfg.fpga_arch == 'versal' or cnfg.en_dcard) %}
 `define EN_MEM_STRIPE
 {% endif %}
 	
@@ -373,6 +376,7 @@ package lynxTypes;
     
     localparam longint MEM_OFFSET = 64'd{{ cnfg.mem_offset }};
     localparam longint MEM_START = 64'd{{ cnfg.mem_start }};
+    localparam longint MEM_END = 64'd{{ cnfg.mem_end }};
     localparam integer N_MEM_BLOCKS = {{ cnfg.n_mem_blocks }};
     localparam integer MEM_BLOCK_BITS = {{ cnfg.mem_block_bits }};
     localparam integer DDR_SIZE = {{ cnfg.ddr_size }};
@@ -393,24 +397,22 @@ package lynxTypes;
     localparam integer AVX_FLOW = {{ cnfg.en_avx }};
     localparam integer BPSS_FLOW = 1;
     localparam integer WB_FLOW = {{ cnfg.en_wb }};
-    localparam integer STRM_FLOW = {{ cnfg.en_strm }};
-    localparam integer HBM_FLOW = {{ cnfg.en_mem and cnfg.en_hcard }};
-    localparam integer DDR_FLOW = {{ cnfg.en_mem and cnfg.en_dcard }};
+    localparam integer STRM_FLOW = {{ cnfg.en_host_mem }};
+    localparam integer HBM_FLOW = {{ cnfg.en_virt_card_mem and cnfg.en_hcard }};
+    localparam integer DDR_FLOW = {{ cnfg.en_virt_card_mem and cnfg.en_dcard }};
     localparam integer RDMA_FLOW = {{ cnfg.en_rdma }};
     localparam integer TCP_FLOW = {{ cnfg.en_tcp }};
     localparam integer N_WBS = {{ cnfg.n_wbs }};
     localparam integer QSFP = {{ cnfg.qsfp }};
 
-    localparam integer N_CARD_AXI = {{ cnfg.n_card_axi }};
-    localparam integer N_STRM_AXI = {{ cnfg.n_strm_axi }};
+    localparam integer N_VIRT_CARD_AXI = {{ cnfg.n_virt_card_axi }};
+    localparam integer N_HOST_AXI = {{ cnfg.n_host_axi }};
+    localparam integer N_CARD_AXI = N_VIRT_CARD_AXI; // Deprecated; use N_VIRT_CARD_AXI
+    localparam integer N_STRM_AXI = N_HOST_AXI; // Deprecated; use N_HOST_AXI
     localparam integer N_RDMA_AXI = {{ cnfg.n_rdma_axi }};
     localparam integer N_TCP_AXI  = {{ cnfg.n_tcp_axi  }};
 
-    {% if cnfg.fpga_arch == 'versal' and cnfg.hbm_impl == 'block' and cnfg.en_mem and cnfg.en_hcard %}
-    localparam integer BLOCK_MEM_IMPL_EN = 1;
-    {% else %}
-    localparam integer BLOCK_MEM_IMPL_EN = 0;
-    {% endif %}
+    localparam integer MEM_STRIPE_EN = {{ cnfg.en_mem_stripe }};
 
     // ========================---------------------------------------------
     // Structs

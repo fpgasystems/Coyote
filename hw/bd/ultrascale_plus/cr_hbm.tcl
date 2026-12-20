@@ -88,7 +88,10 @@ proc create_hier_cell_init_logic { parentCell nameHier } {
   current_bd_instance $oldCurInst
 }
 
+# With striping (EN_MEM_STRIPE), RAMA stripes over all pseudo-channels and splits the bursts for the AXI3 HBM ports;
+# without, a protocol converter splits the bursts
 proc create_hier_cell_path { parentCell nameHier } {
+  upvar #0 cfg cnfg
 
   variable script_folder
 
@@ -162,23 +165,38 @@ proc create_hier_cell_path { parentCell nameHier } {
  create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dwidth_converter:2.1 axi_dwidth_converter_0
  set_property -dict [list CONFIG.MI_DATA_WIDTH.VALUE_SRC USER CONFIG.SI_DATA_WIDTH.VALUE_SRC USER CONFIG.SI_DATA_WIDTH {512} CONFIG.MI_DATA_WIDTH {256}] [get_bd_cells axi_dwidth_converter_0]
  create_bd_cell -type ip -vlnv xilinx.com:ip:axi_clock_converter:2.1 axi_clock_converter_0
- create_bd_cell -type ip -vlnv xilinx.com:ip:rama:1.1 rama_0
- set_property -dict [list CONFIG.G_MEM_INTERLEAVE_TYPE {per_memory} CONFIG.G_MEM_COUNT {32} CONFIG.G_REORDER_QUEUE_DEPTH {512}] [get_bd_cells rama_0]
 
   # Create interface connections
   connect_bd_intf_net [get_bd_intf_pins S_AXI] [get_bd_intf_pins slice_0/S_AXI] 
   connect_bd_intf_net [get_bd_intf_pins slice_0/M_AXI] [get_bd_intf_pins axi_clock_converter_0/S_AXI]
   connect_bd_intf_net [get_bd_intf_pins axi_clock_converter_0/M_AXI] [get_bd_intf_pins slice_1/S_AXI]
   connect_bd_intf_net [get_bd_intf_pins slice_1/M_AXI] [get_bd_intf_pins axi_dwidth_converter_0/S_AXI]
-  connect_bd_intf_net [get_bd_intf_pins axi_dwidth_converter_0/M_AXI] [get_bd_intf_pins slice_2/s_axi]
-  connect_bd_intf_net [get_bd_intf_pins slice_2/m_axi] [get_bd_intf_pins rama_0/s_axi]
-  connect_bd_intf_net [get_bd_intf_pins rama_0/m_axi] [get_bd_intf_pins M_AXI]
 
   # Create port connections
   connect_bd_net [get_bd_pins aclk] [get_bd_pins axi_clock_converter_0/s_axi_aclk] [get_bd_pins slice_0/aclk] 
   connect_bd_net [get_bd_pins aresetn] [get_bd_pins axi_clock_converter_0/s_axi_aresetn] [get_bd_pins slice_0/aresetn] 
-  connect_bd_net [get_bd_pins hclk] [get_bd_pins axi_clock_converter_0/m_axi_aclk] [get_bd_pins rama_0/axi_aclk] [get_bd_pins axi_dwidth_converter_0/s_axi_aclk] [get_bd_pins slice_1/aclk] [get_bd_pins slice_2/aclk]
-  connect_bd_net [get_bd_pins hresetn] [get_bd_pins axi_clock_converter_0/m_axi_aresetn] [get_bd_pins rama_0/axi_aresetn] [get_bd_pins axi_dwidth_converter_0/s_axi_aresetn] [get_bd_pins slice_1/aresetn] [get_bd_pins slice_2/aresetn]
+
+  if {$cnfg(en_mem_stripe) eq 0} {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:axi_protocol_converter:2.1 axi_protocol_converter_0
+    set_property -dict [list CONFIG.SI_PROTOCOL {AXI4} CONFIG.MI_PROTOCOL {AXI3} CONFIG.TRANSLATION_MODE {2}] [get_bd_cells axi_protocol_converter_0]
+
+    connect_bd_intf_net [get_bd_intf_pins axi_dwidth_converter_0/M_AXI] [get_bd_intf_pins axi_protocol_converter_0/S_AXI]
+    connect_bd_intf_net [get_bd_intf_pins axi_protocol_converter_0/M_AXI] [get_bd_intf_pins slice_2/s_axi]
+    connect_bd_intf_net [get_bd_intf_pins slice_2/m_axi] [get_bd_intf_pins M_AXI]
+
+    connect_bd_net [get_bd_pins hclk] [get_bd_pins axi_clock_converter_0/m_axi_aclk] [get_bd_pins axi_protocol_converter_0/aclk] [get_bd_pins axi_dwidth_converter_0/s_axi_aclk] [get_bd_pins slice_1/aclk] [get_bd_pins slice_2/aclk]
+    connect_bd_net [get_bd_pins hresetn] [get_bd_pins axi_clock_converter_0/m_axi_aresetn] [get_bd_pins axi_protocol_converter_0/aresetn] [get_bd_pins axi_dwidth_converter_0/s_axi_aresetn] [get_bd_pins slice_1/aresetn] [get_bd_pins slice_2/aresetn]
+  } else {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:rama:1.1 rama_0
+    set_property -dict [list CONFIG.G_MEM_INTERLEAVE_TYPE {per_memory} CONFIG.G_MEM_COUNT {32} CONFIG.G_REORDER_QUEUE_DEPTH {512}] [get_bd_cells rama_0]
+
+    connect_bd_intf_net [get_bd_intf_pins axi_dwidth_converter_0/M_AXI] [get_bd_intf_pins slice_2/s_axi]
+    connect_bd_intf_net [get_bd_intf_pins slice_2/m_axi] [get_bd_intf_pins rama_0/s_axi]
+    connect_bd_intf_net [get_bd_intf_pins rama_0/m_axi] [get_bd_intf_pins M_AXI]
+
+    connect_bd_net [get_bd_pins hclk] [get_bd_pins axi_clock_converter_0/m_axi_aclk] [get_bd_pins rama_0/axi_aclk] [get_bd_pins axi_dwidth_converter_0/s_axi_aclk] [get_bd_pins slice_1/aclk] [get_bd_pins slice_2/aclk]
+    connect_bd_net [get_bd_pins hresetn] [get_bd_pins axi_clock_converter_0/m_axi_aresetn] [get_bd_pins rama_0/axi_aresetn] [get_bd_pins axi_dwidth_converter_0/s_axi_aresetn] [get_bd_pins slice_1/aresetn] [get_bd_pins slice_2/aresetn]
+  }
 
   # Restore current instance
   current_bd_instance $oldCurInst
@@ -600,25 +618,53 @@ proc cr_bd_design_hbm { parentCell } {
     connect_bd_net [get_bd_pins hbm_reset_sync_SLR0/interconnect_aresetn] [get_bd_pins path_$i/hresetn]
  }
 
-if {$cnfg(fdev) eq "u55c"} {
-   for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {  
-      set cmd "[format "connect_bd_intf_net \[get_bd_intf_pins hbm_inst/SAXI_%02d_8HI] -boundary_type upper \[get_bd_intf_pins path_$i/M_AXI]" $i]"
-      eval $cmd
-   }
+# HBM port of each memory channel (axi_mem order: network, sync/offload, vFPGA). As the V80 NMUs, the vFPGA card streams are
+# spread over the ports above MEM_START, for place and route; without striping, port first_port + b is driver block b
+# (get_card_target_block). The network channels take the port of their buffers (TCP 0, RDMA 256 MiB) if free, the others the lowest free port
+set port_bits    [expr {$cnfg(hbm_size) - 5}]
+set first_port   [expr {$cnfg(mem_start) >> $port_bits}]
+set n_ports      [expr {32 - $first_port}]
+set n_vfpga_chan [expr {$cnfg(en_virt_card_mem) ? $cnfg(n_reg) * $cnfg(n_virt_card_axi) : 0}]
 
-   for {set i $cnfg(n_mem_chan)}  {$i < 32} {incr i} {   
-      set cmd "[format "connect_bd_intf_net \[get_bd_intf_pins hbm_inst/SAXI_%02d_8HI] -boundary_type upper \[get_bd_intf_ports axi_toff_in_%d]" $i [expr {$i - $cnfg(n_mem_chan)}]]"
-      eval $cmd
+set hbm_port_gap [expr {double($n_ports) / ($n_vfpga_chan + 1)}]
+set vfpga_ports {}
+for {set i 1}  {$i <= $n_vfpga_chan} {incr i} {
+   if {$n_vfpga_chan == $n_ports} {
+      lappend vfpga_ports [expr {$first_port + $i - 1}]
+   } else {
+      lappend vfpga_ports [expr {$first_port + round($i * $hbm_port_gap) - 1}]
    }
-} else {
-   for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {  
-      set cmd "[format "connect_bd_intf_net \[get_bd_intf_pins hbm_inst/SAXI_%02d] -boundary_type upper \[get_bd_intf_pins path_$i/M_AXI]" $i]"
-      eval $cmd
-   }
+}
 
-   for {set i $cnfg(n_mem_chan)}  {$i < 32} {incr i} {   
-      set cmd "[format "connect_bd_intf_net \[get_bd_intf_pins hbm_inst/SAXI_%02d] -boundary_type upper \[get_bd_intf_ports axi_toff_in_%d]" $i [expr {$i - $cnfg(n_mem_chan)}]]"
-      eval $cmd
+set shell_ports {}
+if {$cnfg(en_tcp)} { lappend shell_ports 0 }
+if {$cnfg(en_rdma)} { lappend shell_ports [expr {0x10000000 >> $port_bits}] }
+if {$cnfg(en_virt_card_mem)} { lappend shell_ports -1 }
+
+set hbm_ports {}
+set taken $vfpga_ports
+foreach port $shell_ports {
+   if {$port == -1 || $port in $taken} {
+      set port 0
+      while {$port in $taken} { incr port }
+   }
+   lappend taken $port
+   lappend hbm_ports $port
+}
+set hbm_ports [concat $hbm_ports $vfpga_ports]
+
+# On the u55c, the HBM ports are named SAXI_%02d_8HI
+set hbm_port_sfx [expr {$cnfg(fdev) eq "u55c" ? "_8HI" : ""}]
+
+# Unused HBM ports are tied off
+set n_toff 0
+for {set p 0}  {$p < 32} {incr p} {
+   set i [lsearch -exact $hbm_ports $p]
+   if {$i != -1} {
+      connect_bd_intf_net [get_bd_intf_pins [format "hbm_inst/SAXI_%02d%s" $p $hbm_port_sfx]] -boundary_type upper [get_bd_intf_pins path_$i/M_AXI]
+   } else {
+      connect_bd_intf_net [get_bd_intf_pins [format "hbm_inst/SAXI_%02d%s" $p $hbm_port_sfx]] -boundary_type upper [get_bd_intf_ports axi_toff_in_$n_toff]
+      incr n_toff
    }
 }
 

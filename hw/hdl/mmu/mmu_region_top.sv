@@ -49,7 +49,7 @@ module mmu_region_top #(
 	metaIntf.s 						    s_bpss_rd_sq,
 	metaIntf.s						    s_bpss_wr_sq,
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 	// Stream DMAs
     dmaIntf.m                           m_rd_HDMA,
     dmaIntf.m                           m_wr_HDMA,
@@ -58,10 +58,10 @@ module mmu_region_top #(
 
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     // Card DMAs
-    dmaIntf.m                           m_rd_DDMA [N_CARD_AXI],
-    dmaIntf.m                           m_wr_DDMA [N_CARD_AXI],
+    dmaIntf.m                           m_rd_DDMA [N_VIRT_CARD_AXI],
+    dmaIntf.m                           m_wr_DDMA [N_VIRT_CARD_AXI],
     metaIntf.m                          m_rd_card_done,
     metaIntf.m                          m_wr_card_done,
 
@@ -161,6 +161,9 @@ assign lTlb.valid = mutex[1] ? wr_lTlb.valid : rd_lTlb.valid;
 assign sTlb.valid = mutex[1] ? wr_sTlb.valid : rd_sTlb.valid;
 
 // TLBs
+logic lTlb_upd, sTlb_upd, tlb_upd;
+assign tlb_upd = lTlb_upd | sTlb_upd;
+
 tlb_controller #(
     .TLB_ORDER(TLB_L_ORDER),
     .PG_BITS(PG_L_BITS),
@@ -171,7 +174,8 @@ tlb_controller #(
     .aclk(aclk),
     .aresetn(aresetn),
     .s_axis(axis_lTlb),
-    .TLB(lTlb)
+    .TLB(lTlb),
+    .upd(lTlb_upd)
 );
 
 tlb_controller #(
@@ -184,7 +188,8 @@ tlb_controller #(
     .aclk(aclk),
     .aresetn(aresetn),
     .s_axis(axis_sTlb),
-    .TLB(sTlb)
+    .TLB(sTlb),
+    .upd(sTlb_upd)
 );
 
 // TLB slaves
@@ -213,7 +218,7 @@ tlb_slave_axil #(
 // ----------------------------------------------------------------------------------------
 // FSM
 // ----------------------------------------------------------------------------------------
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     // FSM
     dmaIntf rd_HDMA_fsm ();
     dmaIntf wr_HDMA_fsm ();
@@ -231,22 +236,22 @@ tlb_slave_axil #(
     dmaIntf wr_HDMA_cred ();
 `endif
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     // FSM
-    dmaIntf rd_DDMA_fsm [N_CARD_AXI] ();
-    dmaIntf wr_DDMA_fsm [N_CARD_AXI] ();
+    dmaIntf rd_DDMA_fsm [N_VIRT_CARD_AXI] ();
+    dmaIntf wr_DDMA_fsm [N_VIRT_CARD_AXI] ();
 
     // Queue
-    dmaIntf rd_DDMA_fsm_q [N_CARD_AXI] ();
-    dmaIntf wr_DDMA_fsm_q [N_CARD_AXI] ();
+    dmaIntf rd_DDMA_fsm_q [N_VIRT_CARD_AXI] ();
+    dmaIntf wr_DDMA_fsm_q [N_VIRT_CARD_AXI] ();
 
     // Parsing
-    dmaIntf rd_DDMA_parsed [N_CARD_AXI] ();
-    dmaIntf wr_DDMA_parsed [N_CARD_AXI] ();
+    dmaIntf rd_DDMA_parsed [N_VIRT_CARD_AXI] ();
+    dmaIntf wr_DDMA_parsed [N_VIRT_CARD_AXI] ();
 
     // Credits
-    dmaIntf rd_DDMA_cred [N_CARD_AXI] ();
-    dmaIntf wr_DDMA_cred [N_CARD_AXI] ();
+    dmaIntf rd_DDMA_cred [N_VIRT_CARD_AXI] ();
+    dmaIntf wr_DDMA_cred [N_VIRT_CARD_AXI] ();
 `endif
 
 // TLB rd FSM
@@ -258,11 +263,11 @@ tlb_fsm #(
     .aresetn(aresetn),
     .lTlb(rd_lTlb),
     .sTlb(rd_sTlb),
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     .m_host_done(m_rd_host_done),
     .m_HDMA(rd_HDMA_fsm),
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     .m_card_done(m_rd_card_done),
     .m_DDMA(rd_DDMA_fsm),
 `endif
@@ -277,7 +282,8 @@ tlb_fsm #(
 
     .lock(rd_lock),
 	.unlock(rd_unlock),
-	.mutex(mutex)
+	.mutex(mutex),
+    .tlb_upd(tlb_upd)
 );
 
 // TLB wr FSM
@@ -289,11 +295,11 @@ tlb_fsm #(
     .aresetn(aresetn),
     .lTlb(wr_lTlb),
     .sTlb(wr_sTlb),
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     .m_host_done(m_wr_host_done),
     .m_HDMA(wr_HDMA_fsm),
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     .m_card_done(m_wr_card_done),
     .m_DDMA(wr_DDMA_fsm),
 `endif
@@ -308,13 +314,14 @@ tlb_fsm #(
 
     .lock(wr_lock),
 	.unlock(wr_unlock),
-	.mutex(mutex)
+	.mutex(mutex),
+    .tlb_upd(tlb_upd)
 );
 
 // ----------------------------------------------------------------------------------------
 // Queueing stage
 // ----------------------------------------------------------------------------------------
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     // HDMA
     dma_req_queue inst_rd_q_fsm_hdma (.aclk(aclk), .aresetn(aresetn), .s_req(rd_HDMA_fsm), .m_req(rd_HDMA_fsm_q));
     dma_req_queue inst_wr_q_fsm_hdma (.aclk(aclk), .aresetn(aresetn), .s_req(wr_HDMA_fsm), .m_req(wr_HDMA_fsm_q));
@@ -324,15 +331,15 @@ tlb_fsm #(
     `DMA_REQ_ASSIGN(wr_HDMA_fsm_q, wr_HDMA_parsed)
 `endif
 
-`ifdef EN_MEM
-    for(genvar i = 0; i < N_CARD_AXI; i++) begin
+`ifdef EN_VIRT_CARD_MEM
+    for(genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
         // DDMA
         dma_req_queue inst_rd_q_fsm_ddma (.aclk(aclk), .aresetn(aresetn), .s_req(rd_DDMA_fsm[i]), .m_req(rd_DDMA_fsm_q[i]));
         dma_req_queue inst_wr_q_fsm_ddma (.aclk(aclk), .aresetn(aresetn), .s_req(wr_DDMA_fsm[i]), .m_req(wr_DDMA_fsm_q[i]));
     end
 
     // Parsing 
-    for(genvar i = 0; i < N_CARD_AXI; i++) begin
+    for(genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
         `DMA_REQ_ASSIGN(rd_DDMA_fsm_q[i], rd_DDMA_parsed[i])
         `DMA_REQ_ASSIGN(wr_DDMA_fsm_q[i], wr_DDMA_parsed[i])
     end
@@ -342,13 +349,13 @@ tlb_fsm #(
 // Credits and output
 // ----------------------------------------------------------------------------------------
 
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     `DMA_REQ_ASSIGN(rd_HDMA_parsed, m_rd_HDMA)
     `DMA_REQ_ASSIGN(wr_HDMA_parsed, m_wr_HDMA)
 `endif
 
-`ifdef EN_MEM
-    for(genvar i = 0; i < N_CARD_AXI; i++) begin
+`ifdef EN_VIRT_CARD_MEM
+    for(genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
         `DMA_REQ_ASSIGN(rd_DDMA_parsed[i], m_rd_DDMA[i])
         `DMA_REQ_ASSIGN(wr_DDMA_parsed[i], m_wr_DDMA[i])
     end

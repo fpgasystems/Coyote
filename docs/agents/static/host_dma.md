@@ -39,11 +39,11 @@
 
 | Static channel idx | Name | H2C (read) user | C2H (write) user | Decoupled? |
 |---|---|---|---|---|
-| `0` | host streaming (`STRM_CHAN` when `EN_STRM`) | vFPGA reads from host | vFPGA writes to host | yes |
-| `1` | card / migration (`CARD_CHAN` when `EN_MEM`; if streaming is off this becomes channel 0) | offload (host -> card memory) | sync (card memory -> host) | yes |
+| `0` | host streaming (`STRM_CHAN` when `EN_HOST_MEM`) | vFPGA reads from host | vFPGA writes to host | yes |
+| `1` | card / migration (`CARD_CHAN` when `EN_VIRT_CARD_MEM`; if streaming is off this becomes channel 0) | offload (host -> card memory) | sync (card memory -> host) | yes |
 | `N_SCHAN` (=2) | PR & writeback | **PR bitstream** (`static_slave` -> `m_pr_dma_rd_req`) | **writeback** (`wback_dma`) | no (PR); WB yes (`s_wback` decoupled) |
 
-- Shell channels not enabled by `EN_STRM`/`EN_MEM` are tied off in the shell ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt), `tie_off_s/m()`).
+- Shell channels not enabled by `EN_HOST_MEM`/`EN_VIRT_CARD_MEM` are tied off in the shell ([shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt), `tie_off_s/m()`).
 - `dma_rd_req_int[N_SCHAN]` is driven by `static_slave`; `dma_wr_req_int[N_SCHAN]` by `wback_dma` (through `dcpl_static`); `axis_dyn_out_int[N_SCHAN]` is the PR data sink; `axis_dyn_in_int[N_SCHAN]` the writeback data source.
 - The PR/WB channel is the only one monitored by `pr_stats` (static registers 11-16; on Versal PR data beats are not countable, the counters see 32 KiB descriptors and no completions; prebuilt checkpoints: 4 KiB descriptors with completions). Shell-side stats for channels 0..N_SCHAN-1 are in the shell register file (`hdma_debug[12]`, read via `IOCTL_SHELL_HDMA_STATS`).
 - Driver channel limits: `XDMA_MAX_NUM_CHANNELS=3`; `QDMA_N_ACTIVE_QUEUES=64` per direction.
@@ -181,7 +181,7 @@ See also [../driver.md](../driver.md#static-layer--host-dma), [../driver.md](../
 | `N_OUTSTANDING` | QDMA write queues per channel (and shell outstanding requests); `N_OUTSTANDING * N_HCHAN <= 64` required by `QDMA_N_ACTIVE_QUEUES` (64 prefetch tags assumed in the driver) |
 | `PCIE_GEN` (4/5), `SCLK_F` | Versal link config / static clock (throughput) |
 | `EN_WB` | writeback on/off |
-| `EN_STRM`, `EN_MEM` | which of channel 0/1 are live |
+| `EN_HOST_MEM`, `EN_VIRT_CARD_MEM` | which of channel 0/1 are live |
 | `NR_ST_S0/S1` | slice depths |
 | `NR_HST` | `HDMA_STATS_DELAY` (stats register delay, not a slice depth) |
 | Driver: `TARGET_PLATFORM`, `QDMA_N_ACTIVE_QUEUES`, `DMA_BIT_MASK(44)` | platform build and limits |

@@ -87,8 +87,8 @@ Members ([cThread.hpp](../../sw/include/coyote/cThread.hpp)): `fd`, `vfid`, `cti
 
 | Call | Checks | Action |
 |---|---|---|
-| `invoke(LOCAL_OFFLOAD\|LOCAL_SYNC, syncSg)` | `en_mem` | ioctl `OFFLOAD_REQ`/`SYNC_REQ{addr,len,ctid}` (not a register write) |
-| `invoke(LOCAL_READ\|LOCAL_WRITE, localSg, last)` | `en_strm\|\|en_mem` | READ: `postCmd(0,0,vaddr,ctrl)`; WRITE: `postCmd(vaddr,ctrl,0,0)` |
+| `invoke(LOCAL_OFFLOAD\|LOCAL_SYNC, syncSg)` | `en_virt_card_mem` | ioctl `OFFLOAD_REQ`/`SYNC_REQ{addr,len,ctid}` (not a register write) |
+| `invoke(LOCAL_READ\|LOCAL_WRITE, localSg, last)` | `en_host_mem\|\|en_virt_card_mem` | READ: `postCmd(0,0,vaddr,ctrl)`; WRITE: `postCmd(vaddr,ctrl,0,0)` |
 | `invoke(LOCAL_TRANSFER, src, dst, last)` | same | `postCmd(dst.addr, dst.ctrl, src.addr, src.ctrl)` |
 | `invoke(REMOTE_RDMA_{READ,WRITE,SEND}, rdmaSg, last)` | `en_rdma` | if local IP == remote IP: `memcpy(remote, local)` **in every case** (wrong direction for `REMOTE_RDMA_READ`, SW-03); else builds a local and a remote command (opcode `oper - REMOTE_OFFS_OPS`(6): READ 0, WRITE 1, SEND 2; remote uses `STRM_RDMA`), swaps src/dst for READ, `postCmd`. Only the *remote* half carries `CTRL_START` (`ctrl_cmd_r` in [cThread.cpp](../../sw/src/cThread.cpp)); the local half is a descriptor without START |
 | `listenTcp(port)`, `stopListenTcp(port)`, `openConnTcp(ip, port)`, `closeConnTcp(sid)` | `en_tcp` | TCP connection management only: write `TCP_OPEN_PORT_REG` (bit 15 = stop) / `TCP_OPEN_CONN_REG` / `TCP_CLOSE_CONN_REG` under the vFPGA's management lock (`MgmtLock`: `flock(fd, LOCK_EX)` on the vFPGA's device file, also taken by `writeQpContext`; the kernel releases it if the holder dies). A listen/open is written only when the busy bit of its `*_STAT_REG` is clear and then polled until busy clears (`pollTcpStat`); a close waits for the busy bit of `TCP_CLOSE_CONN_REG`. `openConnTcp` closes the session of an earlier timed-out open that succeeded. Sessions opened or listened on are closed in the destructor. TCP data has no `invoke`: the vFPGA uses `sq_wr`/`sq_rd` ([services/network.md](services/network.md#51-tcpip-toe-on-the-generic-interfaces)) |
@@ -200,12 +200,12 @@ RTL: [services/memory.md](services/memory.md); driver: [driver.md#card-memory](d
 
 | SW | Ioctl / field | Driver | RTL path |
 |---|---|---|---|
-| `CoyoteAlloc.mem_block` (Versal HBM pseudo-channel selector; `-1` = any; ignored on US+) | `userMap` `tmp[3]` | `alloc_card_memory` ([vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)), `mem_block` remap in `get_card_target_block` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)) | HBM/DDR ports per vFPGA |
+| `CoyoteAlloc.mem_block` (HBM block selector without striping, `EN_MEM_STRIPE=0`; `-1` = any free memory, the only value accepted with striping) | `userMap` `tmp[3]` | `alloc_card_memory` ([vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)), `mem_block` remap in `get_card_target_block` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)) | HBM/DDR ports per vFPGA |
 | `CoyoteAlloc.lazy_card_alloc` (allocate card memory on the first migration to the card; default `false`) | `userMap` `tmp[4]` | `alloc_user_card_pages` ([vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c)) | `LOCAL_OFFLOAD`, `STRM_CARD` |
 | `invoke(LOCAL_OFFLOAD/LOCAL_SYNC, syncSg)` | `OFFLOAD_REQ` / `SYNC_REQ` | `offload_user_pages` / `sync_user_pages` -> `trigger_dma_{offload,sync}` (`offl_*`/`sync_*` regs) | card DMA (`hw/hdl/cdma`) between host and card memory |
 | `localSg.stream = STRM_CARD` (0) in `invoke(LOCAL_READ/WRITE/TRANSFER)` | command `strm` field | page fault with CARD access: driver migrates to card and maps with `host=0` | vFPGA `axis_card_*` streams via striping |
 
-Requires `fcnfg.en_mem`. SW never sees card addresses.
+Requires `fcnfg.en_virt_card_mem`. SW never sees card addresses.
 
 ## Networking
 

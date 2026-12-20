@@ -61,12 +61,12 @@ module tb_user;
     mailbox #(c_trs_ack) ack_mbx = new();
 
     // Host memory streams
-    mailbox #(c_trs_req) host_recv_mbx[N_STRM_AXI];
-    mailbox #(c_trs_req) host_send_mbx[N_STRM_AXI];
+    mailbox #(c_trs_req) host_recv_mbx[N_HOST_AXI];
+    mailbox #(c_trs_req) host_send_mbx[N_HOST_AXI];
 
     // Card memory streams
-    mailbox #(c_trs_req) card_recv_mbx[N_CARD_AXI];
-    mailbox #(c_trs_req) card_send_mbx[N_CARD_AXI];
+    mailbox #(c_trs_req) card_recv_mbx[N_VIRT_CARD_AXI];
+    mailbox #(c_trs_req) card_send_mbx[N_VIRT_CARD_AXI];
 
     // RDMA streams
     mailbox #(c_trs_req) rdma_rrsp_recv_mbx[N_RDMA_AXI];
@@ -111,23 +111,23 @@ module tb_user;
 
     // Host
     // This stuff still has to exist even if streams are not enabled for offload and sync purposes
-    AXI4SR #(.AXI4S_DATA_BITS(AXI_DATA_BITS)) axis_host_recv[N_STRM_AXI](.*);
-    AXI4SR #(.AXI4S_DATA_BITS(AXI_DATA_BITS)) axis_host_send[N_STRM_AXI](.*);
+    AXI4SR #(.AXI4S_DATA_BITS(AXI_DATA_BITS)) axis_host_recv[N_HOST_AXI](.*);
+    AXI4SR #(.AXI4S_DATA_BITS(AXI_DATA_BITS)) axis_host_send[N_HOST_AXI](.*);
 
-    c_axisr host_recv_drv[N_STRM_AXI];
-    c_axisr host_send_drv[N_STRM_AXI];
+    c_axisr host_recv_drv[N_HOST_AXI];
+    c_axisr host_send_drv[N_HOST_AXI];
 
-    mem_mock #(N_STRM_AXI) host_mem_mock; 
+    mem_mock #(N_HOST_AXI) host_mem_mock; 
 
     // Card
-`ifdef EN_MEM
-    AXI4SR axis_card_recv[N_CARD_AXI](.*);
-    AXI4SR axis_card_send[N_CARD_AXI](.*);
+`ifdef EN_VIRT_CARD_MEM
+    AXI4SR axis_card_recv[N_VIRT_CARD_AXI](.*);
+    AXI4SR axis_card_send[N_VIRT_CARD_AXI](.*);
 
-    c_axisr card_recv_drv[N_CARD_AXI];
-    c_axisr card_send_drv[N_CARD_AXI];
+    c_axisr card_recv_drv[N_VIRT_CARD_AXI];
+    c_axisr card_send_drv[N_VIRT_CARD_AXI];
 
-    mem_mock #(N_CARD_AXI) card_mem_mock;
+    mem_mock #(N_VIRT_CARD_AXI) card_mem_mock;
 `endif
 
     // RDMA
@@ -169,11 +169,11 @@ module tb_user;
     `ifdef EN_NET
         .rq_wr(rq_wr),
     `endif
-    `ifdef EN_STRM
+    `ifdef EN_HOST_MEM
         .axis_host_recv(axis_host_recv),
         .axis_host_send(axis_host_send),
     `endif
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         .axis_card_recv(axis_card_recv),
         .axis_card_send(axis_card_send),
     `endif
@@ -202,10 +202,10 @@ module tb_user;
 
             gen.run_gen();
 
-        `ifdef EN_STRM
+        `ifdef EN_HOST_MEM
             host_mem_mock.run();
         `endif
-        `ifdef EN_MEM
+        `ifdef EN_VIRT_CARD_MEM
             card_mem_mock.run();
         `endif
         `ifdef EN_RDMA
@@ -222,7 +222,7 @@ module tb_user;
         join
     endtask
 
-    for (genvar i = 0; i < N_STRM_AXI; i++) begin
+    for (genvar i = 0; i < N_HOST_AXI; i++) begin
         initial begin
             host_recv_mbx[i] = new();
             host_send_mbx[i] = new();
@@ -232,8 +232,8 @@ module tb_user;
         end
     end
 
-`ifdef EN_MEM
-    for (genvar i = 0; i < N_CARD_AXI; i++) begin
+`ifdef EN_VIRT_CARD_MEM
+    for (genvar i = 0; i < N_VIRT_CARD_AXI; i++) begin
         initial begin
             card_recv_mbx[i] = new();
             card_send_mbx[i] = new();
@@ -292,7 +292,7 @@ module tb_user;
         );
 
         // Card memory
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         card_mem_mock = new(
             "CARD",
             ack_mbx,
@@ -337,7 +337,7 @@ module tb_user;
             rdma_rrsp_recv_mbx,
             rdma_rrsp_send_mbx,
             host_mem_mock,
-        `ifdef EN_MEM
+        `ifdef EN_VIRT_CARD_MEM
             card_mem_mock,
         `endif
         `ifdef EN_RDMA
@@ -368,7 +368,7 @@ module tb_user;
         ctrl_sim.initialize();
         notify_sim.initialize();
         host_mem_mock.initialize();
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         card_mem_mock.initialize();
     `endif
     `ifdef EN_RDMA

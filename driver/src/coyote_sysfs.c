@@ -250,8 +250,8 @@ ssize_t cyt_attr_cnfg_show(struct kobject *kobj, struct kobj_attribute *attr, ch
         "probe shell ID: %08x\n"
         "number of channels: %d\n"
         "number of vFPGAs: %d\n"
-        "enabled streams: %d\n"
-        "enabled memory: %d\n"
+        "enabled host memory: %d\n"
+        "enabled virtualized card memory: %d\n"
         "enabled dynamic reconfiguration: %d\n"
         "enabled RDMA: %d\n"
         "enabled TCP/IP: %d\n"
@@ -267,8 +267,8 @@ ssize_t cyt_attr_cnfg_show(struct kobject *kobj, struct kobj_attribute *attr, ch
         bus_data->probe_shell,
         bus_data->n_fpga_chan,
         bus_data->n_fpga_reg,
-        bus_data->en_strm,
-        bus_data->en_mem,
+        bus_data->en_host_mem,
+        bus_data->en_virt_card_mem,
         bus_data->en_pr,
         bus_data->en_rdma,
         bus_data->en_tcp,

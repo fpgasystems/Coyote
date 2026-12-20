@@ -38,10 +38,10 @@
  */
 class memory_simulation;
     mailbox #(c_trs_ack) acks_mbx;
-    mailbox #(c_trs_req) host_strm_rd_mbx[N_STRM_AXI];
-    mailbox #(c_trs_req) host_strm_wr_mbx[N_STRM_AXI];
-    mailbox #(c_trs_req) card_strm_rd_mbx[N_CARD_AXI];
-    mailbox #(c_trs_req) card_strm_wr_mbx[N_CARD_AXI];
+    mailbox #(c_trs_req) host_strm_rd_mbx[N_HOST_AXI];
+    mailbox #(c_trs_req) host_strm_wr_mbx[N_HOST_AXI];
+    mailbox #(c_trs_req) card_strm_rd_mbx[N_VIRT_CARD_AXI];
+    mailbox #(c_trs_req) card_strm_wr_mbx[N_VIRT_CARD_AXI];
 
     mailbox #(c_trs_req) rdma_strm_rreq_recv_mbx[N_RDMA_AXI];
     mailbox #(c_trs_req) rdma_strm_rreq_send_mbx[N_RDMA_AXI];
@@ -54,9 +54,9 @@ class memory_simulation;
     vaddr_t host_sync_vaddr = -1;
     event host_sync_done;
 
-    mem_mock #(N_STRM_AXI) host_mem_mock;
-`ifdef EN_MEM
-    mem_mock #(N_CARD_AXI) card_mem_mock;
+    mem_mock #(N_HOST_AXI) host_mem_mock;
+`ifdef EN_VIRT_CARD_MEM
+    mem_mock #(N_VIRT_CARD_AXI) card_mem_mock;
 `endif
 `ifdef EN_RDMA
     mem_mock #(N_RDMA_AXI) rdma_mem_mock_remote;
@@ -74,17 +74,17 @@ class memory_simulation;
 
     function new(
         mailbox #(c_trs_ack) acks_mbx,
-        mailbox #(c_trs_req) host_strm_rd_mbx[N_STRM_AXI],
-        mailbox #(c_trs_req) host_strm_wr_mbx[N_STRM_AXI],
-        mailbox #(c_trs_req) card_strm_rd_mbx[N_CARD_AXI],
-        mailbox #(c_trs_req) card_strm_wr_mbx[N_CARD_AXI],
+        mailbox #(c_trs_req) host_strm_rd_mbx[N_HOST_AXI],
+        mailbox #(c_trs_req) host_strm_wr_mbx[N_HOST_AXI],
+        mailbox #(c_trs_req) card_strm_rd_mbx[N_VIRT_CARD_AXI],
+        mailbox #(c_trs_req) card_strm_wr_mbx[N_VIRT_CARD_AXI],
         mailbox #(c_trs_req) rdma_strm_rreq_recv_mbx[N_RDMA_AXI],
         mailbox #(c_trs_req) rdma_strm_rreq_send_mbx[N_RDMA_AXI],
         mailbox #(c_trs_req) rdma_strm_rrsp_recv_mbx[N_RDMA_AXI],
         mailbox #(c_trs_req) rdma_strm_rrsp_send_mbx[N_RDMA_AXI],
-        mem_mock #(N_STRM_AXI) host_mem_mock,
-    `ifdef EN_MEM
-        mem_mock #(N_CARD_AXI) card_mem_mock,
+        mem_mock #(N_HOST_AXI) host_mem_mock,
+    `ifdef EN_VIRT_CARD_MEM
+        mem_mock #(N_VIRT_CARD_AXI) card_mem_mock,
     `endif
     `ifdef EN_RDMA
         mem_mock #(N_RDMA_AXI) rdma_mem_mock_remote,
@@ -110,7 +110,7 @@ class memory_simulation;
         this.rdma_strm_rrsp_send_mbx = rdma_strm_rrsp_send_mbx;
 
         this.host_mem_mock = host_mem_mock;
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         this.card_mem_mock = card_mem_mock;
     `endif
     `ifdef EN_RDMA
@@ -137,7 +137,7 @@ class memory_simulation;
     endclass
 
     function void write(vaddr_t vaddr, ref byte data[]);
-        mem_utils#(N_STRM_AXI)::mem_mock_write(host_mem_mock, vaddr, data);
+        mem_utils#(N_HOST_AXI)::mem_mock_write(host_mem_mock, vaddr, data);
         if (host_sync_vaddr == vaddr) begin
             host_sync_vaddr = -1;
             `DEBUG(("Host sync done"))
@@ -182,7 +182,7 @@ class memory_simulation;
         end
     endfunction
 
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     function void get_card_segs(vaddr_t vaddr, vaddr_t len, ref mem_seg_t segs[$]);
         if (!card_mem_mock.mem.get_segs(vaddr, len, segs)) begin
             `FATAL(("%s: There was no memory segment for vaddr %x, len %0d", card_mem_mock.name, vaddr, len))
@@ -235,14 +235,14 @@ class memory_simulation;
 
     function void userMap(vaddr_t vaddr, vaddr_t size);
         host_mem_mock.malloc(vaddr, size);
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         card_mem_mock.malloc(vaddr, size);
     `endif
     endfunction
 
     function void userUnmap(vaddr_t vaddr);
         host_mem_mock.free(vaddr);
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         card_mem_mock.free(vaddr);
     `endif
     endfunction
@@ -261,7 +261,7 @@ class memory_simulation;
     task invokeRead(c_trs_req trs); // Transfer request to the correct driver
         if (trs.data.strm == STRM_HOST) begin
             host_strm_rd_mbx[trs.data.dest].put(trs);
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         end else if (trs.data.strm == STRM_CARD) begin
             // If card memory data is accessed from the vFPGA side for the first time, pagefault and get the data from the host memory
             mem_seg_t pagefault_segs[$];
@@ -287,7 +287,7 @@ class memory_simulation;
     task invokeWrite(c_trs_req trs); // Transfer request to the correct driver
         if (trs.data.strm == STRM_HOST) begin
             host_strm_wr_mbx[trs.data.dest].put(trs);
-    `ifdef EN_MEM
+    `ifdef EN_VIRT_CARD_MEM
         end else if (trs.data.strm == STRM_CARD) begin
             mem_seg_t card_segs[$];
             get_card_segs(trs.data.vaddr, trs.data.len, card_segs);
@@ -318,7 +318,7 @@ class memory_simulation;
                 `DEBUG(("Waiting for host read sync..."))
                 @(host_sync_done);
                 @(sq_rd_mon.meta.cbs);
-        `ifdef EN_MEM
+        `ifdef EN_VIRT_CARD_MEM
             end else if (trs.data.strm == STRM_CARD) begin
                 // Because the simulation does not know about pages, only about memory segments, we get the whole memory segments on a pagefault
                 mem_seg_t pagefault_segs[$];

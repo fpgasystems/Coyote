@@ -149,40 +149,40 @@ HBM configuration & performance
 The V80 includes 2 HBM stacks of 16 GB each, for a total of 32 GB of HBM memory. The HBM memory can be accessed through the Network-on-Chipc (NoC) through
 so-called "HBM_NMUs". The V80 includes up to 64 HBM_NMUs, each capable of delivering up to 12.8 GBps of bandwidth, for a theoretical total bandwidth of 819.2 GBps to HBM memory.
 
-Like on other devices, the number of HBM channels for a single vFPGA, which directly corresponds to the number of HBM_NMUs, can be set in Coyote by setting the `N_CARD_AXI` variable during hardware synthesis. 
-Given `N_REGIONS` vFPGAs with `N_CARD_AXI` HBM channels, there will be `N_CARD_AXI * N_REGIONS` HBM channels available in Coyote.
+Like on other devices, the number of HBM channels for a single vFPGA, which directly corresponds to the number of HBM_NMUs, can be set in Coyote by setting the `N_VIRT_CARD_AXI` variable during hardware synthesis. 
+Given `N_REGIONS` vFPGAs with `N_VIRT_CARD_AXI` HBM channels, there will be `N_VIRT_CARD_AXI * N_REGIONS` HBM channels available in Coyote.
 
-Coyote supports two implementations of HBM on the V80: "block" and "unified". The mode can be set by setting the `HBM_IMPL` variable in CMake during hardware synthesis:
-
-.. code-block:: bash
-
-    set(HBM_IMPL "unified") # for the "unified" implementation
-    set(HBM_IMPL "block")   # for the "block" implementation
-
-"unified" matches the existing implementation from UltraScale+ devices, allowing each HBM_NMU to access the entire memory space.
-This allows maxium flexibility, but can lead to NoC contention and lower throughput, since accessing memory may require traversing the horisontal NoC.
-
-"block" partitions the memory space into smaller fragments (512 MB, matching one HBM pseudo-channel), reducing NoC contention and maximising throughput. 
-In this implementation, applications have fine-grained control over which HBM PC their memory is stored. Each vFPGA can store the buffer in a pseudo-channel
-identfied by the `mem_block` paramter, which can take a value between 0 and N_CARD_AXI-1. For example, to allocate a 4 KiB buffer in HBM pseudo-channel 2 and read it, the following code can be used:
+By default, Coyote stripes the card memory: every buffer is cut into fragments (`STRIPE_FRAG_SIZE`) that are spread over all HBM pseudo-channels, so the application does not need to place its buffers.
+Striping can be disabled by setting the `EN_MEM_STRIPE` variable in CMake during hardware synthesis (the deprecated `HBM_IMPL="block"` is the same as `EN_MEM_STRIPE=0`):
 
 .. code-block:: bash
 
-    // Allocate 4 KiB buffer in HBM pseudo-channel 2
-    // NOTE: The mem_block parameter is optional; if not specified, the driver picks the first HBM PC with sufficient space.
-    // NOTE: The mem_block paramter can take any value between 0 and N_CARD_AXI-1
+    set(EN_MEM_STRIPE 0) # no striping
+
+In both cases, the HBM_NMUs are spread over the device and each HBM_NMU can access the entire memory. Without striping, the memory is split into 64 blocks of 512 MB, one per HBM_NMU port;
+the block of an HBM channel is local to its HBM_NMU, so accessing it requires no traversal of the horizontal NoC, which reduces NoC contention and maximises throughput.
+Applications choose the block of a buffer with the `mem_block` parameter, which can take a value between 0 and N_VIRT_CARD_AXI-1 and names the HBM channel of the vFPGA whose block stores the buffer.
+For example, to allocate a 4 KiB buffer in the block of HBM channel 2 and read it, the following code can be used:
+
+.. code-block:: bash
+
+    // Allocate 4 KiB buffer in the memory block of HBM channel 2 (shell built with EN_MEM_STRIPE=0)
+    // NOTE: mem_block can take any value between 0 and N_VIRT_CARD_AXI-1, or -1 (default) for any free memory
     void *mem = coyote_thread.getMem({.alloc = coyote::CoyoteAllocType::HPF, .size = 4096, .mem_block = 2});
 
     // Create scatter-gather (SG) entry
-    // NOTE: In "block" mode, the .dest MUST match the mem_block where the buffer is allocated. If it does not match, the transfer will stall.
+    // NOTE: .dest = mem_block keeps the transfer local; another .dest also works, but crosses the horizontal NoC and is slower
     coyote::localSg sg = { .addr = mem, .len = 4096, .stream = coyote::STRM_CARD, .dest = 2 };
 
-Independently of the HBM implementation (which sets how HBM_NMUs connect to the HBM channels through the NoC), `HBM_ADDR_MAP` sets the address map of the HBM memory controller, i.e. how an address within a pseudo-channel is split into row, bank, stack ID (SID) and column. By default (`auto`), "unified" uses Vivado's predefined `ROW_BANK_COLUMN_BGO` map and "block" uses Coyote's user-defined map (`1BG-15RA-1SID-2BA-5CA-1BG`). `-DHBM_ADDR_MAP=row_bank_column_bgo` or `-DHBM_ADDR_MAP=coyote_block` selects one of the two maps for either implementation; this changes the stride at which small strided accesses conflict.
+A buffer with a `mem_block` must fit in one block (at most 256 MB, half of the block, for regular pages and for huge pages each).
+With striping, `mem_block` must be -1: every buffer is spread over all of HBM, so a block cannot be chosen, and the driver rejects the mapping (`getMem` throws) rather than ignoring the request.
 
-.. tip:: The "unified" implementation matches the `Uniform Random` and the block implementation matches the `Point-to-Point` memory mapping. More details can be found in `AMD docs on NoC tuning. <https://docs.amd.com/r/en-US/pg313-network-on-chip/Routing-Use-Cases-and-HBM-Subsystems>`_
+Independently of striping, `HBM_ADDR_MAP` sets the address map of the HBM memory controller, i.e. how an address within a pseudo-channel is split into row, bank, stack ID (SID) and column. By default (`auto`), striping uses Vivado's predefined `ROW_BANK_COLUMN_BGO` map and no striping uses Coyote's user-defined map (`1BG-15RA-1SID-2BA-5CA-1BG`). `-DHBM_ADDR_MAP=row_bank_column_bgo` or `-DHBM_ADDR_MAP=coyote_block` selects one of the two maps in either case; this changes the stride at which small strided accesses conflict.
+
+.. tip:: With striping, the traffic matches the `Uniform Random` memory mapping; without striping, with `.dest` equal to `mem_block`, it matches the `Point-to-Point` memory mapping. More details can be found in `AMD docs on NoC tuning. <https://docs.amd.com/r/en-US/pg313-network-on-chip/Routing-Use-Cases-and-HBM-Subsystems>`_
 
 
-The figure below shows the measured HBM throughput in "block" mode.
+The figure below shows the HBM throughput measured without striping, with each HBM_NMU connected only to its local port (earlier Coyote versions).
 
 .. figure:: img/v80_hbm_bw.png
     :scale: 100%

@@ -33,8 +33,8 @@ project(example_10_partial_reconfiguration)
 message("*** Coyote Example 10: Partial (application) reconfiguration [Hardware] ***")
 
 # Two input streams, one for each input vector, which are used to calculate the similarity
-set(EN_STRM 1)
-set(N_STRM_AXI 2)
+set(EN_HOST_MEM 1)
+set(N_HOST_AXI 2)
 
 # Enable partial (application) reconfiguration and specify that there are two possible configurations for the (single) vFPGA
 set(EN_PR 1)

@@ -27,8 +27,8 @@
 import lynxTypes::*;
 
 // In this example, the vFPGA is only reading data from host memory
-// As a sanity check, we confirm that the streaming interface (EN_STRM) was enabled during compilation
-`ifdef EN_STRM
+// As a sanity check, we confirm that the streaming interface (EN_HOST_MEM) was enabled during compilation
+`ifdef EN_HOST_MEM
 // There is no back-pressure; so the stream can always receive data from the host
 assign axis_host_recv[0].tready = 1'b1;
 

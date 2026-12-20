@@ -44,11 +44,11 @@ module user_req_mux #(
     metaIntf.s                          user_sq_wr,
 
     //
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
     metaIntf.m                          user_local_rd_host,
     metaIntf.m                          user_local_wr_host,
 `endif
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
     metaIntf.m                          user_local_rd_card,
     metaIntf.m                          user_local_wr_card,
 `endif
@@ -101,8 +101,8 @@ assign rd_remote = 1'b0;
 assign wr_remote = 1'b0;
 `endif
 
-`ifdef EN_STRM
-`ifdef EN_MEM
+`ifdef EN_HOST_MEM
+`ifdef EN_VIRT_CARD_MEM
 assign rd_host = user_sq_rd_int.data.strm == STRM_HOST;
 assign wr_host = user_sq_wr_int.data.strm == STRM_HOST;
 `else
@@ -130,7 +130,7 @@ always_comb begin
 end
 
 // Local, host
-`ifdef EN_STRM
+`ifdef EN_HOST_MEM
 metaIntf #(.STYPE(req_t)) user_local_rd_host_int (.*);
 metaIntf #(.STYPE(req_t)) user_local_wr_host_int (.*);
 
@@ -150,7 +150,7 @@ assign wr_host_ready = 1'b0;
 `endif
 
 // Local, card
-`ifdef EN_MEM
+`ifdef EN_VIRT_CARD_MEM
 metaIntf #(.STYPE(req_t)) user_local_rd_card_int (.*);
 metaIntf #(.STYPE(req_t)) user_local_wr_card_int (.*);
 

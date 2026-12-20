@@ -34,7 +34,7 @@ project(example_07_perf_fpga)
 message("*** Coyote Example 7: Data Movement Initiated by the FPGA [Hardware] ***")
 
 # Enables host stream
-set(EN_STRM 1)
+set(EN_HOST_MEM 1)
 
 # Number of vFPGAs (user applications)
 set(N_REGIONS 1)

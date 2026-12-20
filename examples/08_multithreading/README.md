@@ -20,7 +20,7 @@ In this example, we consider a multi-threaded AES CBC encryption example. While 
 
 Alongside the IV, AES CBC requires an encryption key. Both of these are set from the host-side software, using only a few lines of code which propagate the changes to the vFPGA. Therefore, the flow of this example is:
 1) The encryption key and IV are written to vFPGA registers, which can later be read during the encryption. Similar to Example 3, this is done using the `axi_ctrl` interface and the `setCSR(...)` method. Note, the encryption key is 128-bits; however, Coyote registers are 64 bits (8 B); therefore we partition the key into `key_low` and `key_high`. The same applies to the IV.
-2) Data is streamed from the host to the vFPGA, using a `LOCAL_TRANSFER`, where it's OR'ed with the previous output. Recall, from the previous example, it's possible to have multiple data interfaces from the host, controlled by the parameter `N_STRM_AXI`. In this example, we set `N_STRM_AXI` to 4, and make sure the i-th Coyote thread uses the i-th data stream. This way, we enable multiple, parallel data transfers.
+2) Data is streamed from the host to the vFPGA, using a `LOCAL_TRANSFER`, where it's OR'ed with the previous output. Recall, from the previous example, it's possible to have multiple data interfaces from the host, controlled by the parameter `N_HOST_AXI`. In this example, we set `N_HOST_AXI` to 4, and make sure the i-th Coyote thread uses the i-th data stream. This way, we enable multiple, parallel data transfers.
 3) Since multiple Coyote threads want to encrypt their own text, it's necessary to arbitrate the requests to the single AES block. We can do this by using a Coyote provided Round Robin arbiter module, `axisr_arbiter`.
 4) Once passed through the arbiter, one chunk of 128-bit long text is passed to the AES block, where it's encrypted.
 5) The output is de-multiplexed, essentially performing an operation reverse to the arbiter and connected to the correct host stream, `axis_host_send[i]`.
@@ -49,7 +49,7 @@ Alternatively, one can provide their own sample text to be encrypted.
 ## Hardware concepts
 
 ### Multiple host streams
-In previous examples, we covered how to include multiple, parallel streams for host/card memory. These are controlled by the CMake parameters: `N_STRM_AXI` (host) and `N_CARD_AXI` (card). In this example, the `N_STRM_AXI` parameter becomes crucial, as it enables each Coyote thread to have its own unique thread. Throughout this example, the i-th Coyote thread uses the i-th data stream, by setting the `dest` flag in the SG entry (more on this below).
+In previous examples, we covered how to include multiple, parallel streams for host/card memory. These are controlled by the CMake parameters: `N_HOST_AXI` (host) and `N_VIRT_CARD_AXI` (card). In this example, the `N_HOST_AXI` parameter becomes crucial, as it enables each Coyote thread to have its own unique thread. Throughout this example, the i-th Coyote thread uses the i-th data stream, by setting the `dest` flag in the SG entry (more on this below).
 
 ## Software concepts
 

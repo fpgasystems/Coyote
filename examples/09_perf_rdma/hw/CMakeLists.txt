@@ -34,8 +34,8 @@ project(example_09_perf_rdma)
 message("*** Coyote Example 9: Remote Direct Memory Access (RDMA) [Hardware] ***")
 
 # Enables two streams from host memory (1 for requests, 1 for response)
-set(EN_STRM 1)
-set(N_STRM_AXI 2)
+set(EN_HOST_MEM 1)
+set(N_HOST_AXI 2)
 
 # Incldue Coyote's RDMA stack during synthesis
 set(EN_RDMA 1)

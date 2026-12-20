@@ -379,10 +379,10 @@ void cThread::postCmd(uint64_t offs_3, uint64_t offs_2, uint64_t offs_1, uint64_
 int cThread::localCmdQueue(uint64_t strm) const {
     // With host and card streams, host stream commands go to the host queue and all other local commands to
     // the card queue. Otherwise, all local commands go to the only local queue
-    if (fcnfg.en_strm && fcnfg.en_mem) {
+    if (fcnfg.en_host_mem && fcnfg.en_virt_card_mem) {
         return strm == STRM_HOST ? CMD_QUEUE_HOST : CMD_QUEUE_CARD;
     }
-    return fcnfg.en_strm ? CMD_QUEUE_HOST : CMD_QUEUE_CARD;
+    return fcnfg.en_host_mem ? CMD_QUEUE_HOST : CMD_QUEUE_CARD;
 }
 
 void cThread::readCmdQueuesUsed() {
@@ -899,7 +899,7 @@ void cThread::invoke(CoyoteOper oper, syncSg sg) {
         throw std::runtime_error("ERROR: cThread::invoke() called with syncSg flags, but the operation is not a LOCAL_SYNC or LOCAL_OFFLOAD; exiting...");
     }
 
-    if (!fcnfg.en_mem) {
+    if (!fcnfg.en_virt_card_mem) {
         throw std::runtime_error("ERROR: cThread::invoke() called for a sync/offload operation,but the shell was not synthesized with card memory support, exiting...");
     }
 
@@ -938,7 +938,7 @@ void cThread::invoke(CoyoteOper oper, localSg sg, bool last) {
         throw std::runtime_error("ERROR: cThread::invoke() called with localSg flags, but the operation is not a LOCAL_READ or LOCAL_WRITE; exiting...");
     }
 
-    if (!fcnfg.en_strm && !fcnfg.en_mem) {
+    if (!fcnfg.en_host_mem && !fcnfg.en_virt_card_mem) {
         throw std::runtime_error("ERROR: cThread::invoke() called for a local operation, but the shell was not synthesized with streams from host memory, exiting...");
     }
 
@@ -993,7 +993,7 @@ void cThread::invoke(CoyoteOper oper, localSg src_sg, localSg dst_sg, bool last)
         throw std::runtime_error("ERROR: cThread::invoke() called with two localSg flags, but the operation is not a LOCAL_TRANSFER; exiting...");
     }
 
-    if (!fcnfg.en_strm && !fcnfg.en_mem) {
+    if (!fcnfg.en_host_mem && !fcnfg.en_virt_card_mem) {
         throw std::runtime_error("ERROR: cThread::invoke() called for a local operation but the shell was not synthesized with streams from host memory, exiting...");
     }
 

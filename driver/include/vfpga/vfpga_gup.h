@@ -60,7 +60,7 @@
  * @param ctid Coyote thread ID
  * @param stream Access type: HOST (1) or CARD (0)
  * @param hpid Host process ID
- * @param mem_block Target memory block for card memory; only applicable to Versal devices
+ * @param mem_block Target memory block for card memory (-1: any); must be -1 with striping
  * @param lazy_card_alloc If the buffer is not mapped yet, only allocate its card memory once it is migrated to the card
  * @return 0 on success, negative error code on failure
  */
@@ -113,7 +113,7 @@ int tlb_unmap_gup(struct vfpga_dev *device, struct user_pages *user_pg, pid_t hp
  * @param hpid Host process ID
  * @param curr_task Current task structure
  * @param curr_mm Current memory management structure
- * @param mem_block Target memory block for card memory; only applicable to Versal devices
+ * @param mem_block Target memory block for card memory (-1: any); must be -1 with striping
  * @param lazy_card_alloc Only allocate the card memory once the pages are migrated to the card
  * @return Pointer to the user_pages structure on success, NULL on failure
  */
@@ -212,7 +212,7 @@ void p2p_move_notify(struct dma_buf_attachment *attach);
  * @param buf_fd File descriptor of the DMA buffer
  * @param vaddr Virtual address to map the buffer
  * @param ctid Coyote thread ID
- * @param mem_block Target memory block for card memory; only applicable to Versal devices
+ * @param mem_block Target memory block for card memory (-1: any); must be -1 with striping
  * @return 0 on success, negative error code on failure
  */
 int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int32_t ctid, int32_t mem_block);

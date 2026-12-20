@@ -97,7 +97,7 @@ int main(int argc, char *argv[])  {
     // Create multiple Coyote threads, and, for each one of them, allocated destination memory
     // Destination will hold the encrypted text after being processed by the vFPGA
     // The i-th thread uses axis_host_(recv|send)[i] as its data interface
-    // Therefore, it makes no sense to have more than N_STRM_AXI threads
+    // Therefore, it makes no sense to have more than N_HOST_AXI threads
     std::vector<std::unique_ptr<coyote::cThread>> coyote_threads;
     std::vector<char *> src_mems, dst_mems;
     std::vector<sg_pair> sg_list;
