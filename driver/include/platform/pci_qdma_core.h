@@ -20,14 +20,16 @@
  */
 
 /**
- * @file pci_qdma.h
+ * @file pci_qdma_core.h
  * @brief Contains functions for loading and setting up the Coyote driver on PCI platforms with the QDMA core.
+ *
+ * The queue setup differs between the QDMA of a CPM5 (V80, pci_qdma_cpm5_ext.h) and a CPM4 (VCK5000, pci_qdma_cpm4_ext.h).
  */
 
 #ifdef PLATFORM_VERSAL
 
-#ifndef _PCI_QDMA_H_
-#define _PCI_QDMA_H_
+#ifndef _PCI_QDMA_CORE_H_
+#define _PCI_QDMA_CORE_H_
 
 #include "pci_util.h"
 #include "coyote_defs.h"
@@ -117,68 +119,6 @@ int map_bars(struct bus_driver_data *data, struct pci_dev *pdev);
 void unmap_bars(struct bus_driver_data *data, struct pci_dev *pdev);
 
 //////////////////////////////////////////////
-//                QUEUES                   //
-////////////////////////////////////////////  
-
-/**
- * @brief Utility function, checks that queue context busy bit isn't set, meaning new values can be written to the regs
- *
- * @param data Pointer to the bus driver data structure, containing Coyote device information
- * @return 0 once clear; -ENODEV if the card is gone (reads all ones), -ETIMEDOUT if it stays busy
- */
-int wait_until_busy_cleared(struct bus_driver_data *bd_data);
-
-/**
- * @brief Utility function, clears a given context of a queue
- *
- * @param data Pointer to the bus driver data structure, containing Coyote device information
- * @param qid Queue ID
- * @param sel The context to be cleared, options are listed in the QDMA specification from PG347 (v3.4), p301
- */
-void clear_ctx_reg(struct bus_driver_data *bd_data, int32_t qid, int32_t sel);
-
-/**
- * @brief Utility function, invalidates a given context of a queue
- *
- * @param data Pointer to the bus driver data structure, containing Coyote device information
- * @param qid Queue ID
- * @param sel The context to be invalidated, options are listed in the QDMA specification from PG347 (v3.4), p301
- */
-void invalidate_ctx_reg(struct bus_driver_data *bd_data, int32_t qid, int32_t sel);
-
-/**
- * @brief Enables a single C2H or H2C queue
- *
- * This function initializes a QDMA queue for a specific queue ID and direction,
- * by following the steps outlined in the QDMA specification from PG347 (v3.4), p300 - 302.
- *
- * @param data Pointer to the bus driver data structure, containing Coyote device information
- * @param qid Queue ID
- * @param c2h Direction of the engine (1 for C2H, 0 for H2C)
- * @param is_mm Memory mapped (1) or streaming (0) queue
- * @param mm_chn Memory mapped channel ID (0 or 1); only relevant if is_mm is set to 1
- * @return 0 on success, negative error code on failure
- */
-int enable_queue(struct bus_driver_data *data, int32_t qid, bool c2h, bool is_mm, uint32_t mm_chn);
-
-/**
- * @brief Enable QDMA C2H and H2C queues
- *
- * This function iterates through the requested QDMA queues and initializes them by writing the QDMA registers
- *
- * @param data Pointer to the bus driver data structure, containing Coyote device information
- * @return 0 on success, negative error code on failure
- */
-int enable_queues(struct bus_driver_data *data);
-
-/**
- * @brief Disable all active QDMA queues
- *
- * @param data Pointer to the bus driver data structure, containing Coyote device information
- */
-void disable_queues(struct bus_driver_data *data);
-
-//////////////////////////////////////////////
 //                DRIVER                   //
 //////////////////////////////////////////// 
 
@@ -228,6 +168,6 @@ int pci_init(void);
 /// Top-level exit function, called by coyote_exit and simply a wrapper around pci_remove
 void pci_exit(void);
 
-#endif // _PCI_QDMA_H_
+#endif // _PCI_QDMA_CORE_H_
 
 #endif // PLATFORM_VERSAL

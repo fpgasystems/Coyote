@@ -1,6 +1,6 @@
 # Host DMA (XDMA / QDMA), channels, writeback, interrupts, PCI driver
 
-**Purpose:** How host memory is reached from the shell: the DMA IP (XDMA on UltraScale+, QDMA on Versal), the wrappers that turn Coyote's `dmaIntf` requests into IP descriptors, channel/queue allocation, writeback, user interrupts, and the kernel PCI code (`pci_xdma.c`, `pci_qdma.c`, `pci_util.c`) that probes and configures the IP.
+**Purpose:** How host memory is reached from the shell: the DMA IP (XDMA on UltraScale+, QDMA on Versal), the wrappers that turn Coyote's `dmaIntf` requests into IP descriptors, channel/queue allocation, writeback, user interrupts, and the kernel PCI code (`pci_xdma.c`, `pci_qdma_core.c` with `pci_qdma_cpm5_ext.c`/`pci_qdma_cpm4_ext.c`, `pci_util.c`) that probes and configures the IP.
 
 ## Key files
 
@@ -18,7 +18,10 @@
 | [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `dma_req_t`, `dma_rsp_t`, `wback_t`, `qdma_*_t`, `QDMA_*_QUEUE_*`, `N_HCHAN`, `N_SCHAN` |
 | [cr_pci.tcl (US+)](../../../hw/bd/ultrascale_plus/cr_pci.tcl), [cr_pci.tcl (Versal)](../../../hw/bd/versal/cr_pci.tcl) | XDMA / CIPS-QDMA IP configuration |
 | [pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_xdma.h](../../../driver/include/platform/pci_xdma.h) | XDMA probe: engines, MSI-X, BARs, IRQ setup (US+) |
-| [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) / [pci_qdma.h](../../../driver/include/platform/pci_qdma.h) | QDMA probe: queue contexts, prefetch tags, host profile, MM engine (Versal) |
+| [pci_qdma_core.c](../../../driver/src/platform/pci_qdma_core.c) / [pci_qdma_core.h](../../../driver/include/platform/pci_qdma_core.h) | QDMA probe: BARs, MSI-X, IRQ setup, CPM type; calls the CPM5 or CPM4 queue setup (Versal) |
+| [pci_qdma_cpm5_ext.c](../../../driver/src/platform/pci_qdma_cpm5_ext.c) / [pci_qdma_cpm5_ext.h](../../../driver/include/platform/pci_qdma_cpm5_ext.h) | CPM5 (V80) queue setup: queue contexts, prefetch tags, host profile, MM engine |
+| [pci_qdma_cpm4_ext.c](../../../driver/src/platform/pci_qdma_cpm4_ext.c) / [pci_qdma_cpm4_ext.h](../../../driver/include/platform/pci_qdma_cpm4_ext.h) | CPM4 (VCK5000) queue setup: queue contexts, completion ring |
+| [cpm4_qdma_shim.v](../../../hw/hdl/static/cpm4_qdma_shim.v) | VCK5000: converts between the CPM4 QDMA pins and the eQDMA interfaces of the static layer (section 4) |
 | [pci_util.c](../../../driver/src/platform/pci_util.c) / [pci_util.h](../../../driver/include/platform/pci_util.h) | `msix_capable`, `pci_enable_capability`, `build_vector_reg`, `build_u32` |
 | [coyote_defs.h](../../../driver/include/coyote_defs.h) | XDMA/QDMA constants, register structs, `bus_driver_data`, IRQ masks |
 | [coyote_setup.c](../../../driver/src/coyote_setup.c) | vFPGA devices, writeback buffers (`dma_alloc_coherent`), shell config |
@@ -62,6 +65,13 @@ Per-channel datapath:
 
 IP: Versal CIPS CPM5 QDMA (`DMA_INTF = AXI_MM_and_AXI_Stream`, `DSC_BYPASS_RD/WR = 1`, MSI-X table `0x1F`), configured in [cr_pci.tcl](../../../hw/bd/versal/cr_pci.tcl): PCIE0 x16 Gen4 (`dma0_*` pins) or PCIE1 x8 Gen5 (`dma1_*` pins, selected by `PCIE_GEN`). Used ports: ST H2C/C2H data + bypass commands, MM H2C bypass descriptor channel 0 (PR), user-IRQ interface, status interfaces (`h2c_status` always-ready). Tied off: MM H2C ch1, MM C2H ch0/1, `*_byp_out_ready`, `tm_dsc_sts_rdy`, `st_rx_msg_tready`, `cpm_irq0/1`; `intrfc_resetn` tied 1.
 
+### CPM4 (VCK5000)
+The VCK5000 has a CPM4 QDMA, configured in the `vck5000` branches of [cr_pci.tcl](../../../hw/bd/versal/cr_pci.tcl); [cpm4_qdma_shim.v](../../../hw/hdl/static/cpm4_qdma_shim.v) converts between its pins and the eQDMA ports of the V80, so `static_top`, the wrappers below and the shell are shared.
+- **PCIe:** PCIE0 at Gen4x8 (`PCIE_GEN=4`, the bandwidth of Gen3x16) with lane reversal (`CPM_PCIE0_LANE_REVERSAL_EN`, the CIPS default; the V80 disables it). Without lane reversal, the link did not train in a slot with an x8 root port. The reference clock is on pins R36/R37 ([static constraints](../../../hw/constraints/vck5000/static/impl/vck5000_static_base.xdc)); the default pins of the CPM4 are not connected on the board.
+- **Clock:** the QDMA interfaces run on `pcie0_user_clk` (250 MHz), which is also `xclk`; `SCLK_F` has no effect.
+- **NoC:** the NSUs of `axi_cnfg`, `axi_main` and the debug hub are locked to the VNoC column next to the CPM4 (`NOC_NSU512_X0Y{3,5,6}`); otherwise, the NoC compiler places them differently in every design, and the clock skew in the other columns can prevent timing closure.
+- **Shim:** H2C completions come from the marker response of the descriptor bypass output (`h2c_byp_out`). C2H descriptors go to the simple bypass port (`c2h_byp_in_st_sim`), which has no prefetch tag and drops a descriptor that arrives while another one is outstanding, so the shim submits one at a time. The status port does not report bypass transfers, and a packet can stay in the CPM4 for microseconds after it was accepted; the shim therefore reports a packet as done once the CPM4 has counted its write (`C2H_STAT_WR_CMP`, `0xB84`, read through the management port). The CPM4 needs a completion (CMPT) record after each packet (ring set up by the driver, [section 8](#8-driver-platform-code)). Odd parity per byte is generated in the shim.
+
 ### Queue map (hardware = driver constants, [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) / [coyote_defs.h](../../../driver/include/coyote_defs.h))
 
 | QIDs | Direction/type | Used by |
@@ -90,7 +100,7 @@ IP: Versal CIPS CPM5 QDMA (`DMA_INTF = AXI_MM_and_AXI_Stream`, `DSC_BYPASS_RD/WR
 One `register_slice_qdma_{h2c_cmd,c2h_cmd,data}` stage (`N_STAGES=1`) on all four QDMA streams; the command path is otherwise a long combinational chain.
 
 ### Prefetch tags (C2H simple bypass)
-QDMA requires a prefetch tag per C2H command in bypass mode. For each C2H queue `enable_queue()` writes `QDMA_C2H_PFCH_BYP_QID_REG (0x1408) = qid`, reads `QDMA_C2H_PFCH_BYP_TAG_REG (0x140c)` (`[6:0]` tag, `[19:8]` qid), subtracts `QDMA_WR_QUEUE_START_IDX`, writes `stat_cnfg->qdma_pfch_tag = (1<<31)|(qid<<8)|tag`, then clears it. Max 64 queues: the hardware port is 7-bit (`pfch_tag[6:0]`, driver masks `0x7F`), the 64 limit comes from comments/guards in the driver (`QDMA_N_ACTIVE_QUEUES` in `coyote_defs.h`, `enable_queues`).
+QDMA requires a prefetch tag per C2H command in bypass mode. For each C2H queue `cpm5_enable_queue()` writes `QDMA_C2H_PFCH_BYP_QID_REG (0x1408) = qid`, reads `QDMA_C2H_PFCH_BYP_TAG_REG (0x140c)` (`[6:0]` tag, `[19:8]` qid), subtracts `QDMA_WR_QUEUE_START_IDX`, writes `stat_cnfg->qdma_pfch_tag = (1<<31)|(qid<<8)|tag`, then clears it. Max 64 queues: the hardware port is 7-bit (`pfch_tag[6:0]`, driver masks `0x7F`), the 64 limit comes from comments/guards in the driver (`QDMA_N_ACTIVE_QUEUES` in `coyote_defs.h`, `cpm5_enable_queues`).
 
 ## 5. Writeback
 
@@ -126,12 +136,12 @@ Platform-level differences: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-
 | Arbitration | None (IP internal) | `qdma_rd_wrapper` RR; `qdma_wr_wrapper` WB-first then fixed priority |
 | tlast | Only on last request of a transfer | Every request |
 | IRQ | Parallel, XDMA IRQ block + MSI-X table | Serialized by `qdma_interrupt_wrapper` |
-| Driver init | `probe_engines`: engines ID `0x1fc0` (H2C) / `0x1fc1` (C2H), `engine_create` sets `ctrl` RUN | `enable_queues`: FMAP, host profile, steering, PR queue, 64 H2C + 64 C2H queues, `0xab0` C2H buffer = `PAGE_SIZE`, H2C MM engine run (`0x1204`) |
+| Driver init | `probe_engines`: engines ID `0x1fc0` (H2C) / `0x1fc1` (C2H), `engine_create` sets `ctrl` RUN | `cpm5_enable_queues` (CPM4: `cpm4_enable_queues`): FMAP, host profile, steering, PR queue, 64 H2C + 64 C2H queues, `0xab0` C2H buffer = `PAGE_SIZE`, H2C MM engine run (`0x1204`) |
 | Limits | 3 channels | `QDMA_N_ACTIVE_QUEUES=64` (prefetch tags: 7-bit port, 64 assumed) |
 
 ## 8. Driver platform code
 
-Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_device` -> `assign_device_id` (names `coyote_fpga_<id>`, `coyote_fpga_<id>_reconfig`) -> PCIe tweaks (relaxed ordering, extended tag, `pcie_set_readrq(512)`, `pci_set_master`) -> `pci_check_msix` -> `pci_request_regions` -> `map_bars` (first `CYT_BARS=3` non-empty BARs, `pci_iomap`) -> `dma_set_mask_and_coherent(DMA_BIT_MASK(44))` -> platform DMA init (US+: `probe_engines`; Versal: `ioremap` stat/shell BARs then `enable_queues`) -> shell reset pulse (`reconfig_eost_reset` 0 -> 1) -> `read_shell_config` -> sysfs -> card memory -> reconfig device -> vFPGA devices -> `irq_setup(.., true)` (+ US+ interrupt enables). `pci_remove` reverses. `shell_pci_init/remove` (called from `IOCTL_RECONFIGURE_SHELL`) redo only the shell-dependent part (config read, sysfs, card memory, vFPGA devices, vFPGA IRQs).
+Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_device` -> `assign_device_id` (names `coyote_fpga_<id>`, `coyote_fpga_<id>_reconfig`) -> PCIe tweaks (relaxed ordering, extended tag, `pcie_set_readrq(512)`, `pci_set_master`) -> `pci_check_msix` -> `pci_request_regions` -> `map_bars` (first `CYT_BARS=3` non-empty BARs, `pci_iomap`) -> `dma_set_mask_and_coherent(DMA_BIT_MASK(44))` -> platform DMA init (US+: `probe_engines`; Versal: `ioremap` stat/shell BARs then `cpm5_enable_queues` or `cpm4_enable_queues`) -> shell reset pulse (`reconfig_eost_reset` 0 -> 1) -> `read_shell_config` -> sysfs -> card memory -> reconfig device -> vFPGA devices -> `irq_setup(.., true)` (+ US+ interrupt enables). `pci_remove` reverses. `shell_pci_init/remove` (called from `IOCTL_RECONFIGURE_SHELL`) redo only the shell-dependent part (config read, sysfs, card memory, vFPGA devices, vFPGA IRQs).
 
 ### pci_xdma.c
 - `probe_for_engine(c2h, channel)`: offset = `c2h*0x1000 + channel*0x100` in `BAR_DMA_CONFIG`; checks `id[31:16] == 0x1fc0/0x1fc1` and channel id `id[11:8]`.
@@ -139,11 +149,13 @@ Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_dev
 - Registers declared in `struct xdma_engine_regs`, `struct xdma_interrupt_regs` ([coyote_defs.h](../../../driver/include/coyote_defs.h)). SGDMA registers are mapped but unused: Coyote uses **only descriptor bypass**, the driver never submits XDMA descriptors.
 - `read_interrupts()` just logs `user_int_request` / `channel_int_request`.
 
-### pci_qdma.c
-- `enable_queue(qid, c2h, is_mm, mm_chn)`: clear SW/HW/credit contexts -> program SW context (`0x80040001` for MM ch0, `0x00040001` for ST; bypass bit set) through the indirect context interface (`QDMA_CTX_CMD_REG 0x844`, data `0x804..`, mask `0x824..`) -> verify `idl_stp_b` -> clear prefetch + completion contexts -> for C2H: prefetch context (`0x1`, valid bit) and prefetch tag hand-off to `static_slave` -> write completion context (`dir_c2h` for C2H).
-- `enable_queues`: FMAP (QID base 0, max `QDMA_N_QUEUES-1`), host profile, **steering**: H2C MM data goes via `CPM_PCIE_NOC_1` (QDMA_CTXT_SELC_HOST_PROFILE), queues: PR (MM), H2C ST 1..64, `0xab0 = PAGE_SIZE`, C2H ST 256..319, then `iowrite32(1, QDMA_H2C_MM_CTRL_REG)`. C2H MM is not enabled (commented).
-- `disable_queues`: invalidate contexts (prefetch, completion, SW) per queue, free structs.
-- `wait_until_busy_cleared` polls `QDMA_CTX_CMD_REG` bit0 (`usleep_range` per poll), bounded to `DMA_CTX_BUSY_POLLS`=10000: `-ENODEV` if the register reads all ones, `-ETIMEDOUT` otherwise.
+### pci_qdma_core.c, pci_qdma_cpm5_ext.c, pci_qdma_cpm4_ext.c
+- `pci_probe` (core) reads the device type of the QDMA from `GLBL2_MISC_CAP` (`QDMA_MISC_CAP_REG` `0x134`, bits 31:28; 1 = CPM4, 2 = CPM5, anything else fails with `-ENODEV`) into `bd_data->cpm4`, then calls `cpm4_enable_queues` or `cpm5_enable_queues` (and the matching `*_disable_queues` on removal). The constants are in [coyote_defs.h](../../../driver/include/coyote_defs.h) (`QDMA_CPM5_*`, `QDMA_CPM4_*`, shared `QDMA_*`).
+- `cpm5_enable_queue(qid, c2h, is_mm, mm_chn)`: clear SW/HW/credit contexts -> program SW context (`0x80040001` for MM ch0, `0x00040001` for ST; bypass bit set) through the indirect context interface (`QDMA_CPM5_CTX_CMD_REG 0x844`, data `0x804..`, mask `0x824..`) -> verify `idl_stp_b` -> clear prefetch + completion contexts -> for C2H: prefetch context (`0x1`, valid bit) and prefetch tag hand-off to `static_slave` -> write completion context (`dir_c2h` for C2H).
+- `cpm5_enable_queues`: FMAP (QID base 0, max `QDMA_N_QUEUES-1`), host profile, **steering**: H2C MM data goes via `CPM_PCIE_NOC_1` (`QDMA_CPM5_CTXT_SELC_HOST_PROFILE`), queues: PR (MM), H2C ST 1..64, `QDMA_C2H_BUF_SIZE_REG` (`0xab0`) `= PAGE_SIZE`, C2H ST 256..319, then `iowrite32(1, QDMA_H2C_MM_CTRL_REG)`. C2H MM is not enabled (commented).
+- `cpm5_disable_queues`: invalidate contexts (prefetch, completion, SW) per queue, free structs.
+- `cpm5_wait_until_busy_cleared` polls `QDMA_CPM5_CTX_CMD_REG` bit0 (`usleep_range` per poll), bounded to `DMA_CTX_BUSY_POLLS`=10000: `-ENODEV` if the register reads all ones, `-ETIMEDOUT` otherwise.
+- CPM4 (`cpm4_enable_queues`): the same queues, with the register offsets and contexts of `qdma_cpm4_reg.h` in the [AMD QDMA driver](https://github.com/Xilinx/dma_ip_drivers): contexts have four data registers (`0x804`, mask `0x814`, command `0x824`), and the function map is a register (`0x400`). The C2H queues get a completion ring (one page, shared by all the queues), whose records are not used ([STA-18](../known_issues.md)); there is no prefetch-tag handoff.
 - Debug: `cyt_attr_qdma_debug_regs` sysfs dumps QDMA error status registers (`0xAF0`, `0xAF8`, `0xF4`, `0xFC`, `0x1058`, `0x1258`, `0x264`, `0x254`, `0x248`).
 
 ### pci_util.c
@@ -165,9 +177,9 @@ Common probe skeleton (both): `devm_kzalloc(bus_driver_data)` -> `pci_enable_dev
 | vFPGA `ctrl/vaddr_rd/vaddr_wr` | `cnfg_slave` (shell) | none (mmap'd) | `cThread::postCmd`, `invoke` |
 | `wback[0..3]` | `cnfg_slave` -> `s_wback` -> `wback_dma` | `coyote_setup.c` (alloc + program) | `mmap(MMAP_WB)`, `checkCompleted/clearCompleted` |
 | `isr_ctrl`, `isr_*` | `cnfg_slave` irq mux | `vfpga_isr.c`, `vfpga_hw.c` (`read_irq_type`, `clear_irq`) | eventfd, `IOCTL_{GET,SET}_NOTIFICATION_*` |
-| `QDMA_PFCH_TAG` (static 0x44) | `static_slave` -> `qdma_wr_wrapper` | `enable_queue` | none |
+| `QDMA_PFCH_TAG` (static 0x44) | `static_slave` -> `qdma_wr_wrapper` | `cpm5_enable_queue` | none |
 | XDMA `user_int_enable_*`, `user_msi_vector[]` | XDMA IP | `pci_xdma.c` | none |
-| QDMA context regs `0x804-0x844`, `0x1204`, `0xab0`, `0x1408/0x140c` | QDMA IP | `pci_qdma.c` | none |
+| QDMA context regs `0x804-0x844`, `0x1204`, `0xab0`, `0x1408/0x140c` | QDMA IP | `pci_qdma_cpm5_ext.c`, `pci_qdma_cpm4_ext.c` | none |
 | `IOCTL_SHELL_HDMA_STATS` | shell `hdma_debug[]` (`shell_slave` exposes 3 regs/channel; the driver copies `N_HDMA_STAT_CH_REGS`=4 per channel) | [vfpga_ops.c](../../../driver/src/vfpga/vfpga_ops.c) (`case IOCTL_SHELL_HDMA_STATS`) | macro in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp) only, no SW wrapper |
 | `IOCTL_PR_WB_STATS` / sysfs `cyt_attr_prstats` | `pr_stats` via `static_slave` | [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c), [coyote_sysfs.c](../../../driver/src/coyote_sysfs.c) | none |
 
@@ -189,9 +201,9 @@ See also [../driver.md](../driver.md#static-layer--host-dma), [../driver.md](../
 ## Gotchas and invariants
 
 - Never change channel/queue constants in only one place: `QDMA_*_QUEUE_*` exist in both [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) and [coyote_defs.h](../../../driver/include/coyote_defs.h); mismatch silently routes data to disabled queues.
-- QDMA C2H needs a valid prefetch tag per queue **before** hardware issues commands to it; tags are only learned in `enable_queue` at probe. Reloading the shell does not re-run this (static layer persists), but a QDMA reset would require reloading the driver.
+- QDMA C2H needs a valid prefetch tag per queue **before** hardware issues commands to it; tags are only learned in `cpm5_enable_queue` at probe. Reloading the shell does not re-run this (static layer persists), but a QDMA reset would require reloading the driver.
 - QDMA H2C/C2H bypass commands carry 16-bit `len`; keep shell packetization (`PMTU_BYTES`) and migration chunks below 64 KiB.
-- `eos_pmc`/PR data on Versal share the QDMA but use MM queue 0 and NoC_1; do not enable C2H MM or MM channel 1 without changing `cr_pci.tcl` (driver warns in `enable_queue`).
+- `eos_pmc`/PR data on Versal share the QDMA but use MM queue 0 and NoC_1; do not enable C2H MM or MM channel 1 without changing `cr_pci.tcl` (driver warns in `cpm5_enable_queue`).
 - `usr_irq` width is 15 for vFPGAs; `N_REGIONS <= 15` is enforced by CMake ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), "Max 15 vFPGAs supported").
 - Known defects in this area: [known_issues.md](../known_issues.md) (`STA-*`).
 
@@ -201,5 +213,5 @@ See also [../driver.md](../driver.md#static-layer--host-dma), [../driver.md](../
 - **Add a QDMA channel/queue range:** update `N_SCHAN`/`N_OUTSTANDING`, ensure `QDMA_RD_QUEUE_START_IDX + N_SCHAN <= QDMA_WR_QUEUE_START_IDX`, `N_OUTSTANDING*N_HCHAN <= QDMA_N_ACTIVE_QUEUES`; the driver enables all `QDMA_N_ACTIVE_QUEUES` automatically.
 - **Change write parallelism on Versal:** `N_OUTSTANDING` (CMake). `qdma_wr_wrapper.N_QUEUES_PER_CHAN` follows.
 - **Add an interrupt source:** extend shell IRQ aggregation (bits 0..14); on US+ nothing else; on Versal nothing else (vector = bit index, serialized). Add `request_irq` in `irq_setup` if it needs its own handler (`FPGA_RECONFIG_IRQ_VECTOR` style).
-- **Enable C2H MM / MM channel 1 on Versal:** tie the corresponding `byp_in_mm_*_valid` in `cr_pci.tcl` to logic instead of `const_0`, set `QDMA_C2H_MM_CTRL_REG` run bit, add queue via `enable_queue(.., is_mm=true, mm_chn)`.
+- **Enable C2H MM / MM channel 1 on Versal:** tie the corresponding `byp_in_mm_*_valid` in `cr_pci.tcl` to logic instead of `const_0`, set `QDMA_C2H_MM_CTRL_REG` run bit, add queue via `cpm5_enable_queue(.., is_mm=true, mm_chn)`.
 - **New platform ID:** add the PCI device ID to `pci_ids` in the platform file.

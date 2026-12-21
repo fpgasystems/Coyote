@@ -269,7 +269,10 @@ protected:
 	 * @param mem_block What memory block to store this memory in; selects an HBM block only on Versal HBM shells
 	 *		When -1, the driver picks the first PC with sufficient space
 	 *		On Versal, it must be -1 or in [0, N_CARD_AXI), otherwise the driver rejects the mapping and this function throws;
-	 *		a valid value has no effect with DDR. On UltraScale+, it is ignored.
+	 *		a valid value has no effect with DDR, except on the VCK5000 (card stream dest needs mem_block = dest; with N_CARD_AXI > 1,
+	 *		-1 sets no block: the mapping fails unless lazy_card_alloc, and the first card stream that faults on the buffer sets it;
+	 *		only that page fault sets it, so a LOCAL_OFFLOAD of such a buffer and GPU buffers fail with -1 and need mem_block = dest).
+	 *		On UltraScale+, it is ignored.
 	 * @param lazy_card_alloc Only allocate the card memory once the buffer is migrated to the card, ignored for GPU memory
 	 */
 	void userMap(void *vaddr, uint64_t len, int32_t mem_block = -1, bool lazy_card_alloc = false);

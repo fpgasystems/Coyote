@@ -24,7 +24,7 @@ Generally, Coyote exposes the following interfaces to vFPGAs:
 
 * ``notify``: A stream interface which allows the vFPGA to send notifications to the software program running on the host, leading to an interrupt. Obviously, this is useful for exception handling and system control messages.
 
-Network specific interfaces: if the user specifies a network stack (TCP/IP or RDMA) in the build parameters, the corresponding interfaces will be exposed in the vFPGA (the network stacks are not available on Versal). Both stacks use ``rq_rd|wr``, a streaming interface for requests issued by the network stack (e.g., incoming remote operations or received TCP data). For RDMA, the data interfaces are:
+Network specific interfaces: if the user specifies a network stack (TCP/IP or RDMA) in the build parameters, the corresponding interfaces will be exposed in the vFPGA (the network stacks are not available on the V80). Both stacks use ``rq_rd|wr``, a streaming interface for requests issued by the network stack (e.g., incoming remote operations or received TCP data). For RDMA, the data interfaces are:
 
 * ``axis_rreq_send|recv``: This interface is used for transporting locally requested data from/to the vFPGA to/from the RDMA stack as payload for outgoing RDMA_WRITE operations.
 

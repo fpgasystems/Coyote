@@ -138,7 +138,7 @@ The packed `axi_xbar_*` buses in the template concatenate masters as [lTlb | sTl
 
 ## 3. Shell-level registers: `shell_slave` (`axi_cnfg`)
 
-Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64-bit regs, byte offset = index*8; BAR2 + offset). Driver view: `struct cyt_shell_cnfg_regs` ([coyote_defs.h](../../../driver/include/coyote_defs.h)), mapped once in [pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) as `bd_data->shell_cnfg` (`ioremap` of BAR2+0, 32 KB). Mostly read at probe; some written by driver.
+Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64-bit regs, byte offset = index*8; BAR2 + offset). Driver view: `struct cyt_shell_cnfg_regs` ([coyote_defs.h](../../../driver/include/coyote_defs.h)), mapped once in [pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma_core.c](../../../driver/src/platform/pci_qdma_core.c) as `bd_data->shell_cnfg` (`ioremap` of BAR2+0, 32 KB). Mostly read at probe; some written by driver.
 
 | Idx (byte) | RTL name | Dir | Contents | Driver field / accessor |
 |---|---|---|---|---|
@@ -146,7 +146,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 1 (0x08) | `N_CHAN_REG` | R | `N_CHAN` | `n_chan` -> `n_fpga_chan` |
 | 2 (0x10) | `N_REGIONS_REG` | R | `N_REGIONS` | `n_regions` -> `n_fpga_reg` |
 | 3 (0x18) | `CTRL_CNFG_REG` | R | [0] `AVX_FLOW`, [1] BPSS(=1), [2] TLBF(=0), [3] `WB_FLOW`, [7:4] `TLB_S_ORDER`, [11:8] `N_S_ASSOC`, [15:12] `TLB_L_ORDER`, [19:16] `N_L_ASSOC`, [25:20] `PG_S_BITS`, [31:26] `PG_L_BITS` | `ctrl_cnfg`; masks `EN_AVX_MASK`, `TLB_*_MASK` -> `stlb_meta/ltlb_meta`, `en_avx`, `en_wb`. Also forwarded to SW (`IOCTL_READ_SHELL_CONFIG` `tmp[1]`) |
-| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_STRM_AXI`, [14:9] `N_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_strm`, `en_mem` (bit 1 or 2), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
+| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_STRM_AXI`, [14:9] `N_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_strm`, `en_hbm` (bit 1), `en_ddr` (bit 2), `en_card_mem` (either), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
 | 5 (0x28) | `PR_CNFG_REG` | R | `PR_FLOW` | `pr_cnfg` -> `en_pr` |
 | 6 (0x30) | `SHELL_PBLOCK_CNFG_REG` | R | `SHELL_PBLOCK_EN` | `shell_pblock_cnfg` -> `en_shell_pblock` |
 | 7 (0x38) | `RDMA_CNFG_REG` | R | [0] `RDMA_FLOW`, [1] `QSFP` | `rdma_cnfg` -> `en_rdma`, `qsfp` |
@@ -195,7 +195,7 @@ Same layout for the two on purpose: AVX reg `n` at byte `32n` overlays non-AVX r
 | 1 -> 0x08 | 0 [127:64] | `VADDR_RD_REG` / `vaddr_rd` | RW | read-side virtual address |
 | 2 -> 0x10 | 0 [191:128] | `CTRL_REG_2` / `ctrl_2` | RW | same fields as ctrl for the *write* channel of a combined (transfer) request; `ACTV` of both set = local read+write |
 | 3 -> 0x18 | 0 [255:192] | `VADDR_WR_REG` / `vaddr_wr` | RW | write-side virtual address |
-| 4 -> 0x20 | 1 -> 0x20 [63:0] | `ISR_REG` / `isr_ctrl,isr_meta_1..3` | RW | W [15:0]: b0 `CLR_IRQ_PENDING`, b1 `RESTART_RD`, b2 `RESTART_WR`, b3 `SUCCESS`, b4 `INVLDT`, b5 `INVLDT_LAST`, b6 `INVLDT_LOCK`. R: [31:16] IRQ type (`IRQ_OFFL=0, SYNC=1, INVLDT=2, PFAULT=3, NOTIFY=4`), [32] invalidate-ctrl ready, [33] pfault-ctrl ready, [49:48] stream of miss, [56] miss was write |
+| 4 -> 0x20 | 1 -> 0x20 [63:0] | `ISR_REG` / `isr_ctrl,isr_meta_1..3` | RW | W [15:0]: b0 `CLR_IRQ_PENDING`, b1 `RESTART_RD`, b2 `RESTART_WR`, b3 `SUCCESS`, b4 `INVLDT`, b5 `INVLDT_LAST`, b6 `INVLDT_LOCK`. R: [31:16] IRQ type (`IRQ_OFFL=0, SYNC=1, INVLDT=2, PFAULT=3, NOTIFY=4`), [32] invalidate-ctrl ready, [33] pfault-ctrl ready, [49:48] stream of miss, [55:52] `dest` of miss (`DEST_MISS_OFFS`), [56] miss was write |
 | 5 -> 0x28 | 1 [95:64], [127:96] | `ISR_HPID_PID_MISS_REG` / `isr_pid` | W (driver ack/invalidate args), R (latched miss info) | [31:0] pid (ctid) of miss / notify; [63:32] host pid (hpid, used for invalidation) |
 | 6 -> 0x30 | 1 [191:128] | `ISR_VADDR_MISS_REG` / `isr_vaddr` | W (driver ack/invalidate args), R (latched miss info) | miss / invalidate virtual address |
 | 7 -> 0x38 | 1 [223:192], [255:224] | `ISR_VAL_LEN_MISS_REG` / `isr_len` | W (driver ack/invalidate args), R (latched miss info) | [31:0] length of miss / invalidate range; [63:32] notification value (user IRQ) |
@@ -205,8 +205,8 @@ Same layout for the two on purpose: AVX reg `n` at byte `32n` overlays non-AVX r
 | 20 -> 0xA0 | 5 -> 0xA0 | `OFFL_CTRL_REG` / `offl_ctrl` | W: post, R: queue used | [0] `START`, [1] `CTL` (last), [2] `CLR`, [59:32] len (`MEM_LEN_OFFS=32`). (EN_MEM) |
 | 21, 22 -> 0xA8, 0xB0 | 5 [127:64], [191:128] | `OFFL_HOST_OFFS`, `OFFL_CARD_OFFS` / `offl_host_offs`, `offl_card_offs` | RW | physical addresses for HOST->card offload. Driver struct also has `offl_len` (idx 23) and `sync_len` (idx 31): **no RTL register exists for them**; length lives in `*_CTRL[59:32]` |
 | 24 -> 0xC0 | 6 -> 0xC0 | `OFFL_STAT_REG` / `offl_stat` | R | RTL increments a 32-bit completed-offload counter in `slv_reg[OFFL_STAT_REG][31:0]`. AVX read returns the whole reg; **non-AVX read returns only `[0] <= slv_reg[..][MEM_DONE]`** (`OFFL_STAT_REG` read case) and `MEM_DONE` is not declared anywhere (REG-03) |
-| 28..30 -> 0xE0..0xF0 | 7 -> 0xE0 | `SYNC_CTRL/HOST/CARD` / `sync_*` | as offload | card->host sync (AVX read-back: REG-04) |
-| 32 -> 0x100 | 8 -> 0x100 | `SYNC_STAT_REG` / `sync_stat` | R | sync counter; read-back bugs: REG-03, REG-04 |
+| 28..30 -> 0xE0..0xF0 | 7 -> 0xE0 | `SYNC_CTRL/HOST/CARD` / `sync_*` | as offload | card->host sync |
+| 32 -> 0x100 | 8 -> 0x100 | `SYNC_STAT_REG` / `sync_stat` | R | sync counter; read-back bug: REG-03 |
 | 36 -> 0x120 | 9 -> 0x120 | `NET_ARP_REG` | W/R | [31:0] IP (byte-swapped) -> `m_arp_lookup_request`; R[0] = ready |
 | 40..42 -> 0x140..0x150 | 10 -> 0x140 | `RDMA_CTX_REG_0..2` / `RDMA_CTX_REG` | W | QP context: qpn[23:0], rkey [63:32]; lpsn/rpsn; vaddr. Write of last word pulses `m_rdma_qp_interface.valid` |
 | 44..46 -> 0x160..0x170 | 11 -> 0x160 | `RDMA_CONN_REG_0..2` / `RDMA_CONN_REG` | W | local qpn [15:0], remote qpn [39:16], udp port [55:40], remote IP (128b) |

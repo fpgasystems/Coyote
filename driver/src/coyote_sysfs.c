@@ -268,7 +268,7 @@ ssize_t cyt_attr_cnfg_show(struct kobject *kobj, struct kobj_attribute *attr, ch
         bus_data->n_fpga_chan,
         bus_data->n_fpga_reg,
         bus_data->en_strm,
-        bus_data->en_mem,
+        bus_data->en_card_mem,
         bus_data->en_pr,
         bus_data->en_rdma,
         bus_data->en_tcp,

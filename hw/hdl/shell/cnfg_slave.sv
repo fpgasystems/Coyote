@@ -171,6 +171,7 @@ logic [PID_BITS-1:0] pid_C;
 logic [HPID_BITS-1:0] hpid_C;
 logic [VADDR_BITS-1:0] vaddr_C;
 logic [STRM_BITS-1:0] strm_C;
+logic [DEST_BITS-1:0] dest_C;
 logic [NOTIFY_BITS-1:0] value_C;
 logic pwr_C;
 
@@ -290,6 +291,7 @@ localparam integer ISR_REG                                  = 4;
     localparam integer TYPE_MISS_OFFS       = 16;
     localparam integer STAT_READY_OFFS      = 32;
     localparam integer STRM_MISS_OFFS       = 48;
+    localparam integer DEST_MISS_OFFS       = 52; // 4 bits
     localparam integer WR_MISS_OFFS         = 56;
 
 localparam integer ISR_HPID_PID_MISS_REG                    = 5;
@@ -415,6 +417,7 @@ always_ff @(posedge aclk) begin
         hpid_C <= 'X;
         vaddr_C <= 'X;
         strm_C <= 'X;
+        dest_C <= 'X;
         value_C <= 'X;
         pwr_C <= 'X;
 
@@ -534,6 +537,7 @@ always_ff @(posedge aclk) begin
         vaddr_C <= pfault_irq_rd.data.vaddr;
         pid_C <= pfault_irq_rd.data.pid;
         strm_C <= pfault_irq_rd.data.strm;
+        dest_C <= pfault_irq_rd.data.dest;
         pwr_C <= 1'b0;
 
         slv_reg[STAT_PFAULT_REG] <=  slv_reg[STAT_PFAULT_REG] + 1;
@@ -546,6 +550,7 @@ always_ff @(posedge aclk) begin
         vaddr_C <= pfault_irq_wr.data.vaddr;
         pid_C <= pfault_irq_wr.data.pid;
         strm_C <= pfault_irq_wr.data.strm;
+        dest_C <= pfault_irq_wr.data.dest;
         pwr_C <= 1'b1;
         
         slv_reg[STAT_PFAULT_REG] <=  slv_reg[STAT_PFAULT_REG] + 1;
@@ -856,6 +861,7 @@ always_ff @(posedge aclk) begin
           axi_rdata[STAT_READY_OFFS]   <= invldt_rd_ctrl.ready & invldt_wr_ctrl.ready;
           axi_rdata[STAT_READY_OFFS+1] <= pfault_rd_ctrl.ready & pfault_wr_ctrl.ready;
           axi_rdata[STRM_MISS_OFFS+:STRM_BITS] <= strm_C;
+          axi_rdata[DEST_MISS_OFFS+:4] <= dest_C;
           axi_rdata[WR_MISS_OFFS] <= pwr_C;
         end
         ISR_HPID_PID_MISS_REG: begin // Pid miss

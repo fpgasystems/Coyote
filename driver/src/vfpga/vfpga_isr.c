@@ -198,10 +198,14 @@ void vfpga_pfault_handler(struct work_struct *work) {
         else
     #else
         // Alternative memory management, via the get_user_pages mechanism (default)
-        // Target block doesn't matter for page faults - if the card memory of a mapped buffer is allocated
-        // on a page fault, it uses the memory block the buffer was mapped with
+        // If the card memory of a mapped buffer is allocated on a page fault, it uses the memory block the buffer was mapped with
         // Buffers that are first mapped on a page fault allocate their card memory eagerly
-        ret_val = mmu_handler_gup(device, irq_pf->vaddr, irq_pf->len, irq_pf->ctid, irq_pf->stream, hpid, -1, false);
+        // DDR shells with several blocks (one per card stream): card-stream faults take the block of the stream that faulted,
+        // host-stream faults allocate the card memory lazily, i.e., on the first migration to the card
+        bool ddr_blocks = device->bd_data->en_ddr && device->bd_data->n_mem_blocks > 1;
+        int32_t mem_block = (ddr_blocks && irq_pf->stream == CARD_ACCESS) ? irq_pf->dest : -1;
+        bool lazy_card_alloc = ddr_blocks && irq_pf->stream == HOST_ACCESS;
+        ret_val = mmu_handler_gup(device, irq_pf->vaddr, irq_pf->len, irq_pf->ctid, irq_pf->stream, hpid, mem_block, lazy_card_alloc);
     #endif
 
     if (ret_val && ret_val != BUFF_NEEDS_EXP_SYNC_RET_CODE) {

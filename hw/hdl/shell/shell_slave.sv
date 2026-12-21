@@ -135,6 +135,10 @@ localparam integer TCP_OFFS_REG           = 34;
 // 35 - (RW) : RDMA ddr offset
 localparam integer RDMA_OFFS_REG          = 35;
 
+// Card memory of the network stacks, below MEM_START (reset values of TCP_OFFS_REG, RDMA_OFFS_REG); 0 on UltraScale+
+localparam logic [63:0] TCP_MEM_OFFS      = MEM_OFFSET;
+localparam logic [63:0] RDMA_MEM_OFFS     = MEM_START - 64'h1000_0000; // 256 MiB below MEM_START
+
 // Host DMA (XDMA/QDMA) STATS
 localparam integer HDMA_STAT_0_BPSS       = 64;
 localparam integer HDMA_STAT_0_CMPL       = 65;
@@ -170,11 +174,11 @@ always_ff @(posedge aclk) begin
 `endif
 
 `ifdef EN_RDMA
-    slv_reg[RDMA_OFFS_REG] <= 0;
+    slv_reg[RDMA_OFFS_REG] <= RDMA_MEM_OFFS;
 `endif 
 
 `ifdef EN_TCP
-    slv_reg[TCP_OFFS_REG] <= 0;
+    slv_reg[TCP_OFFS_REG] <= TCP_MEM_OFFS;
 `endif
 
   end

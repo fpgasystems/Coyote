@@ -28,7 +28,7 @@
 #define _COYOTE_DRIVER_H_
 
 #ifdef PLATFORM_VERSAL
-#include "pci_qdma.h"
+#include "pci_qdma_core.h"
 #endif
 
 #ifdef PLATFORM_ULTRASCALE_PLUS

@@ -181,11 +181,19 @@ extern bool en_hmm;
 #define QDMA_CTX_RD 2
 #define QDMA_CTX_INV 3
 
-#define QDMA_CTX_CMD_REG 0x844
-#define QDMA_CTX_N_DATA_REGS 8
 #define QDMA_CTX_DATA_REG_START 0x804
-#define QDMA_CTX_MASK_REG_START 0x824
 #define QDMA_CXT_MASK_DEF_VAL 0xFFFFFFFF
+
+// Queue contexts of the CPM5 (V80) and CPM4 (VCK5000) QDMA; the CPM4 has four data registers instead of eight,
+// which also moves the mask and the command register (qdma_cpm4_reg.h from the AMD QDMA driver, https://github.com/Xilinx/dma_ip_drivers)
+#define QDMA_CPM5_CTX_CMD_REG 0x844
+#define QDMA_CPM5_CTX_N_DATA_REGS 8
+#define QDMA_CPM5_CTX_MASK_REG_START 0x824
+
+#define QDMA_CPM4_CTX_CMD_REG 0x824
+#define QDMA_CPM4_CTX_N_DATA_REGS 4
+#define QDMA_CPM4_CTX_MASK_REG_START 0x814
+#define QDMA_CPM4_CTX_TIMEOUT_US 100000
 
 #define QDMA_CTX_BUSY_VAL_DEAULT 0x00000000
 #define QDMA_CTX_SEL_SHIFT 1
@@ -204,8 +212,8 @@ extern bool en_hmm;
 #define QDMA_CTXT_SELC_WRB 0x6
 #define QDMA_CTXT_SELC_PFTCH 0x7
 #define QDMA_CTXT_SELC_TIMER 0xb
-#define QDMA_CTXT_SELC_HOST_PROFILE 0xa
-#define QDMA_CTXT_SELC_FMAP 0xc
+#define QDMA_CPM5_CTXT_SELC_HOST_PROFILE 0xa
+#define QDMA_CPM5_CTXT_SELC_FMAP 0xc
 
 #define QDMA_H2C_MM_CTRL_REG 0x1204
 #define QDMA_C2H_MM_CTRL_REG 0x1004
@@ -213,9 +221,26 @@ extern bool en_hmm;
 #define QDMA_C2H_PFCH_BYP_QID_REG 0x1408
 #define QDMA_C2H_PFCH_BYP_TAG_REG 0x140c
 
-#define QDMA_GLBL_VCH_HOST_PROFILE_REG 0x2c8
-#define QDMA_GLBL_BRIDGE_HOST_PROFILE_REG 0x308
-#define QDMA_DEFAULT_HOST_PROFILE_ID 0x0
+#define QDMA_C2H_BUF_SIZE_REG 0xab0
+
+// Device type of the QDMA in GLBL2_MISC_CAP, bits 31:28
+#define QDMA_MISC_CAP_REG 0x134
+#define QDMA_MISC_CAP_DEVICE_SHIFT 28
+#define QDMA_MISC_CAP_CPM4 1
+#define QDMA_MISC_CAP_CPM5 2
+
+// CPM5 only: host profile (required for MM transfers)
+#define QDMA_CPM5_GLBL_VCH_HOST_PROFILE_REG 0x2c8
+#define QDMA_CPM5_GLBL_BRIDGE_HOST_PROFILE_REG 0x308
+#define QDMA_CPM5_DEFAULT_HOST_PROFILE_ID 0x0
+
+// CPM4 only: the function map is a register instead of a context; queues of physical function 0: first queue in bits 10:0, number of queues in bits 22:11
+#define QDMA_CPM4_FMAP_REG 0x400
+#define QDMA_CPM4_FMAP_QID_MAX_SHIFT 11
+
+// CPM4 only: completion ring of the C2H queues; one page with 8-byte records. Its size is entry 0 of the table with the global ring sizes
+#define QDMA_CPM4_RING_SIZE_REG 0x204
+#define QDMA_CPM4_CMPT_RING_SIZE (PAGE_SIZE / 8)
 
 /*
  * The mapping of control registers to BARs
@@ -921,6 +946,9 @@ struct vfpga_irq_pfault {
     /// Stream: HOST (1) or CARD (0) memory
     int32_t stream;
 
+    /// Index (dest) of the stream that faulted, e.g. card stream dest
+    int32_t dest;
+
     /// The page faulting operation: write (1) or read (0)
     bool wr;
 
@@ -1100,7 +1128,7 @@ static const struct kobject cyt_kobj_empty;
  * This structure is the one that is first initialized when the driver is loaded and exists
  * until the driver is removed. When the driver is first loaded it is associated with the PCI device,
  * which ensures its state and accessability throughout the driver lifecycle. This occurs in
- * pci_xdma.c (or pci_qdma.c), in the pci_probe() function. Many of the attributes here are not specific to a single vFPGA
+ * pci_xdma.c (or pci_qdma_core.c), in the pci_probe() function. Many of the attributes here are not specific to a single vFPGA
  * or reconfiguration device; instead these are used througout Coyote. 
  * Additionally, this structure holds some underlying bus (e.g., PCI, ECI) variables and metadata. In the past
  * Enzian (ECI) used to be supported, but has since been deprecated. 
@@ -1146,7 +1174,9 @@ struct bus_driver_data {
     int en_avx;                             /* Shell is built with AVX support */
     int en_wb;                              /* Shell is built with writeback support */
     int en_strm;                            /* Streaming interfaces from host are enabled */
-    int en_mem;                             /* Memory interfaces from card are enabled */
+    int en_hbm;                             /* Card memory is HBM */
+    int en_ddr;                             /* Card memory is DDR */
+    int en_card_mem;                        /* Memory interfaces from card are enabled, i.e., en_hbm || en_ddr */
     int n_host_axi;                         /* Number of host AXI interfaces */
     int n_card_axi;                         /* Number of card AXI interfaces */
     int en_block_mem;                       /* Versal only: HBM block implementation enabled */
@@ -1173,6 +1203,9 @@ struct bus_driver_data {
 
     /// Pointer to the DMA engine configuration registers; points into bar[BAR_DMA_CONFIG] and is not unmapped separately
     void __iomem *dma_cnfg;
+
+    /// Versal only: the QDMA is part of a CPM4 (VCK5000) instead of a CPM5 (V80); read once in pci_probe
+    bool cpm4;
     
     /*
      * The following are pointers to the vFPGA and reconfiguration devices.
