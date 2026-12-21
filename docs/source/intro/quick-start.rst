@@ -12,23 +12,29 @@ Coyote system requirements:
     
     * **Linux**: For the basic Coyote functionality, Linux >= 5 is sufficient. We have extensively tested Coyote with Linux 5.4, Linux 5.15, Linux 6.2 and Linux 6.8. 
         
-    * **CMake**: *CMake* >= 3.5 with support for *C++17*
+    * **CMake**: *CMake* >= 3.16 with support for *C++17*
+
     
-    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS >= 2022.1. On the V80, we recommend using Vivado 2024.2 or newer.
+    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). On the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``).
       All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
 
     * **Hugepages enabled**
 
-    * **Additional information**: For GPU peer-to-peer (P2P) support, Linux >= 6.2 is required with AMD ROCm >= 6.0. If using Coyote's Python run-time, pyCoyote, Python >= 3.8 is required with pip installed.
+
+    * **Additional information**: For GPU peer-to-peer (P2P) support, Linux >= 6.2 is required with AMD ROCm >= 6.0 or NVIDIA CUDA >= 12.2 (open-source driver, built with ``-DEN_CUDA=1``). If using Coyote's Python run-time, pyCoyote, Python >= 3.8 is required with pip installed.
 
 * Hardware:
 
-    * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250, and, more recently, the V80 (though currently without networking).
+    * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80 (though currently without networking). The AMD VCK5000 is supported in a preliminary version, see below.
     
-    * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards. We extensively tested P2P functionality on AMD Instinct MI100 and MI210.
+    * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards and NVIDIA GPUs. We extensively tested P2P functionality on AMD Instinct MI100 and MI210 and NVIDIA L4 GPUs, but other similar GPUs will also work.
 
 
 .. note:: V80-specific details can be found on the page :ref:`v80-notes`.
+
+.. note:: The VCK5000 is a Versal card with a CPM4 QDMA (PCIe Gen4x8) and four DDR4 channels (4 GB each). It has no prebuilt static layer and no floorplan, so the design is always built with the static layer and without reconfiguration (``cmake ../ -DFDEV_NAME=vck5000 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0``); the driver is the Versal one (``make TARGET_PLATFORM=versal``).
+    Each DDR channel is one memory block, and card stream ``t = vfid * N_CARD_AXI + dest`` can only access block ``t % 4``: buffers for card stream ``dest`` should be mapped with ``mem_block = dest``. Up to 8 card streams are supported (4 with networking).
+    Networking uses QSFP port 0 at 100G with RS-FEC and without auto-negotiation, so the switch or NIC port must be set to the same.
 
 Download
 -----------------------
@@ -41,7 +47,7 @@ To get started with Coyote, cloning the repository making sure to check out all 
 Getting started examples
 ------------------------
 
-Coyote currently includes ten examples, covering the following concepts:
+Coyote currently includes thirteen examples, covering the following concepts:
 
 **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 
@@ -64,6 +70,10 @@ Coyote currently includes ten examples, covering the following concepts:
 **Example 10: Application reconfiguration and background services [ADVANCED]:** How to dynamically load Coyote applications to a system-wide service, which automatically schedules tasks and reconfigures the FPGA with the corrects bitstream, based on client requests. 
 
 **Example 11: Packet sniffer [ADVANCED]:** Shows a custom-built Coyote service and user application which can capture all incoming traffic in real-time, filter it based on header rules and export it to a .pcap file for analysis with Wireshark.
+
+**Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
+
+**Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
 
 Be sure to check out the accompanying README.md, in **Coyote/examples**, to get started with these examples and deploy them on your FPGA set-up.
 
@@ -95,7 +105,7 @@ To build the hardware, one should provide a configuration via *CMake*. The follo
 
 .. code-block:: cmake
     
-    cmake_minimum_required(VERSION 3.5)
+    cmake_minimum_required(VERSION 3.16)
     project(example_prj)
 
      # Path to Coyote directory
@@ -261,7 +271,7 @@ The driver can be built by running make within the driver directory:
 
 .. note:: Be sure to compile the driver on the target deployment machine.
 
-.. note:: Alveo U55C, U280 and U250 are UltraScale+ devices, and the V80 is a Versal device.
+.. note:: Alveo U55C, U280, U250 and U200 are UltraScale+ devices, and the V80 is a Versal device.
 
 Building the software
 -----------------------
@@ -302,7 +312,7 @@ For this purpose, the script ``util/program_hacc_local.sh`` has been created:
 
     bash util/program_hacc_local.sh <path-to-bitstream> <path-to-driver-ko>
 
-.. note:: Bitstreams with ``.bin`` extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with ``.bit`` extension.
+.. note:: Bitstreams with ``.bin`` (UltraScale+) or ``.pdi`` (Versal) extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with ``.bit`` extension.
 
 A successful completion of the FPGA programming and driver insertion can be checked via a call to:
 
@@ -331,7 +341,9 @@ The steps to follow when deploying Coyote on an independent set-up are:
 
 .. code-block:: bash
     
-    sudo insmod Coyote/driver/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac
+    sudo insmod driver/build/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac
+
+``ip_addr`` and ``mac_addr`` are hex strings without separators, e.g., ``ip_addr=0B01D4D1`` for 11.1.212.209.
 
 A successful completion of the FPGA programming and driver insertion can be checked via a call to:
 
@@ -370,4 +382,4 @@ For example, if our project builds a ``test`` executable, you should run it as:
 
 It will automatically start Vivado in the background and start the testbench environment to simulate the vFPGA.
 
-Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in ``sim/unit-test/README.md``.
+Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in ``sim/unit_test/README.md``.

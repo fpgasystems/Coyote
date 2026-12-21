@@ -1,5 +1,5 @@
 ###############################################################################
-# Copyright (c) 2025,  Systems Group, ETH Zurich
+# Copyright (c) 2025-2026,  Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # This file is part of the Coyote device driver for Linux.
@@ -19,7 +19,7 @@
 # Licence can be found <https://www.gnu.org/licenses/>.
 ###############################################################################
 
-# Target platform: ultrascale_plus for u55c, u250, u280 or versal for v80
+# Target platform: ultrascale_plus for u55c, u250, u280 or versal for v80, vck5000
 TARGET_PLATFORM ?= ultrascale_plus
 
 # Target output name
@@ -31,11 +31,13 @@ coyote_driver-objs += src/coyote_setup.o
 coyote_driver-objs += src/coyote_sysfs.o 
 
 ifeq ($(TARGET_PLATFORM), versal)
-coyote_driver-objs += src/platform/pci_qdma.o
-EXTRA_CFLAGS += -DPLATFORM_VERSAL
+coyote_driver-objs += src/platform/pci_qdma_core.o
+coyote_driver-objs += src/platform/pci_qdma_cpm4_ext.o
+coyote_driver-objs += src/platform/pci_qdma_cpm5_ext.o
+ccflags-y += -DPLATFORM_VERSAL
 else ifeq ($(TARGET_PLATFORM), ultrascale_plus)
 coyote_driver-objs += src/platform/pci_xdma.o
-EXTRA_CFLAGS += -DPLATFORM_ULTRASCALE_PLUS
+ccflags-y += -DPLATFORM_ULTRASCALE_PLUS
 else
 $(error "Unsupported TARGET_PLATFORM specified. Supported options are: ultrascale_plus, versal")
 endif
@@ -57,7 +59,7 @@ coyote_driver-objs += src/vfpga/vfpga_uisr.o
 KERNELDIR ?= /lib/modules/$(shell uname -r)/build
 
 BUILD_DIR := $(shell pwd)/build
-EXTRA_CFLAGS += -std=gnu11 -Wno-declaration-after-statement -I$(PWD)/include -I$(PWD)/include/reconfig -I$(PWD)/include/vfpga -I$(PWD)/include/platform 
+ccflags-y += -std=gnu11 -Wno-declaration-after-statement -I$(src)/include -I$(src)/include/reconfig -I$(src)/include/vfpga -I$(src)/include/platform
 
 # To avoid polluting the source files with a bunch of build (*.o, *.mod etc.) files, the source files are temporarily copied to the build folder for compilation
 all:

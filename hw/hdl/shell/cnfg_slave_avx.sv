@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -39,7 +39,16 @@ module cnfg_slave_avx #(
     AXI4.s                      s_axim_ctrl,
 
     // Host request
-    metaIntf.m                  m_host_sq,
+    // Host requests, one command queue per stream
+`ifdef EN_STRM
+    metaIntf.m                  m_host_sq_host,
+`endif
+`ifdef EN_MEM
+    metaIntf.m                  m_host_sq_card,
+`endif
+`ifdef EN_NET
+    metaIntf.m                  m_host_sq_remote,
+`endif
     metaIntf.m                  m_bpss_done_rd,
     metaIntf.m                  m_bpss_done_wr,
 
@@ -71,10 +80,11 @@ module cnfg_slave_avx #(
 
     // TCP
 `ifdef EN_TCP
-  metaIntf.m                    m_open_port_cmd,
-  metaIntf.s                    s_open_port_sts,
-  metaIntf.m                    m_open_conn_cmd,
-  metaIntf.s                    s_open_conn_sts,
+    metaIntf.m                  m_tcp_listen_req,
+    metaIntf.s                  s_tcp_listen_rsp,
+    metaIntf.m                  m_tcp_open_req,
+    metaIntf.s                  s_tcp_open_rsp,
+    metaIntf.m                  m_tcp_close_req,
 `endif
 
     // Writeback
@@ -176,11 +186,14 @@ logic [PID_BITS-1:0] pid_C;
 logic [HPID_BITS-1:0] hpid_C;
 logic [VADDR_BITS-1:0] vaddr_C;
 logic [STRM_BITS-1:0] strm_C;
+logic [DEST_BITS-1:0] dest_C;
 logic [NOTIFY_BITS-1:0] value_C;
 logic pwr_C;
 
-// Queue used
-logic [31:0] local_queue_used;
+// Queue used, per stream
+logic [31:0] host_queue_used;
+logic [31:0] card_queue_used;
+logic [31:0] remote_queue_used;
 
 // Completion read
 metaIntf #(.STYPE(ack_t)) meta_done_rd (.*);
@@ -254,14 +267,6 @@ logic rdma_clear_wr;
 logic [PID_BITS-1:0] rdma_clear_addr_wr;
 `endif
 
-`ifdef EN_TCP
-metaIntf #(.STYPE(tcp_listen_rsp_r_t) open_port_sts (.*);
-metaIntf #(.STYPE(tcp_open_rsp_r_t) open_port_sts (.*);
-
-logic [1:0] open_port_sts_response;
-logic [63:0] open_conn_sts_response;
-`endif
-
 
 // -- Def --------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------------
@@ -271,9 +276,6 @@ logic [63:0] open_conn_sts_response;
 localparam integer CTRL_REG                                 = 0;
     // WR
     localparam integer CTRL_OPCODE_OFFS     = 0;
-    localparam integer CTRL_OPC_MODE        = 5;
-    localparam integer CTRL_OPC_RDMA        = 6;
-    localparam integer CTRL_OPC_REMOTE      = 7;
     localparam integer CTRL_STRM_OFFS       = 8;
     localparam integer CTRL_PID_OFFS        = 10;
     localparam integer CTRL_DEST_OFFS       = 16;
@@ -300,6 +302,7 @@ localparam integer ISR_REG                                  = 1;
     localparam integer TYPE_MISS_OFFS       = 16;
     localparam integer STAT_READY_OFFS      = 32;
     localparam integer STRM_MISS_OFFS       = 48;
+    localparam integer DEST_MISS_OFFS       = 52; // 4 bits
     localparam integer WR_MISS_OFFS         = 56;
 
     localparam integer ISR_PID_OFFS         = 64;
@@ -357,11 +360,16 @@ localparam integer RDMA_CTX_REG                             = 10;
 // 50 (RW) : Write QP connection
 localparam integer RDMA_CONN_REG                            = 11;
 // TCP
-// 51 - 55 - (RW) : TCP/IP conn mgmt
+// 12 (W) : TCP listen port request; [15:0] = ip_port
 localparam integer TCP_OPEN_PORT_REG                        = 12;
+// 13 (R) : TCP listen response; [0] = done, [8:1] = open_port_success, [9] = busy (request outstanding)
 localparam integer TCP_OPEN_PORT_STAT_REG                   = 13;
+// 14 (W) : TCP open connection request; [47:0] = {ip_port[15:0], ip_address[31:0]}
 localparam integer TCP_OPEN_CONN_REG                        = 14;
+// 15 (R) : TCP open connection response; [0] = done, [8:1] = success, [24:9] = sid, [25] = busy (request outstanding)
 localparam integer TCP_OPEN_CONN_STAT_REG                   = 15;
+// 16 (W) : TCP close connection request; [15:0] = session_id; (R) [0] = busy (previous close not yet accepted)
+localparam integer TCP_CLOSE_CONN_REG                       = 16;
 
 // 64 (RO) : Status DMA completion
 localparam integer STAT_DMA_REG                             = 2**PID_BITS;
@@ -380,6 +388,10 @@ always_ff @(posedge aclk) begin
         slv_reg[ISR_REG][7:0] <= 0;
         slv_reg[OFFL_CTRL_REG][31:0] <= 0;
         slv_reg[SYNC_CTRL_REG][31:0] <= 0;
+        slv_reg[OFFL_STAT_REG] <= 0;
+        slv_reg[SYNC_STAT_REG] <= 0;
+        slv_reg[STAT_REG_0] <= 0;
+        slv_reg[STAT_REG_1] <= 0;
 
         local_post <= 1'b0;
         remote_post <= 1'b0;
@@ -406,25 +418,26 @@ always_ff @(posedge aclk) begin
         hpid_C <= 'X;
         vaddr_C <= 'X;
         strm_C <= 'X;
+        dest_C <= 'X;
         value_C <= 'X;
         pwr_C <= 'X;
 
 `ifdef EN_NET
         m_arp_lookup_request.valid <= 1'b0;
-        m_arp_lookup_request.data <= 0;
+        m_arp_lookup_request.data <= 'X;
 `endif
 
 `ifdef EN_RDMA
         m_rdma_qp_interface.valid <= 1'b0;
         m_rdma_conn_interface.valid <= 1'b0;
-`endif 
+`endif
 
 `ifdef EN_TCP
-        m_open_port_cmd.valid <= 1'b0;
-        m_open_conn_cmd.valid <= 1'b0;
-
-        open_port_sts.ready <= 1'b0;
-        open_conn_sts.ready <= 1'b0;
+        m_tcp_listen_req.valid <= 1'b0;
+        m_tcp_open_req.valid   <= 1'b0;
+        m_tcp_close_req.valid  <= 1'b0;
+        slv_reg[TCP_OPEN_PORT_STAT_REG] <= '0;
+        slv_reg[TCP_OPEN_CONN_STAT_REG] <= '0;
 `endif
 
     end
@@ -464,11 +477,21 @@ always_ff @(posedge aclk) begin
 `endif
 
 `ifdef EN_TCP
-        m_open_port_cmd.valid <= m_open_port_cmd.ready ? 1'b0 : m_open_port_cmd.valid;
-        m_open_conn_cmd.valid <= m_open_conn_cmd.ready ? 1'b0 : m_open_conn_cmd.valid;
+        m_tcp_listen_req.valid <= m_tcp_listen_req.ready ? 1'b0 : m_tcp_listen_req.valid;
+        m_tcp_open_req.valid   <= m_tcp_open_req.ready   ? 1'b0 : m_tcp_open_req.valid;
+        m_tcp_close_req.valid  <= m_tcp_close_req.ready  ? 1'b0 : m_tcp_close_req.valid;
 
-        open_port_sts.ready <= 1'b0;
-        open_conn_sts.ready <= 1'b0;
+        if (s_tcp_listen_rsp.valid) begin
+            slv_reg[TCP_OPEN_PORT_STAT_REG][8:1] <= s_tcp_listen_rsp.data;
+            slv_reg[TCP_OPEN_PORT_STAT_REG][0]   <= 1'b1;
+            slv_reg[TCP_OPEN_PORT_STAT_REG][9]   <= 1'b0;
+        end
+        if (s_tcp_open_rsp.valid) begin
+            slv_reg[TCP_OPEN_CONN_STAT_REG][8:1]  <= s_tcp_open_rsp.data.success;
+            slv_reg[TCP_OPEN_CONN_STAT_REG][24:9]  <= s_tcp_open_rsp.data.sid;
+            slv_reg[TCP_OPEN_CONN_STAT_REG][0]     <= 1'b1;
+            slv_reg[TCP_OPEN_CONN_STAT_REG][25]    <= 1'b0;
+        end
 `endif
 
 `ifdef EN_MEM                
@@ -515,6 +538,7 @@ always_ff @(posedge aclk) begin
             vaddr_C <= pfault_irq_rd.data.vaddr;
             pid_C <= pfault_irq_rd.data.pid;
             strm_C <= pfault_irq_rd.data.strm;
+            dest_C <= pfault_irq_rd.data.dest;
             pwr_C <= 1'b0;
 
             slv_reg[STAT_REG_1][STAT_PFAULT_OFFS+:32] <=  slv_reg[STAT_REG_1][STAT_PFAULT_OFFS+:32] + 1;
@@ -527,6 +551,7 @@ always_ff @(posedge aclk) begin
             vaddr_C <= pfault_irq_wr.data.vaddr;
             pid_C <= pfault_irq_wr.data.pid;
             strm_C <= pfault_irq_wr.data.strm;
+            dest_C <= pfault_irq_wr.data.dest;
             pwr_C <= 1'b1;
 
             slv_reg[STAT_REG_1][STAT_PFAULT_OFFS+:32] <=  slv_reg[STAT_REG_1][STAT_PFAULT_OFFS+:32] + 1;
@@ -652,32 +677,50 @@ always_ff @(posedge aclk) begin
                             m_rdma_conn_interface.valid <= 1'b1;
                         end
                     end
-`endif 
+`endif
 
 `ifdef EN_TCP
-                TCP_OPEN_PORT_REG: // Open port command
-                    for (int i = 0; i < AVX_DATA_BITS/8; i++) begin
-                        if(s_axim_ctrl.wstrb[i]) begin
-                            slv_reg[TCP_OPEN_PORT_CMD_REG][(i*8)+:8] <= s_axim_ctrl.wdata[(i*8)+:8];
-                            m_open_port_cmd.valid <= 1'b1;
+                TCP_OPEN_PORT_REG: begin // listen port request
+                    // Ignore the write while the previous request is outstanding (busy until its response), so
+                    // that each response belongs to the last accepted request.
+                    if(!slv_reg[TCP_OPEN_PORT_STAT_REG][9]) begin
+                        for (int i = 0; i < AVX_DATA_BITS/8; i++) begin
+                            if(s_axim_ctrl.wstrb[i]) begin
+                                slv_reg[TCP_OPEN_PORT_REG][(i*8)+:8] <= s_axim_ctrl.wdata[(i*8)+:8];
+                            end
                         end
+                        m_tcp_listen_req.valid <= 1'b1;
+                        slv_reg[TCP_OPEN_PORT_STAT_REG] <= '0;
+                        slv_reg[TCP_OPEN_PORT_STAT_REG][9] <= 1'b1;
                     end
-                TCP_OPEN_PORT_STAT_REG: // Open port status
-                    if(s_axim__ctrl.wstrb[0]) begin
-                        open_port_sts.ready <= s_axim__ctrl.wdata[0];
-                    end
-                TCP_OPEN_CONN_REG: // Open conn command
-                    for (int i = 0; i < AVX_DATA_BITS/8; i++) begin
-                        if(s_axim_ctrl.wstrb[i]) begin
-                            slv_reg[TCP_OPEN_CONN_CMD_REG][(i*8)+:8] <= s_axim_ctrl.wdata[(i*8)+:8];
-                            m_open_conn_cmd.valid <= 1'b1;
+                end
+                TCP_OPEN_CONN_REG: begin // open connection request
+                    // Ignore the write while the previous request is outstanding (busy until its response), so
+                    // that each response belongs to the last accepted request.
+                    if(!slv_reg[TCP_OPEN_CONN_STAT_REG][25]) begin
+                        for (int i = 0; i < AVX_DATA_BITS/8; i++) begin
+                            if(s_axim_ctrl.wstrb[i]) begin
+                                slv_reg[TCP_OPEN_CONN_REG][(i*8)+:8] <= s_axim_ctrl.wdata[(i*8)+:8];
+                            end
                         end
+                        m_tcp_open_req.valid <= 1'b1;
+                        slv_reg[TCP_OPEN_CONN_STAT_REG] <= '0;
+                        slv_reg[TCP_OPEN_CONN_STAT_REG][25] <= 1'b1;
                     end
-                TCP_OPEN_CONN_STAT_REG: // Open port status
-                    if(s_axim_ctrl.wstrb[0]) begin
-                        open_conn_sts.ready <= s_axim_ctrl.wdata[0];
+                end
+                TCP_CLOSE_CONN_REG: begin // close connection request
+                    // Ignore the write while the previous request is still pending (valid && !ready), so that
+                    // the request data (driven from slv_reg) is stable for as long as valid is asserted.
+                    if(!(m_tcp_close_req.valid && !m_tcp_close_req.ready)) begin
+                        for (int i = 0; i < AVX_DATA_BITS/8; i++) begin
+                            if(s_axim_ctrl.wstrb[i]) begin
+                                slv_reg[TCP_CLOSE_CONN_REG][(i*8)+:8] <= s_axim_ctrl.wdata[(i*8)+:8];
+                            end
+                        end
+                        m_tcp_close_req.valid <= 1'b1;
                     end
-`endif 
+                end
+`endif
 
                 default: ;
             endcase
@@ -705,13 +748,15 @@ always_ff @(posedge aclk) begin
 
       case (axi_araddr[ADDR_LSB+:ADDR_MSB]) inside
         [CTRL_REG:CTRL_REG]:
-            axi_rdata[31:0] <= local_queue_used[31:0];
+            // Occupancy of the command queues: [7:0] host, [15:8] card, [23:16] remote
+            axi_rdata[31:0] <= {8'd0, remote_queue_used[7:0], card_queue_used[7:0], host_queue_used[7:0]};
        
         [ISR_REG:ISR_REG]: begin
             axi_rdata[TYPE_MISS_OFFS+:16] <= slv_reg[ISR_REG][TYPE_MISS_OFFS+:16];
             axi_rdata[STAT_READY_OFFS]   <= invldt_rd_ctrl.ready & invldt_wr_ctrl.ready;
             axi_rdata[STAT_READY_OFFS+1] <= pfault_rd_ctrl.ready & pfault_wr_ctrl.ready;
             axi_rdata[STRM_MISS_OFFS+:STRM_BITS] <= strm_C;
+            axi_rdata[DEST_MISS_OFFS+:4] <= dest_C;
             axi_rdata[WR_MISS_OFFS] <= pwr_C;
             
             axi_rdata[ISR_PID_OFFS+:PID_BITS] <= pid_C; // shared
@@ -738,9 +783,9 @@ always_ff @(posedge aclk) begin
         [OFFL_STAT_REG:OFFL_STAT_REG]:
             axi_rdata <= slv_reg[OFFL_STAT_REG];
         [SYNC_CTRL_REG:SYNC_CTRL_REG]:
-            axi_rdata[31:0] <= offload_queue_used[31:0];
+            axi_rdata[31:0] <= sync_queue_used[31:0];
         [SYNC_STAT_REG:SYNC_STAT_REG]:
-            axi_rdata <= slv_reg[OFFL_STAT_REG];
+            axi_rdata <= slv_reg[SYNC_STAT_REG];
 `endif
 
 `ifdef EN_NET
@@ -753,19 +798,16 @@ always_ff @(posedge aclk) begin
             axi_rdata[0] <= m_rdma_qp_interface.ready;
         [RDMA_CONN_REG:RDMA_CONN_REG]:
             axi_rdata[0] <= m_rdma_conn_interface.ready;
-`endif 
+`endif
 
 `ifdef EN_TCP
-        [TCP_OPEN_PORT_REG:TCP_OPEN_PORT_REG]:
-            axi_rdata[0] <= m_open_port_cmd.ready;
         [TCP_OPEN_PORT_STAT_REG:TCP_OPEN_PORT_STAT_REG]:
-            axi_rdata[63:0] <= open_port_sts_response;
-        [TCP_OPEN_CONN_REG:TCP_OPEN_CONN_REG]:
-            axi_rdata[0] <= m_open_conn_cmd.ready;
+            axi_rdata[9:0] <= slv_reg[TCP_OPEN_PORT_STAT_REG][9:0];
         [TCP_OPEN_CONN_STAT_REG:TCP_OPEN_CONN_STAT_REG]:
-            axi_rdata[1:0] <= open_port_sts_response[1:0];
-`endif 
-
+            axi_rdata[25:0] <= slv_reg[TCP_OPEN_CONN_STAT_REG][25:0];
+        [TCP_CLOSE_CONN_REG:TCP_CLOSE_CONN_REG]:
+            axi_rdata[0] <= m_tcp_close_req.valid;
+`endif
 
         [STAT_DMA_REG:STAT_DMA_REG+(2**PID_BITS)-1]: begin
             axi_mux <= 1'b1; 
@@ -1040,9 +1082,6 @@ metaIntf #(.STYPE(dreq_t)) host_req (.*);
 
 assign host_req.data.req_1.opcode       = slv_reg[CTRL_REG][CTRL_OPCODE_OFFS+:OPCODE_BITS];
 assign host_req.data.req_1.strm         = slv_reg[CTRL_REG][CTRL_STRM_OFFS+:STRM_BITS];
-assign host_req.data.req_1.mode         = slv_reg[CTRL_REG][CTRL_OPC_MODE];
-assign host_req.data.req_1.rdma         = slv_reg[CTRL_REG][CTRL_OPC_RDMA];
-assign host_req.data.req_1.remote       = slv_reg[CTRL_REG][CTRL_OPC_REMOTE];
 assign host_req.data.req_1.pid          = slv_reg[CTRL_REG][CTRL_PID_OFFS+:PID_BITS];
 assign host_req.data.req_1.vfid         = ID_REG; // RSRVD
 assign host_req.data.req_1.dest         = slv_reg[CTRL_REG][CTRL_DEST_OFFS+:DEST_BITS];
@@ -1052,13 +1091,11 @@ assign host_req.data.req_1.host         = 1'b1; // RSRVD
 assign host_req.data.req_1.vaddr        = slv_reg[CTRL_REG][CTRL_VADDR_OFFS+:VADDR_BITS];
 assign host_req.data.req_1.len          = slv_reg[CTRL_REG][CTRL_LEN_OFFS+:LEN_BITS];
 assign host_req.data.req_1.offs         = 0;
+assign host_req.data.req_1.sid          = 0;
 assign host_req.data.req_1.rsrvd        = 0;
 
 assign host_req.data.req_2.opcode       = slv_reg[CTRL_REG][WR_OFFS+CTRL_OPCODE_OFFS+:OPCODE_BITS];
 assign host_req.data.req_2.strm         = slv_reg[CTRL_REG][WR_OFFS+CTRL_STRM_OFFS+:STRM_BITS];
-assign host_req.data.req_2.mode         = slv_reg[CTRL_REG][WR_OFFS+CTRL_OPC_MODE];
-assign host_req.data.req_2.rdma         = slv_reg[CTRL_REG][WR_OFFS+CTRL_OPC_RDMA];
-assign host_req.data.req_2.remote       = slv_reg[CTRL_REG][WR_OFFS+CTRL_OPC_REMOTE];
 assign host_req.data.req_2.pid          = slv_reg[CTRL_REG][WR_OFFS+CTRL_PID_OFFS+:PID_BITS];
 assign host_req.data.req_2.vfid         = ID_REG; // RSRVD
 assign host_req.data.req_2.dest         = slv_reg[CTRL_REG][WR_OFFS+CTRL_DEST_OFFS+:DEST_BITS];
@@ -1068,22 +1105,130 @@ assign host_req.data.req_2.host         = 1'b1; // RSRVD
 assign host_req.data.req_2.vaddr        = slv_reg[CTRL_REG][WR_OFFS+CTRL_VADDR_OFFS+:VADDR_BITS]; 
 assign host_req.data.req_2.len          = slv_reg[CTRL_REG][WR_OFFS+CTRL_LEN_OFFS+:LEN_BITS];
 assign host_req.data.req_2.offs         = 0;
+assign host_req.data.req_2.sid          = 0;
 assign host_req.data.req_2.rsrvd        = 0;
 
 assign host_req.valid = local_post || remote_post;
 
-// Command queues
-axis_data_fifo_req_256_used inst_cmd_queue (
+// Command queues, one per stream
+// A command that waits for the credits of its stream must not block the commands of the other
+// streams, e.g., a host stream write of one cThread that waits for its data must not block a card
+// stream write of another cThread. Therefore, the commands are split by stream before they are
+// queued. As in the user wrapper, host stream commands go to the host queue and all other local
+// commands to the card queue. A local command that reads from one stream and writes to the other is
+// split into one command per queue. Remote commands have their own queue.
+// The software throttles the commands per queue, so the queues do not overflow.
+metaIntf #(.STYPE(dreq_t)) host_req_host (.*);
+metaIntf #(.STYPE(dreq_t)) host_req_card (.*);
+metaIntf #(.STYPE(dreq_t)) host_req_remote (.*);
+
+logic post_remote;
+logic rd_card, wr_card;
+
+`ifdef EN_NET
+assign post_remote = remote_post;
+`else
+assign post_remote = 1'b0;
+`endif
+
+`ifdef EN_STRM
+`ifdef EN_MEM
+assign rd_card = host_req.data.req_1.strm != STRM_HOST;
+assign wr_card = host_req.data.req_2.strm != STRM_HOST;
+`else
+assign rd_card = 1'b0;
+assign wr_card = 1'b0;
+`endif
+`else
+assign rd_card = 1'b1;
+assign wr_card = 1'b1;
+`endif
+
+always_comb begin
+    host_req_host.valid = 1'b0;
+    host_req_card.valid = 1'b0;
+    host_req_remote.valid = 1'b0;
+
+    host_req_host.data = host_req.data;
+    host_req_card.data = host_req.data;
+    host_req_remote.data = host_req.data;
+
+    if(post_remote) begin
+        host_req_remote.valid = 1'b1;
+    end
+    else if(host_req.valid) begin
+        if(host_req.data.req_1.actv & host_req.data.req_2.actv & (rd_card != wr_card)) begin
+            // Read and write on different streams; each queue gets its half
+            host_req_host.valid = 1'b1;
+            host_req_card.valid = 1'b1;
+
+            if(rd_card) begin
+                host_req_host.data.req_1 = 0;
+                host_req_card.data.req_2 = 0;
+            end
+            else begin
+                host_req_host.data.req_2 = 0;
+                host_req_card.data.req_1 = 0;
+            end
+        end
+        else if(host_req.data.req_1.actv ? rd_card : wr_card) begin
+            host_req_card.valid = 1'b1;
+        end
+        else begin
+            host_req_host.valid = 1'b1;
+        end
+    end
+end
+
+assign host_req.ready = 1'b1;
+
+`ifdef EN_STRM
+axis_data_fifo_req_256_used inst_cmd_queue_host (
   .s_axis_aresetn(aresetn),
   .s_axis_aclk(aclk),
-  .s_axis_tvalid(host_req.valid),
-  .s_axis_tready(host_req.ready),
-  .s_axis_tdata (host_req.data),
-  .m_axis_tvalid(m_host_sq.valid),
-  .m_axis_tready(m_host_sq.ready),
-  .m_axis_tdata (m_host_sq.data),
-  .axis_wr_data_count(local_queue_used)
+  .s_axis_tvalid(host_req_host.valid),
+  .s_axis_tready(host_req_host.ready),
+  .s_axis_tdata (host_req_host.data),
+  .m_axis_tvalid(m_host_sq_host.valid),
+  .m_axis_tready(m_host_sq_host.ready),
+  .m_axis_tdata (m_host_sq_host.data),
+  .axis_wr_data_count(host_queue_used)
 );
+`else
+assign host_queue_used = 0;
+`endif
+
+`ifdef EN_MEM
+axis_data_fifo_req_256_used inst_cmd_queue_card (
+  .s_axis_aresetn(aresetn),
+  .s_axis_aclk(aclk),
+  .s_axis_tvalid(host_req_card.valid),
+  .s_axis_tready(host_req_card.ready),
+  .s_axis_tdata (host_req_card.data),
+  .m_axis_tvalid(m_host_sq_card.valid),
+  .m_axis_tready(m_host_sq_card.ready),
+  .m_axis_tdata (m_host_sq_card.data),
+  .axis_wr_data_count(card_queue_used)
+);
+`else
+assign card_queue_used = 0;
+`endif
+
+`ifdef EN_NET
+axis_data_fifo_req_256_used inst_cmd_queue_remote (
+  .s_axis_aresetn(aresetn),
+  .s_axis_aclk(aclk),
+  .s_axis_tvalid(host_req_remote.valid),
+  .s_axis_tready(host_req_remote.ready),
+  .s_axis_tdata (host_req_remote.data),
+  .m_axis_tvalid(m_host_sq_remote.valid),
+  .m_axis_tready(m_host_sq_remote.ready),
+  .m_axis_tdata (m_host_sq_remote.data),
+  .axis_wr_data_count(remote_queue_used)
+);
+`else
+assign remote_queue_used = 0;
+`endif
 
 // ---------------------------------------------------------------------------------------- 
 // MEMORY
@@ -1243,45 +1388,19 @@ assign m_rdma_conn_interface.data.remote_udp_port       = slv_reg[RDMA_CONN_REG]
 
 `endif
 
-// ---------------------------------------------------------------------------------------- 
+// ----------------------------------------------------------------------------------------
 // TCP/IP
 // ----------------------------------------------------------------------------------------
+
 `ifdef EN_TCP
-
-// Open 
-assign m_open_port_cmd.data.ip_port = slv_reg[TCP_OPEN_PORT_REG][32+:TCP_IP_PORT_BITS];
-assign m_open_port_cmd.data.vfid = ID_REG;
-assign m_open_port_cmd.data.pid = slv_reg[TCP_OPEN_PORT_REG][0+:PID_BITS];
-assign m_open_port_cmd.data.dest = slv_reg[TCP_OPEN_PORT_REG][PID_BITS+:DEST_BITS];
-
-assign m_open_conn_cmd.data.ip_address = slv_reg[TCP_OPEN_CONN_REG][0+:32];
-assign m_open_conn_cmd.data.ip_port = slv_reg[TCP_OPEN_CONN_REG][32+:16]; // Session ID for close
-assign m_open_conn_cmd.data.vfid = ID_REG;
-assign m_open_conn_cmd.data.pid = slv_reg[TCP_OPEN_CONN_REG][48+:PID_BITS];
-assign m_open_conn_cmd.data.dest = slv_reg[TCP_OPEN_CONN_REG][48+PID_BITS+:DEST_BITS];
-assign m_open_conn_cmd.data.close = slv_reg[TCP_OPEN_CONN_REG][48+PID_BITS+DEST_BITS+:1];
-
-// Open sts
-metaIntf #(.STYPE(tcp_listen_rsp_r_t)) open_port_sts (.*);
-metaIntf #(.STYPE(tcp_open_rsp_r_t)) open_conn_sts (.*);
-
-queue_meta #(.QDEPTH(16)) inst_open_port_q (.aclk(aclk), .aresetn(aresetn), .s_meta(s_open_port_sts), .m_meta(open_port_sts));
-queue_meta #(.QDEPTH(16)) inst_open_conn_q (.aclk(aclk), .aresetn(aresetn), .s_meta(s_open_conn_sts), .m_meta(open_conn_sts));
-
-always_comb begin
-    open_port_sts_response[0] = open_port_sts.data.open_port_success;
-    open_port_sts_response[1] = open_port_sts.valid;
-end
-
-always_comb begin
-    open_conn_sts_response[0] = open_conn_sts.data.success;
-    open_conn_sts_response[1] = open_conn_sts.valid;
-    open_conn_sts_response[16+:PID_BITS] = open_conn_sts.data.pid;
-end
-
+assign m_tcp_listen_req.data         = slv_reg[TCP_OPEN_PORT_REG][$bits(tcp_listen_req_t)-1:0];
+assign m_tcp_open_req.data           = slv_reg[TCP_OPEN_CONN_REG][$bits(tcp_open_req_t)-1:0];
+assign m_tcp_close_req.data          = slv_reg[TCP_CLOSE_CONN_REG][$bits(tcp_close_req_t)-1:0];
+assign s_tcp_listen_rsp.ready        = 1'b1;
+assign s_tcp_open_rsp.ready          = 1'b1;
 `endif
 
-// ---------------------------------------------------------------------------------------- 
+// ----------------------------------------------------------------------------------------
 // Writeback
 // ----------------------------------------------------------------------------------------
 
@@ -1382,10 +1501,10 @@ always @( posedge aclk )
 begin
     if ( aresetn == 1'b0 )
     begin
-        axi_awaddr <= 0;
+        axi_awaddr <= 'X;
         axi_awlen_cntr <= 0;
-        axi_awburst <= 0;
-        axi_awlen <= 0;
+        axi_awburst <= 'X;
+        axi_awlen <= 'X;
     end 
     else
     begin    
@@ -1465,7 +1584,7 @@ begin
     if ( aresetn == 1'b0 )
     begin
         axi_bvalid <= 0;
-        axi_bresp <= 2'b0;
+        axi_bresp <= 'X;
     end 
     else
     begin    
@@ -1519,10 +1638,10 @@ always @( posedge aclk )
 begin
     if ( aresetn == 1'b0 )
     begin
-        axi_araddr <= 0;
+        axi_araddr <= 'X;
         axi_arlen_cntr <= 0;
-        axi_arburst <= 0;
-        axi_arlen <= 0;
+        axi_arburst <= 'X;
+        axi_arlen <= 'X;
         axi_rlast <= 1'b0;
     end 
     else
@@ -1589,7 +1708,7 @@ begin
     if ( aresetn == 1'b0 )
     begin
         axi_rvalid <= 0;
-        axi_rresp  <= 0;
+        axi_rresp  <= 'X;
     end 
     else
     begin    

@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -67,6 +67,14 @@ metaIntf #(.STYPE(dreq_t)) req_parsed (.*);
 always_ff @(posedge aclk) begin: PROC_REG
     if (aresetn == 1'b0) begin
         state_C <= ST_IDLE;
+
+        req_1_C <= 'X;
+        req_2_C <= 'X;
+
+        plast_C <= 'X;
+        plvaddr_C <= 'X;
+        prvaddr_C <= 'X;
+        plen_C <= 'X;
     end
     else begin
         state_C <= state_N;
@@ -121,9 +129,6 @@ always_comb begin: DP
     req_parsed.data = 0;
 
     req_parsed.data.req_1.opcode = RC_RDMA_READ_REQUEST;
-    req_parsed.data.req_1.mode = RDMA_MODE_RAW;
-    req_parsed.data.req_1.rdma = 1'b1;
-    req_parsed.data.req_1.remote = 1'b1;
     req_parsed.data.req_1.pid = req_1_C.pid;
     req_parsed.data.req_1.vfid = req_1_C.vfid;
     req_parsed.data.req_1.dest = req_1_C.dest;

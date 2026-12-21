@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -34,7 +34,7 @@ if {[catch {
     
 ########################################################################################################
 # Source config
-source "${CMAKE_BINARY_DIR}/base.tcl"
+source "${CMAKE_BINARY_DIR}/base${SHELL_SFX}.tcl"
 
 if {$cfg(load_apps) eq 1} {
     puts "[color $clr_flow "** HLS compilation ..."]"
@@ -59,16 +59,16 @@ if {$cfg(load_apps) eq 1} {
 
                     foreach krnl $krnls {
                         # Copy all files
-                        file mkdir "$build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/$krnl\_hls"
+                        file mkdir "$build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/$krnl\_hls"
                         set files_hls [glob -nocomplain "${CMAKE_SOURCE_DIR}/$src_dir/hls/$krnl/*.hpp" "${CMAKE_SOURCE_DIR}/$src_dir/hls/$krnl/*.cpp" "${CMAKE_SOURCE_DIR}/$src_dir/hls/$krnl/*.h" "${CMAKE_SOURCE_DIR}/$src_dir/hls/$krnl/*.c"]
                         if {[llength $files_hls]} {
-                            file copy -force {*}$files_hls "$build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/$krnl\_hls"
+                            file copy -force {*}$files_hls "$build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/$krnl\_hls"
                         }
 
                         ########################################################################################################
                         # CREATE PROJECT
                         ########################################################################################################
-                        cd $build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/$krnl\_hls
+                        cd $build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/$krnl\_hls
                         open_project "$krnl\_c$i\_$j"
                         open_solution "solution1"
                         set_part ${FPGA_PART}
@@ -84,7 +84,7 @@ if {$cfg(load_apps) eq 1} {
                         # ADD FILES
                         ########################################################################################################
                         set_top "$krnl"
-                        add_files "$build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/$krnl\_hls/$krnl.cpp" -cflags "-std=c++11 -I $build_dir/$project\_config_$i/user\_c$i\_$j/hdl/ext/$krnl\_hls"
+                        add_files "$build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/$krnl\_hls/$krnl.cpp" -cflags "-std=c++11 -I $build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx/hdl/ext/$krnl\_hls"
 
                         ########################################################################################################
                         # HLS SYNTHESIS & EXPORT

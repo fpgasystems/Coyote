@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -76,8 +76,11 @@ for(genvar i = 0; i < N_DESTS; i++) begin
     assign request_snk[i] = s_req[i].data;
 end
 
-assign m_req_int.valid = valid_src;
-assign ready_src = m_req_int.ready;
+// A request and its data-mux sequence must be accepted together.
+// Ignoring sequence FIFO backpressure silently discarded data selections
+// while the request stream continued, leaving later requests without payload.
+assign m_req_int.valid = valid_src & user_seq_in.ready;
+assign ready_src = m_req_int.ready & user_seq_in.ready;
 assign m_req_int.data = request_src;
 
 // --------------------------------------------------------------------------------
@@ -88,8 +91,8 @@ always_ff @(posedge aclk) begin
 		rr_reg <= 0;
 	end else begin
         if(valid_src & ready_src) begin 
-            rr_reg <= rr_reg + 1;
-            if(rr_reg >= N_DESTS-1)
+            rr_reg <= dest + 1;
+            if(dest >= N_DESTS-1)
                 rr_reg <= 0;
         end
 	end

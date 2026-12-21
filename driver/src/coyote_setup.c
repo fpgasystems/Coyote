@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -78,22 +78,33 @@ int read_shell_config(struct bus_driver_data *data) {
     data->n_pages_in_huge = 1 << data->dif_order_page_shift;
 
     data->en_strm = (data->shell_cnfg->mem_cnfg & EN_STRM_MASK) >> EN_STRM_SHIFT; 
-    data->en_mem = (data->shell_cnfg->mem_cnfg & EN_MEM_MASK) >> EN_MEM_SHIFT;
-    dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_strm, data->en_mem);
+    data->en_hbm = (data->shell_cnfg->mem_cnfg & EN_HBM_MASK) >> EN_HBM_SHIFT;
+    data->en_ddr = (data->shell_cnfg->mem_cnfg & EN_DDR_MASK) >> EN_DDR_SHIFT;
+    data->en_card_mem = data->en_hbm || data->en_ddr;
+    dbg_info("enabled host streams %d, enabled card streams (mem) %d\n", data->en_strm, data->en_card_mem);
 
     data->n_host_axi = (data->shell_cnfg->mem_cnfg & N_STRM_AXI_MASK) >> N_STRM_AXI_SHIFT;
     data->n_card_axi = (data->shell_cnfg->mem_cnfg & N_CARD_AXI_MASK) >> N_CARD_AXI_SHIFT;
     dbg_info(
         "number of host AXI interfaces %d, number of card AXI interfaces %d\n", 
         data->en_strm ? data->n_host_axi : 0, 
-        data->en_mem ? data->n_card_axi : 0
+        data->en_card_mem ? data->n_card_axi : 0
     );
 
     data->en_block_mem = (data->shell_cnfg->mem_cnfg & EN_BLOCK_MEM_MASK) >> EN_BLOCK_MEM_SHIFT;
     dbg_info("enabled block memory implementation (Versal only): %d\n", data->en_block_mem);
 
+    // Card memory layout, as reported by the shell: n_mem_blocks blocks of mem_block_size from mem_start;
+    // the first half of each block holds regular pages, the second half huge pages, both in regular-page (4 KiB) chunks
+    data->mem_start = data->shell_cnfg->mem_start;
+    data->n_mem_blocks = (data->shell_cnfg->mem_cnfg & N_MEM_BLOCKS_MASK) >> N_MEM_BLOCKS_SHIFT;
+    data->mem_block_size = 1UL << ((data->shell_cnfg->mem_cnfg & MEM_BLOCK_BITS_MASK) >> MEM_BLOCK_BITS_SHIFT);
+    data->n_small_chunks = data->mem_block_size / 2 / data->stlb_meta->page_size;
+    data->n_large_chunks = data->mem_block_size / 2 / data->stlb_meta->page_size;
+    dbg_info("card memory: %d blocks of %llu bytes from 0x%llx\n", data->n_mem_blocks, data->mem_block_size, data->mem_start);
+
     data->card_reg_offs = 0;
-    data->card_huge_offs = N_SMALL_CHUNKS * data->stlb_meta->page_size;
+    data->card_huge_offs = data->n_small_chunks * data->stlb_meta->page_size;
 
     data->en_shell_pblock = (data->shell_cnfg->shell_pblock_cnfg & EN_SHELL_PBLOCK_MASK) >> EN_SHELL_PBLOCK_SHIFT;
     dbg_info("enabled shell pblock %d\n", data->en_shell_pblock);
@@ -117,13 +128,15 @@ int read_shell_config(struct bus_driver_data *data) {
     data->en_net = data->en_rdma | data->en_tcp;
     if(data->en_net) {
         long tmp;
-        ret_val = kstrtol(ip_addr, 16, &tmp);
+        char *dev_ip = ip_addr[data->dev_id] ? ip_addr[data->dev_id] : ip_addr[0];
+        char *dev_mac = mac_addr[data->dev_id] ? mac_addr[data->dev_id] : mac_addr[0];
+        ret_val = kstrtol(dev_ip, 16, &tmp);
         data->net_ip_addr = (uint64_t) tmp;
-        ret_val = kstrtol(mac_addr, 16, &tmp);
+        ret_val = kstrtol(dev_mac, 16, &tmp);
         data->net_mac_addr = (uint64_t) tmp;
         data->shell_cnfg->net_ip = data->net_ip_addr;
         data->shell_cnfg->net_mac = data->net_mac_addr;
-        dbg_info("set network ip %08x, mac %012llx\n", data->net_ip_addr, data->net_mac_addr);
+        dbg_info("set network ip %08x, mac %012llx (device %d)\n", data->net_ip_addr, data->net_mac_addr, data->dev_id);
     }
 
     return ret_val;
@@ -137,17 +150,17 @@ int allocate_card_resources(struct bus_driver_data *data) {
     int ret_val = 0;
 
     // If memory not enabled, skip
-    if (!data->en_mem) {
+    if (!data->en_card_mem) {
         goto end;
     }
 
     // Allocate memory to hold metadata for each of the memory blocks
-    data->card_lblocks = vzalloc(N_MEM_BLOCKS * sizeof(struct memory_partition));
+    data->card_lblocks = vzalloc(data->n_mem_blocks * sizeof(struct memory_partition));
     if (!data->card_lblocks) {
         pr_err("failed to allocated memory for card_lblocks\n");
         goto err_alloc_lblocks;
     }
-    data->card_sblocks = vzalloc(N_MEM_BLOCKS * sizeof(struct memory_partition));
+    data->card_sblocks = vzalloc(data->n_mem_blocks * sizeof(struct memory_partition));
     if (!data->card_sblocks) {
         pr_err("failed to allocated memory for card_sblocks\n");
         goto err_alloc_sblocks;
@@ -156,21 +169,21 @@ int allocate_card_resources(struct bus_driver_data *data) {
     // The chunk struct (defined in coyote_defs.h) is used to keep track of the next chunk to use for allocation, no. of free chunks etc.
     // Separate allocations for large and small chunks, corresponding to regular and huge pages
     int i;
-    for (i = 0; i < N_MEM_BLOCKS; i++) {
+    for (i = 0; i < data->n_mem_blocks; i++) {
         // All chunks are initially free
-        data->card_lblocks[i].free_chunks = N_LARGE_CHUNKS;
-        data->card_sblocks[i].free_chunks = N_SMALL_CHUNKS;
+        data->card_lblocks[i].free_chunks = data->n_large_chunks;
+        data->card_sblocks[i].free_chunks = data->n_small_chunks;
 
         // Set-up huge pages region
-        data->card_lblocks[i].chunks = vzalloc(N_LARGE_CHUNKS * sizeof(struct chunk));
+        data->card_lblocks[i].chunks = vzalloc(data->n_large_chunks * sizeof(struct chunk));
         if (!data->card_lblocks[i].chunks) {
             pr_err("card memory regison for huge pages could not obtained\n");
             goto err_alloc_lchunks;
         }
-        for (int j = 0; j < N_LARGE_CHUNKS; j++) {
+        for (int j = 0; j < data->n_large_chunks; j++) {
             data->card_lblocks[i].chunks[j].id = j;
             data->card_lblocks[i].chunks[j].used = false;
-            if (j == N_LARGE_CHUNKS - 1) {
+            if (j == data->n_large_chunks - 1) {
                 data->card_lblocks[i].chunks[j].next = &data->card_lblocks[i].chunks[0];
             } else {
                 data->card_lblocks[i].chunks[j].next = &data->card_lblocks[i].chunks[j + 1];
@@ -178,15 +191,15 @@ int allocate_card_resources(struct bus_driver_data *data) {
         }
 
         // Set-up regular pages region
-        data->card_sblocks[i].chunks = vzalloc(N_SMALL_CHUNKS * sizeof(struct chunk));
+        data->card_sblocks[i].chunks = vzalloc(data->n_small_chunks * sizeof(struct chunk));
         if (!data->card_sblocks[i].chunks) {
             pr_err("card memory regison for regular pages could not obtained\n");
             goto err_alloc_schunks;
         }
-        for (int j = 0; j < N_SMALL_CHUNKS; j++) {
+        for (int j = 0; j < data->n_small_chunks; j++) {
             data->card_sblocks[i].chunks[j].id = j;
             data->card_sblocks[i].chunks[j].used = false;
-            if (j == N_SMALL_CHUNKS - 1) {
+            if (j == data->n_small_chunks - 1) {
                 data->card_sblocks[i].chunks[j].next = &data->card_sblocks[i].chunks[0];
             } else {
                 data->card_sblocks[i].chunks[j].next = &data->card_sblocks[i].chunks[j + 1];
@@ -222,8 +235,8 @@ end:
 
 void free_card_resources(struct bus_driver_data *data) {
     // Free the dynamically allocated card memory structs from allocate_card_resources
-    if (data->en_mem) {
-        for (int i = 0; i < N_MEM_BLOCKS; i++) {
+    if (data->en_card_mem) {
+        for (int i = 0; i < data->n_mem_blocks; i++) {
             vfree(data->card_lblocks[i].chunks);
             vfree(data->card_sblocks[i].chunks);
         }
@@ -421,12 +434,18 @@ int setup_vfpga_devices(struct bus_driver_data *data) {
         }
 
         // Variable housekeeping for Coyote threads; ID starts from 0, increments by 1
-        for (int j = 0; j < N_CTID_MAX - 1; j++) {
+        for (int j = 0; j < N_CTID_MAX; j++) {
             data->vfpga_dev[i].ctid_chunks[j].id = j;
             data->vfpga_dev[i].ctid_chunks[j].used = false;
-            data->vfpga_dev[i].ctid_chunks[j].next = &data->vfpga_dev[i].ctid_chunks[j + 1];
+            data->vfpga_dev[i].ctid_chunks[j].next = (j + 1 < N_CTID_MAX) ? &data->vfpga_dev[i].ctid_chunks[j + 1] : NULL;
         }
         data->vfpga_dev[i].pid_alloc = &data->vfpga_dev[i].ctid_chunks[0];
+
+        // Must be initialised before the first notification, whether or not an eventfd is registered
+        for (int j = 0; j < N_CTID_MAX; j++) {
+            sema_init(&user_notifier_lock[data->dev_id][i][j], 1);
+            atomic_set(&notification_pending[data->dev_id][i][j], 0);
+        }
 
         // Initialize device spinlocks and mutexes
         spin_lock_init(&data->vfpga_dev[i].irq_lock);
@@ -495,7 +514,7 @@ int setup_vfpga_devices(struct bus_driver_data *data) {
 
         // Initialize hashmaps; in this case only one which is used for keeping track of memory buffers and TLB mappings
         for (int j = 0; j < N_CTID_MAX; j++) {
-            hash_init(user_buff_map[i][j]);
+            hash_init(user_buff_map[data->dev_id][i][j]);
         }
 
         // Register each char vFPGA device with the kernel through cdev_add and the previously allocated unique device number
@@ -670,10 +689,10 @@ int setup_reconfig_device(struct bus_driver_data *data) {
     data->reconfig_dev->bd_data = data;
 
     // Initialize variables held by reconfig device
-    hash_init(reconfig_buffs_map);
+    hash_init(reconfig_buffs_map[data->dev_id]);
     mutex_init(&data->reconfig_dev->rcnfg_lock);
     spin_lock_init(&data->reconfig_dev->irq_lock);
-    spin_lock_init(&data->reconfig_dev->mem_lock);
+    mutex_init(&data->reconfig_dev->mem_lock);
     init_waitqueue_head(&data->reconfig_dev->waitqueue_rcnfg);
     atomic_set(&data->reconfig_dev->wait_rcnfg, FLAG_CLR);
 
@@ -705,6 +724,11 @@ end:
 }
 
 void teardown_reconfig_device(struct bus_driver_data *data) {
+    // The reconfig IRQ is freed, so a timed-out reconfiguration can no longer complete
+    if (data->reconfig_dev->stalled_buff) {
+        reconfig_buff_put(data->reconfig_dev->stalled_buff);
+    }
+
     device_destroy(data->reconfig_class, MKDEV(data->reconfig_major, 0));
     cdev_del(&data->reconfig_dev->cdev);
     dbg_info("reconfig device deleted\n");

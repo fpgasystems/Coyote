@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -110,7 +110,6 @@ class c_trs_ack;
     bit rd;
     logic [4:0] opcode;
     logic [1:0] strm;
-    logic remote;
     logic host;
     logic [3:0] dest;
     logic [5:0] pid;
@@ -121,7 +120,6 @@ class c_trs_ack;
         this.rd     = 0;
         this.opcode = 0;
         this.strm   = 0;
-        this.remote = 0;
         this.host   = 0;
         this.dest   = 0;
         this.pid    = 0;
@@ -133,7 +131,6 @@ class c_trs_ack;
         this.rd     = rd;
         this.opcode = req.data.opcode;
         this.strm   = req.data.strm;
-        this.remote = req.data.remote;
         this.host   = req.data.host;
         this.dest   = req.data.dest;
         this.pid    = req.data.pid;

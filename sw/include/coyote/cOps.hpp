@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -68,8 +68,6 @@ enum class CoyoteOper {
     /// Two-sided RDMA send operation
     REMOTE_RDMA_SEND = 8, 
     
-    /// TCP send operation; NOTE: Currently unsupported due to bugs; to be brought back in future releases of Coyote
-    REMOTE_TCP_SEND = 9  
 };
 
 /*
@@ -88,11 +86,9 @@ inline constexpr bool isRemoteRead(CoyoteOper oper) { return oper == CoyoteOper:
 
 inline constexpr bool isRemoteWrite(CoyoteOper oper) { return oper == CoyoteOper::REMOTE_RDMA_WRITE; }
 
-inline constexpr bool isRemoteSend(CoyoteOper oper) { return oper == CoyoteOper::REMOTE_RDMA_SEND || oper == CoyoteOper::REMOTE_TCP_SEND; }
+inline constexpr bool isRemoteSend(CoyoteOper oper) { return oper == CoyoteOper::REMOTE_RDMA_SEND; }
 
 inline constexpr bool isRemoteWriteOrSend(CoyoteOper oper) { return oper == CoyoteOper::REMOTE_RDMA_SEND || oper == CoyoteOper::REMOTE_RDMA_WRITE; }
-
-inline constexpr bool isRemoteTcp(CoyoteOper oper) { return oper == CoyoteOper::REMOTE_TCP_SEND; }
 
 ///////////////////////////////////////////////////
 //                 COYOTE MEMORY                //
@@ -133,9 +129,18 @@ struct CoyoteAlloc {
     /// File descriptor for the DMABuff used for GPU memory
     int32_t gpu_dmabuf_fd = { 0 };
 
-    /// Target memory block on the card; only applicable to Versal devices; otherwise ignored
+    /// Target memory block (HBM pseudo-channel port) on the card; selects a block only on Versal HBM shells.
+    /// On Versal, it must be -1 or in [0, N_CARD_AXI), otherwise the mapping fails; a valid value has no effect with DDR,
+    /// except on the VCK5000, where card stream dest needs mem_block = dest (one block per DDR controller); with N_CARD_AXI > 1,
+    /// -1 sets no block: the mapping fails unless lazy, and the first card stream that faults on the buffer sets it.
+    /// Only that page fault sets it: a LOCAL_OFFLOAD of such a buffer and GPU buffers (never lazy) fail with -1 and need mem_block = dest.
+    /// On UltraScale+, it is ignored.
     /// TODO: Add a pointer to some docs, once available
     int32_t mem_block = { -1 };
+
+    /// Only allocate card memory once the buffer is migrated to the card, instead of when it is mapped.
+    /// Allows mapping more host memory than there is card memory. See cThread::userMap for the caveats
+    bool lazy_card_alloc = { false };
 
     /// Pointer to the allocated memory; the struct keeps track of it so that it can be freed automatically after use
     void *mem = { nullptr };
@@ -204,12 +209,6 @@ struct rdmaSg {
     uint32_t len = { 0 };
 };
 
-/// @brief Scatter-gather entry for TCP operations (REMOTE_TCP_SEND)
-struct tcpSg {
-    uint32_t stream = { STRM_TCP };
-    uint32_t dest = { 0 };
-    uint32_t len = { 0 };
-};
 
 
 }

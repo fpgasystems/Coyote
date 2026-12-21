@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -19,39 +19,50 @@
  * License can be found <https://www.gnu.org/licenses/>.
  */
 
+#include <linux/idr.h>
 #include "pci_xdma.h"
 
-static uint32_t current_device = 0;
+static DEFINE_IDA(device_ids);
 
-void assign_device_id(struct bus_driver_data *bd_data) {
-    bd_data->dev_id = current_device++;
+int assign_device_id(struct bus_driver_data *bd_data) {
+    int id = ida_alloc_max(&device_ids, MAX_FPGA_DEVICES - 1, GFP_KERNEL);
+    if (id < 0) {
+        pr_err("no free FPGA device ID; at most %d FPGAs are supported (MAX_FPGA_DEVICES)\n", MAX_FPGA_DEVICES);
+        return id;
+    }
+    bd_data->dev_id = id;
     dbg_info("fpga device id %d, pci bus %02x, pci slot %02x\n", bd_data->dev_id, bd_data->pci_dev->bus->number, PCI_SLOT(bd_data->pci_dev->devfn));
     sprintf(bd_data->vfpga_dev_name, "%s_%d", DEV_FPGA_NAME, bd_data->dev_id);
     sprintf(bd_data->reconfig_dev_name, "%s_reconfig", bd_data->vfpga_dev_name);
+    return 0;
+}
+
+void release_device_id(struct bus_driver_data *bd_data) {
+    ida_free(&device_ids, bd_data->dev_id);
 }
 
 void vfpga_interrupts_enable(struct bus_driver_data *bd_data) {
-    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->bar[BAR_DMA_CONFIG] + XDMA_OFS_INT_CTRL);
+    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->dma_cnfg + XDMA_OFS_INT_CTRL);
     iowrite32(FPGA_USER_IRQ_MASK, &reg->user_int_enable_w1s);
 }
 
 void vfpga_interrupts_disable(struct bus_driver_data *bd_data) {
-    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->bar[BAR_DMA_CONFIG] + XDMA_OFS_INT_CTRL);
+    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->dma_cnfg + XDMA_OFS_INT_CTRL);
     iowrite32(FPGA_USER_IRQ_MASK, &reg->user_int_enable_w1c);
 }
 
 void reconfig_interrupt_enable(struct bus_driver_data *bd_data) {
-    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->bar[BAR_DMA_CONFIG] + XDMA_OFS_INT_CTRL);
+    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->dma_cnfg + XDMA_OFS_INT_CTRL);
     iowrite32(FPGA_RECONFIG_IRQ_MASK, &reg->user_int_enable_w1s);
 }
 
 void reconfig_interrupt_disable(struct bus_driver_data *bd_data) {
-    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->bar[BAR_DMA_CONFIG] + XDMA_OFS_INT_CTRL);
+    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->dma_cnfg + XDMA_OFS_INT_CTRL);
     iowrite32(FPGA_RECONFIG_IRQ_MASK, &reg->user_int_enable_w1c);
 }
 
 uint32_t read_interrupts(struct bus_driver_data *bd_data) {
-    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->bar[BAR_DMA_CONFIG] + XDMA_OFS_INT_CTRL);
+    struct xdma_interrupt_regs *reg = (struct xdma_interrupt_regs *)(bd_data->dma_cnfg + XDMA_OFS_INT_CTRL);
     uint32_t lo, hi;
 
     // hi, lo represent the actual register values
@@ -69,7 +80,7 @@ void write_msix_vectors(struct bus_driver_data *bd_data) {
     BUG_ON(!bd_data);
 
     uint32_t reg_val = 0;
-    struct xdma_interrupt_regs *int_regs = (struct xdma_interrupt_regs *)(bd_data->bar[BAR_DMA_CONFIG] + XDMA_OFS_INT_CTRL);
+    struct xdma_interrupt_regs *int_regs = (struct xdma_interrupt_regs *)(bd_data->dma_cnfg + XDMA_OFS_INT_CTRL);
 
     reg_val = build_vector_reg(0, 1, 2, 3);
     iowrite32(reg_val, &int_regs->user_msi_vector[0]);
@@ -240,8 +251,8 @@ struct xdma_engine *engine_create(struct bus_driver_data *bd_data, int offset, i
     engine->c2h = c2h;
 
     // Address of the registers for this engine; see XDMA specification [PG195 (v4.1)]
-    engine->regs = (bd_data->bar[BAR_DMA_CONFIG] + offset);
-    engine->sgdma_regs = (bd_data->bar[BAR_DMA_CONFIG] + offset + XDMA_SGDMA_OFFSET_FROM_CHANNEL);
+    engine->regs = (bd_data->dma_cnfg + offset);
+    engine->sgdma_regs = (bd_data->dma_cnfg + offset + XDMA_SGDMA_OFFSET_FROM_CHANNEL);
 
     // Enabled incremental mode
     iowrite32(!XDMA_CTRL_NON_INCR_ADDR, &engine->regs->ctrl_w1c);
@@ -265,7 +276,7 @@ struct xdma_engine *engine_create(struct bus_driver_data *bd_data, int offset, i
 int probe_for_engine(struct bus_driver_data *bd_data, int c2h, int channel) {
     // Offset derived from Table 38 of the XDMA specification [PG195 (v4.1)]
     int offset = (c2h * XDMA_C2H_CHAN_OFFS) + (channel * XDMA_CHAN_RANGE);
-    struct xdma_engine_regs *regs = bd_data->bar[BAR_DMA_CONFIG] + offset;
+    struct xdma_engine_regs *regs = bd_data->dma_cnfg + offset;
 
     // The expected ID comes from the XDMA specification [PG195 (v4.1)]
     // In particular, Table 41 for H2C engines and Table 60 for C2H engines; bits 31:16
@@ -558,6 +569,7 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
     struct bus_driver_data *bd_data = devm_kzalloc(&pdev->dev, sizeof(struct bus_driver_data), GFP_KERNEL);
     if (!bd_data) {
         dev_err(&pdev->dev, "device memory region not obtained\n");
+        ret_val = -ENOMEM;
         goto err_alloc;
     }
 
@@ -580,7 +592,10 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
     dbg_info("pci device node %p enabled\n", &pdev->dev);
 
     // Set unique ID for this FPGA card
-    assign_device_id(bd_data);
+    ret_val = assign_device_id(bd_data);
+    if (ret_val) {
+        goto err_dev_id;
+    }
     
     // PCI capabilities and properties
 	pci_enable_capability(pdev, PCI_EXP_DEVCTL_RELAX_EN);
@@ -622,6 +637,9 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
         dev_err(&pdev->dev, "failed to set 64b DMA mask\n");
         goto err_mask;
     }
+
+    // DMA engine registers; the BAR is already mapped by map_bars and unmapped by unmap_bars
+    bd_data->dma_cnfg = bd_data->bar[BAR_DMA_CONFIG];
 
     // Probe and initialize XDMA engines
     ret_val = probe_engines(bd_data);
@@ -724,6 +742,8 @@ err_sysfs:
 err_read_shell_cnfg:
     remove_engines(bd_data);
 err_engines:
+    if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
+    if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
 err_mask:
     unmap_bars(bd_data, pdev);
 err_map:
@@ -731,9 +751,10 @@ err_map:
 err_regions:
     if (bd_data->msix_enabled) { pci_disable_msix(pdev); }
 err_irq_en:
+    release_device_id(bd_data);
+err_dev_id:
     if (!bd_data->regions_in_use) { pci_disable_device(pdev); }
 err_enable:
-    kfree(bd_data);
 err_alloc:
 end:
     dbg_info("probe returning %d\n", ret_val);
@@ -743,39 +764,28 @@ end:
 void pci_remove(struct pci_dev *pdev) {
     struct bus_driver_data *bd_data = (struct bus_driver_data *) dev_get_drvdata(&pdev->dev);
 
-    // Free HMM chunks
-    #ifdef HMM_KERNEL    
-        free_mem_regions(bd_data);
-        dbg_info("freed svm private pages");
-    #endif
+    // A shell reconfiguration that timed out or failed has already removed the shell
+    if (!bd_data->reconfig_dev->shell_removed) {
+        shell_pci_remove(bd_data);
+    }
 
-    // Disable and remove interrupts
-    vfpga_interrupts_disable(bd_data);
+    // Disable and remove the reconfiguration interrupt
     reconfig_interrupt_disable(bd_data);
-    irq_teardown(bd_data, true);
-    dbg_info("interrupts disabled\n");
-
-    // Clear and release vFPGA devices 
-    teardown_vfpga_devices(bd_data);
-    free_vfpga_devices(bd_data);
-    dbg_info("vfpga devices released\n");
+    free_irq(bd_data->irq_entry[FPGA_RECONFIG_IRQ_VECTOR].vector, bd_data->reconfig_dev);
+    dbg_info("reconfiguration interrupt disabled\n");
 
     // Clear and release reconfiguration device
     teardown_reconfig_device(bd_data);
     free_reconfig_device(bd_data);
     dbg_info("reconfig device released\n");
 
-    // Deallocate card resources
-    free_card_resources(bd_data);
-    dbg_info("card memory resources released\n");
-
-    // Remove sysfs entry
-    remove_sysfs_entry(bd_data);
-    dbg_info("sysfs remove\n");
-
     // Remove XDMA engines
     remove_engines(bd_data);
     dbg_info("engines removed\n");
+
+    // Unmap ioremap'd register windows
+    if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
+    if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
 
     // Unmap XDMA BARs
     unmap_bars(bd_data, pdev);
@@ -799,7 +809,8 @@ void pci_remove(struct pci_dev *pdev) {
         dbg_info("pci device disabled\n");
     }
 
-    // Release device bd_data memory
+    // Release the device ID, then the device bd_data memory
+    release_device_id(bd_data);
     devm_kfree(&pdev->dev, bd_data);
     dbg_info("device memory freed\n");
 

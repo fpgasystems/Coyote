@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -38,21 +38,21 @@ irqreturn_t vfpga_isr(int irq, void *d) {
             // vFPGA completed DMA off-load, set the correct flag (which is being polled on in the memory handler (HMM/GUP))
             dbg_info("(irq=%d) DMA offload completed, vFPGA %d\n", irq, device->id);
             atomic_set(&device->wait_offload, FLAG_SET);
-            wake_up_interruptible(&device->waitqueue_offload);
+            wake_up(&device->waitqueue_offload);
             break;
 
         case IRQ_DMA_SYNC:
             // vFPGA completed DMA sync, set the correct flag (which is being polled on in the memory handler (HMM/GUP))
             dbg_info("(irq=%d) DMA sync completed, vFPGA %d\n", irq, device->id);
             atomic_set(&device->wait_sync, FLAG_SET);
-            wake_up_interruptible(&device->waitqueue_sync);
+            wake_up(&device->waitqueue_sync);
             break;
 
         case IRQ_INVLDT: 
             // vFPGA completed invalidation, set the correct flag (which is being polled on in the memory handler (HMM/GUP))
             dbg_info("(irq=%d) invalidation completed, vFPGA %d\n", irq, device->id);
             atomic_set(&device->wait_invldt, FLAG_SET);
-            wake_up_interruptible(&device->waitqueue_invldt);
+            wake_up(&device->waitqueue_invldt);
             break;
 
         case IRQ_PFAULT:
@@ -110,13 +110,19 @@ void vfpga_notify_handler(struct work_struct *work) {
     // Mutex, preventing multiple simultaneous user interrupts (notifications)
     // Typically, the hardware can issue interrupts faster than the software can process them; therefore a mutex (to prevent some interrupts being dropped)
     // In case the notification cannot be parsed, the mutex is unlocked immediately; otherwise it's unlocked form the user-space via IOCTL_SET_NOTIFICATION_PROCESSED
-    mutex_lock(&user_notifier_lock[device->id][irq_not->ctid]);
+    if (irq_not->ctid < 0 || irq_not->ctid >= N_CTID_MAX) {
+        pr_warn("dropped notify event with invalid ctid %d\n", irq_not->ctid);
+        kfree(irq_not);
+        return;
+    }
+
+    down(&user_notifier_lock[device->bd_data->dev_id][device->id][irq_not->ctid]);
     dbg_info("notify vFPGA %d, notification value %d, ctid %d\n", device->id, irq_not->notification_value, irq_not->ctid);
 
     // Check an eventfd exists for this vFPGA and Coyote thread (must have been registered using vfpga_register_eventfd(...))
-    if (!user_notifier[device->id][irq_not->ctid]) {
+    if (!user_notifier[device->bd_data->dev_id][device->id][irq_not->ctid]) {
         pr_warn("dropped notify event because there is no recpient\n");
-        mutex_unlock(&user_notifier_lock[device->id][irq_not->ctid]);
+        up(&user_notifier_lock[device->bd_data->dev_id][device->id][irq_not->ctid]);
         kfree(irq_not);
         return;
     }
@@ -129,7 +135,8 @@ void vfpga_notify_handler(struct work_struct *work) {
     // the eventfd counter by 1. This removes the possibility of passing the interrupt value
     // directly via the event. Instead, we now only use the event to notify the user-space
     // process.
-    interrupt_value[device->id][irq_not->ctid] = irq_not->notification_value;
+    interrupt_value[device->bd_data->dev_id][device->id][irq_not->ctid] = irq_not->notification_value;
+    atomic_set(&notification_pending[device->bd_data->dev_id][device->id][irq_not->ctid], 1);
 
     // Write the notification value to the eventfd; the value is polled on in the user-space (see bThread.cpp)
     
@@ -137,17 +144,17 @@ void vfpga_notify_handler(struct work_struct *work) {
         // In recent kernel versions, the function signature of eventfd_signal changed.
         // The function is now a void and automatically increments the eventfd
         // counter by 1 instead of by a provided value.
-        eventfd_signal(user_notifier[device->id][irq_not->ctid]);
+        eventfd_signal(user_notifier[device->bd_data->dev_id][device->id][irq_not->ctid]);
         int ret_val = 1;
     #else
         // Note, the return value is equal to the value written.
         // For polling in user-space to work, this value must be non-zero;
-        int ret_val = eventfd_signal(user_notifier[device->id][irq_not->ctid], 1);
+        int ret_val = eventfd_signal(user_notifier[device->bd_data->dev_id][device->id][irq_not->ctid], 1);
     #endif
 
     if (ret_val != 1) {
         pr_warn("could not signal eventfd\n");
-        mutex_unlock(&user_notifier_lock[device->id][irq_not->ctid]);
+        vfpga_release_notification(device, irq_not->ctid);
     }
 
     kfree(irq_not);
@@ -160,11 +167,28 @@ void vfpga_pfault_handler(struct work_struct *work) {
     struct vfpga_dev *device = irq_pf->device;
     BUG_ON(!device);
 
+    if (irq_pf->ctid < 0 || irq_pf->ctid >= N_CTID_MAX) {
+        pr_err("page fault with invalid ctid %d, vFPGA %d\n", irq_pf->ctid, device->id);
+        mutex_lock(&device->mmu_lock);
+        drop_irq_pfault(device, irq_pf->wr, irq_pf->ctid);
+        mutex_unlock(&device->mmu_lock);
+        kfree(irq_pf);
+        return;
+    }
+
     mutex_lock(&device->mmu_lock);
     pid_t hpid = device->pid_array[irq_pf->ctid];
     dbg_info("page fault vFPGA %d, virtual address %llx, length %d, stream %d, ctid %d, hpid %d\n", 
         device->id, irq_pf->vaddr, irq_pf->len, irq_pf->stream, irq_pf->ctid, hpid
     );
+
+    // The thread has unregistered (its hpid is cleared then): pages pinned for it now would be on no
+    // thread's list, and nothing would ever unpin them
+    if (!hpid) {
+        pr_warn("page fault for unregistered ctid %d, vFPGA %d, dropped\n", irq_pf->ctid, device->id);
+        drop_irq_pfault(device, irq_pf->wr, irq_pf->ctid);
+        goto err_mmu;
+    }
 
     int ret_val = -1;
     #ifdef HMM_KERNEL
@@ -174,9 +198,14 @@ void vfpga_pfault_handler(struct work_struct *work) {
         else
     #else
         // Alternative memory management, via the get_user_pages mechanism (default)
-        // Target block doesn't matter for page faults - when a page fault occurs, the card memory would
-        // have already been allocated (?)
-        ret_val = mmu_handler_gup(device, irq_pf->vaddr, irq_pf->len, irq_pf->ctid, irq_pf->stream, hpid, -1);
+        // If the card memory of a mapped buffer is allocated on a page fault, it uses the memory block the buffer was mapped with
+        // Buffers that are first mapped on a page fault allocate their card memory eagerly
+        // DDR shells with several blocks (one per card stream): card-stream faults take the block of the stream that faulted,
+        // host-stream faults allocate the card memory lazily, i.e., on the first migration to the card
+        bool ddr_blocks = device->bd_data->en_ddr && device->bd_data->n_mem_blocks > 1;
+        int32_t mem_block = (ddr_blocks && irq_pf->stream == CARD_ACCESS) ? irq_pf->dest : -1;
+        bool lazy_card_alloc = ddr_blocks && irq_pf->stream == HOST_ACCESS;
+        ret_val = mmu_handler_gup(device, irq_pf->vaddr, irq_pf->len, irq_pf->ctid, irq_pf->stream, hpid, mem_block, lazy_card_alloc);
     #endif
 
     if (ret_val && ret_val != BUFF_NEEDS_EXP_SYNC_RET_CODE) {

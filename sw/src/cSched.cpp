@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -123,6 +123,7 @@ void cSched::schedule() {
                         syslog(LOG_NOTICE, "Reconfiguration complete");
                     } catch (const std::exception &e) {
                         syslog(LOG_ERR, "Exception during reconfiguration: %s", e.what());
+                        current_bitstream = "";
                         tasks[next_idx]->setRetCode(1);
                         tasks[next_idx]->setCompleted(true);
                     }

@@ -3,7 +3,7 @@
 ## 
 
 # HBM clock generators
-if {$cfg(fpga_arch) eq "versal"} {
+if {$cfg(fpga_arch) eq "versal" && $cfg(en_hcard) eq 1} {
     create_ip -name clk_wizard -vendor xilinx.com -library ip -version 1.0 -module_name clk_gen_hbm
     set cmd "set_property -dict \[list \
         CONFIG.CLKOUT_DRIVES {BUFG} \
@@ -17,8 +17,8 @@ if {$cfg(fpga_arch) eq "versal"} {
 }
 
 # DDR cores
-# u250
-if {$cfg(fdev) eq "u250"} {
+# u200 or u250
+if {$cfg(fdev) eq "u200" || $cfg(fdev) eq "u250"} {
     
     if {$cfg(ddr_0) eq 1} {
         # Create instance: ddr4_0, and set properties

@@ -58,7 +58,7 @@ denim_chain #(
     .DATA_BITS      (AXI_NET_BITS),
     .FIFO_BEATS     (512),
     .META_ENTRIES   (256),
-    .PMTU_BYTES     (PMTU_BYTES)
+    .PMTU_BYTES     (PMTU_RDMA)
 ) inst_chain (
     .s_axis_tdata   (s_axis_net.tdata),
     .s_axis_tkeep   (s_axis_net.tkeep),

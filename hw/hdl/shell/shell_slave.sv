@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -123,6 +123,8 @@ localparam integer TCP_CNFG_REG           = 8;
 // 9, 10 (W1S|W1C|R) : Datapath control set/clear
 localparam integer CTRL_DP_REG_SET        = 9;
 localparam integer CTRL_DP_REG_CLR        = 10;
+// 11 (RO) : Card memory start address
+localparam integer MEM_START_REG          = 11;
 // NETWORK 
 // 32 (RW) : IP address
 localparam integer NET_IPADDR_REG         = 32;
@@ -132,6 +134,10 @@ localparam integer NET_MACADDR_REG        = 33;
 localparam integer TCP_OFFS_REG           = 34;
 // 35 - (RW) : RDMA ddr offset
 localparam integer RDMA_OFFS_REG          = 35;
+
+// Card memory of the network stacks, below MEM_START (reset values of TCP_OFFS_REG, RDMA_OFFS_REG); 0 on UltraScale+
+localparam logic [63:0] TCP_MEM_OFFS      = MEM_OFFSET;
+localparam logic [63:0] RDMA_MEM_OFFS     = MEM_START - 64'h1000_0000; // 256 MiB below MEM_START
 
 // Host DMA (XDMA/QDMA) STATS
 localparam integer HDMA_STAT_0_BPSS       = 64;
@@ -160,7 +166,7 @@ assign slv_reg_wren = axi_wready && s_axi_ctrl.wvalid && axi_awready && s_axi_ct
 always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 ) begin
     slv_reg <= 'X;
-    slv_reg[CTRL_DP_REG_SET][63:32] <= 1'b1;
+    slv_reg[CTRL_DP_REG_SET] <= 0;
 
 `ifdef EN_NET
     m_set_ip_addr.valid <= 1'b0;
@@ -168,11 +174,11 @@ always_ff @(posedge aclk) begin
 `endif
 
 `ifdef EN_RDMA
-    slv_reg[RDMA_OFFS_REG] <= 0;
+    slv_reg[RDMA_OFFS_REG] <= RDMA_MEM_OFFS;
 `endif 
 
 `ifdef EN_TCP
-    slv_reg[TCP_OFFS_REG] <= 0;
+    slv_reg[TCP_OFFS_REG] <= TCP_MEM_OFFS;
 `endif
 
   end
@@ -273,10 +279,13 @@ always_ff @(posedge aclk) begin
         end
         MEM_CNFG_REG: begin // Data movement configuration (host, card streams)
           axi_rdata[0] <= STRM_FLOW;
-          axi_rdata[1] <= MEM_FLOW;
-          axi_rdata[7:2] <= N_STRM_AXI;
-          axi_rdata[13:8] <= N_CARD_AXI;
-          axi_rdata[14] <= BLOCK_MEM_IMPL_EN;
+          axi_rdata[1] <= HBM_FLOW;
+          axi_rdata[2] <= DDR_FLOW;
+          axi_rdata[8:3] <= N_STRM_AXI;
+          axi_rdata[14:9] <= N_CARD_AXI;
+          axi_rdata[15] <= BLOCK_MEM_IMPL_EN;
+          axi_rdata[39:32] <= N_MEM_BLOCKS;
+          axi_rdata[45:40] <= MEM_BLOCK_BITS;
         end
         PR_CNFG_REG: // PR config
           axi_rdata <= PR_FLOW;
@@ -290,6 +299,8 @@ always_ff @(posedge aclk) begin
           axi_rdata[0] <= TCP_FLOW;
           axi_rdata[1] <= QSFP;
         end
+        MEM_START_REG: // Card memory start address
+          axi_rdata <= MEM_START;
 
 `ifdef EN_RDMA
         RDMA_OFFS_REG: // Offset
@@ -391,7 +402,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_awready <= 1'b0;
-      axi_awaddr <= 0;
+      axi_awaddr <= 'X;
       aw_en <= 1'b1;
     end 
   else
@@ -419,7 +430,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_arready <= 1'b0;
-      axi_araddr  <= 0;
+      axi_araddr  <= 'X;
     end 
   else
     begin    
@@ -440,7 +451,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_bvalid  <= 0;
-      axi_bresp   <= 2'b0;
+      axi_bresp   <= 'X;
     end 
   else
     begin    
@@ -483,7 +494,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_rvalid <= 0;
-      axi_rresp  <= 0;
+      axi_rresp  <= 'X;
     end 
   else
     begin    

@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -99,16 +99,6 @@ class mem_mock #(N_AXI);
         end
         `FATAL(("%s: There was no memory segment for vaddr %x", name, vaddr))
     endfunction
-
-    function mem_seg_t get_mem_seg(vaddr_t vaddr);
-        for (int i = 0; i < $size(mem.segs); i++) begin
-            if (mem.segs[i].vaddr <= vaddr && (mem.segs[i].vaddr + mem.segs[i].size) > vaddr) begin
-                return mem.segs[i];
-                break;
-            end
-        end
-        `FATAL(("%s: There was no memory segment for vaddr %x", name, vaddr))
-    endfunction;
 
     task initialize();
         for (int i = 0; i < N_AXI; i++) begin

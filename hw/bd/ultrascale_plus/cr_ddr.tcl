@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -104,8 +104,8 @@ proc cr_bd_design_ddr { parentCell } {
 # Create all ports
 ########################################################################################################
 
-# u250
-if {$cnfg(fdev) eq "u250"} {
+# u200 or u250
+if {$cnfg(fdev) eq "u200" || $cnfg(fdev) eq "u250"} {
     set ecc 1
 
     # Interfaces

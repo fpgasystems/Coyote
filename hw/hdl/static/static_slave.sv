@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -54,6 +54,9 @@ module static_slave (
 
   // Interrupt raised to the host after PR completion (i.e. once eos is asserted)
   output logic                    pr_irq,
+
+  // ICAPE3 status {PRERROR, PRDONE, AVAIL} from pr_cmplt (UltraScale+ only; tied to 0 on Versal)
+  input  logic [2:0]              icap_stat,
 
   // Host DMA statistics 
   input  hdma_stat_t              s_hdma_stats,
@@ -115,6 +118,9 @@ localparam integer PR_CTRL_REG        = 1;
 localparam integer PR_STAT_REG        = 2;
   localparam integer PR_DONE   = 0;     // PR completed
   localparam integer PR_READY  = 1;     // Descriptor queue ready signal
+  localparam integer ICAP_AVAIL   = 2;  // ICAPE3 AVAIL (live)
+  localparam integer ICAP_PRDONE  = 3;  // ICAPE3 PRDONE rose in the last PR (sticky, first ICAP beat to eos)
+  localparam integer ICAP_PRERROR = 4;  // ICAPE3 PRERROR seen high in the last PR (sticky, first ICAP beat to eos)
 // 3 (RO) : Total number of reconfigurations completed
 localparam integer PR_CNT_REG         = 3;
 // 4-5 (RW) : Physical address
@@ -157,7 +163,7 @@ always_ff @(posedge aclk) begin
 
     pr_irq <= 1'b0;
   
-    slv_reg[QDMA_PFCH_TAG_REG][31:0] <= 0;
+    slv_reg[QDMA_PFCH_TAG_REG][31] <= 1'b0; // Valid; tag and qid are only used with valid
 
   end else begin
     slv_reg[PR_CTRL_REG][31:0] <= 0;
@@ -248,7 +254,7 @@ always_ff @(posedge aclk) begin
         PR_CTRL_REG:
           axi_rdata <= pr_used;
         PR_STAT_REG:
-          axi_rdata[1:0] <= {pr_req.ready, slv_reg[PR_STAT_REG][PR_DONE]};
+          axi_rdata[4:0] <= {icap_stat, pr_req.ready, slv_reg[PR_STAT_REG][PR_DONE]};
         PR_CNT_REG:
           axi_rdata <= slv_reg[PR_CNT_REG];
         PR_ADDR_LOW_REG:
@@ -343,7 +349,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_awready <= 1'b0;
-      axi_awaddr <= 0;
+      axi_awaddr <= 'X;
       aw_en <= 1'b1;
     end 
   else
@@ -371,7 +377,7 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_arready <= 1'b0;
-      axi_araddr  <= 0;
+      axi_araddr  <= 'X;
     end 
   else
     begin    
