@@ -38,7 +38,7 @@ import lynxTypes::*;
 // ================-----------------------------------------------------------------
 
 module cyt_top (
-{% if cnfg.fdev != 'v80' %}
+{% if cnfg.fdev != 'v80' and (cnfg.fdev != 'vck5000' or cnfg.en_net) %}
     // TODO (Versal): Add networking support
     // GT 0
     (* io_buffer_type = "none" *) input  wire[3:0]            gt0_rxp_in,
@@ -52,7 +52,7 @@ module cyt_top (
     (* io_buffer_type = "none" *) output wire                 qsfp0_lpmode,
     (* io_buffer_type = "none" *) output wire                 qsfp0_modseln,
 {% endif %}
-{% if cnfg.fdev != 'u50d' %}  
+{% if cnfg.fdev != 'u50d' and cnfg.fdev != 'vck5000' %}  
     // GT 1
     (* io_buffer_type = "none" *) input  wire[3:0]            gt1_rxp_in,
     (* io_buffer_type = "none" *) input  wire[3:0]            gt1_rxn_in,
@@ -543,7 +543,7 @@ module cyt_top (
         .m_dma_wr_req_{{ i }}_rsp     (dma_wr_req_sh2st[{{ i }}].rsp),
 
     {% endfor %}
-    {% if cnfg.fdev != 'v80' %}  
+    {% if cnfg.fdev != 'v80' and (cnfg.fdev != 'vck5000' or cnfg.en_net) %}  
         // I/O
         .gt0_rxp_in(gt0_rxp_in),
         .gt0_rxn_in(gt0_rxn_in),
@@ -551,7 +551,7 @@ module cyt_top (
         .gt0_txn_out(gt0_txn_out),
         .gt0_refclk_p(gt0_refclk_p),
         .gt0_refclk_n(gt0_refclk_n),
-    {% if cnfg.fdev != 'u50d' %}  
+    {% if cnfg.fdev != 'u50d' and cnfg.fdev != 'vck5000' %}  
         .gt1_rxp_in(gt1_rxp_in),
         .gt1_rxn_in(gt1_rxn_in),
         .gt1_txp_out(gt1_txp_out),

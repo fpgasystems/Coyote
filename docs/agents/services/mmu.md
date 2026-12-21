@@ -140,7 +140,7 @@ vFPGA sq_rd/sq_wr --(user wrapper: local credits, ccross)--> bpss_{rd,wr}_sq  (r
 HW                                              DRIVER                                     SW
 tlb_fsm ST_CHECK miss
  -> ST_MISS_CACHE (merge cached reqs)
- -> ST_MISS_SEND: m_pfault <= irq_pft_t{vaddr,strm,pid} (+ range on m_pfault_rng sideband); unlock mutex
+ -> ST_MISS_SEND: m_pfault <= irq_pft_t{vaddr,strm,dest,pid} (+ range on m_pfault_rng sideband); unlock mutex
  -> ST_MISS_IDLE (wait; caches later reqs)
 cnfg_slave: pfault_irq q -> isr regs
   type=IRQ_PFAULT, vaddr, pid(ctid), len=range, stream, wr

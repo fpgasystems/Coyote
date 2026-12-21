@@ -26,7 +26,7 @@ struct hlist_head user_buff_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX][1 <
 
 /*
  * Translates the memory block requested by the user (mem_block, -1 if none) into the memory block
- * on the card (target_block, -1 if any block can be used).
+ * on the card (target_block, -1 if any block can be used; on DDR shells with several blocks, -1 if none is set yet).
  * Returns 0 on success, -EINVAL if the requested memory block is out of range or the shell
  * requires a memory block but none was requested.
  */
@@ -50,7 +50,12 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
 
     // DDR: one block per memory controller; card stream t of the shell can only access block t % n_mem_blocks (cr_ddr.tcl)
     if (device->bd_data->en_ddr) {
-        *target_block = (device->id * device->bd_data->n_card_axi + (mem_block == -1 ? 0 : mem_block)) % device->bd_data->n_mem_blocks;
+        if (mem_block == -1 && device->bd_data->n_mem_blocks > 1 && device->bd_data->n_card_axi > 1) {
+            // The card streams of the vFPGA use different blocks; no block until one is specified (see alloc_user_card_pages)
+            *target_block = -1;
+        } else {
+            *target_block = (device->id * device->bd_data->n_card_axi + (mem_block == -1 ? 0 : mem_block)) % device->bd_data->n_mem_blocks;
+        }
         return 0;
     }
 
@@ -105,6 +110,12 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
     ret_val = get_card_target_block(device, user_pg->mem_block, &target_block);
     if (ret_val)
         return ret_val;
+
+    // DDR shells with several blocks: card memory needs the block of the card stream, i.e., mem_block
+    if (device->bd_data->en_ddr && target_block == -1) {
+        pr_warn("no memory block specified, but the card streams of vFPGA %d use different DDR blocks\n", device->id);
+        return -EINVAL;
+    }
 
     uint64_t *cpages = vmalloc(user_pg->n_pages * sizeof(uint64_t));
     if (!cpages)
@@ -197,6 +208,9 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
         } else if(stream == CARD_ACCESS) {
             if(user_pg->host == HOST_ACCESS) {
                 dbg_info("host access, map present, migration\n");
+                // A buffer without a memory block takes the one of the card stream that faulted (vfpga_pfault_handler)
+                if (!user_pg->cpages && user_pg->mem_block == -1)
+                    user_pg->mem_block = mem_block;
                 ret_val = alloc_user_card_pages(device, user_pg);
                 if (ret_val) {
                     pr_err("card memory could not be allocated, vFPGA %d\n", device->id);

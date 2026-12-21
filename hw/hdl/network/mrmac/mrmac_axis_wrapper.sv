@@ -66,10 +66,7 @@ xpm_cdc_async_rst #(.RST_ACTIVE_HIGH(0)) inst_rst_usr (.src_arst(arst_n), .dest_
 assign tx_rst = ~usr_resetn;
 
 // Link start-up
-wire [2:0]  gt_loopback;
 wire [3:0]  gt_reset, gt_tx_done, gt_rx_done;
-wire        loopback, link_up;
-wire [31:0] rx_status;
 
 wire [31:0] axi_awaddr, axi_wdata, axi_araddr, axi_rdata;
 wire        axi_awvalid, axi_awready, axi_wvalid, axi_wready, axi_bvalid, axi_bready;
@@ -79,15 +76,6 @@ mrmac_init inst_init (
     .aclk(axi_clk),
     .aresetn(axi_resetn),
     .*
-);
-
-// Shows the state of the link in the hardware manager and switches the internal loopback on
-vio_link inst_vio_link (
-    .clk(axi_clk),
-    .probe_in0(link_up),
-    .probe_in1(rx_status),
-    .probe_in2({gt_rx_done, gt_tx_done}),
-    .probe_out0(loopback)
 );
 
 // Streams of the MRMAC
@@ -144,7 +132,7 @@ design_mrmac inst_design_mrmac (
     .GT_Serial_grx_n(gt_rxn_in),
     .GT_Serial_gtx_p(gt_txp_out),
     .GT_Serial_gtx_n(gt_txn_out),
-    .gt_loopback(gt_loopback),
+    .gt_loopback(3'b000),
     .gt_reset(gt_reset),
     .gt_tx_done(gt_tx_done),
     .gt_rx_done(gt_rx_done),

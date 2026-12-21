@@ -579,6 +579,18 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "The VCK5000 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
             endif()
 
+            # The CPM4 has no Gen5; the static layer is always Gen4x8 (cr_pci_cpm4.tcl)
+            if(NOT PCIE_GEN EQUAL 4)
+                message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
+            endif()
+
+            # The block designs work with Vivado 2022.1 to 2026.1, but the PCIe link has only been tested on hardware with 2022.1
+            # (STA-15 in docs/agents/known_issues.md)
+            execute_process(COMMAND ${VIVADO_BINARY} -version OUTPUT_VARIABLE VIVADO_VERSION_OUT)
+            if(NOT VIVADO_VERSION_OUT MATCHES "v2022\\.1 ")
+                message(WARNING "The PCIe link of the VCK5000 has only been tested on hardware with Vivado 2022.1; with 2023.2, it did not train.")
+            endif()
+
             # Networking: RDMA through QSFP port 0. The retransmission buffer (256 MiB) is in the lower half of controller 0, and
             # the four blocks have 2 GiB each
             if(EN_TCP OR EN_SNIFFER OR (EN_RDMA AND EN_NET_1))

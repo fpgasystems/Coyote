@@ -30,7 +30,7 @@
  * @brief   Link start-up of the MRMAC
  *
  * Configures port 0 of the MRMAC as 1x100GE with RS-FEC (CL91), resets the transceivers and then checks the link once per second.
- * Starts again if the link stays down for 10 seconds, e.g. because the cable was not connected, or if the loopback setting changes.
+ * Starts again if the link stays down for 10 seconds, e.g. because the cable was not connected.
  *
  *  @param CLK_KHZ      Frequency of aclk in kHz, i.e. the number of cycles per millisecond
  */
@@ -41,15 +41,9 @@ module mrmac_init #(
     input  logic            aresetn,
 
     // Transceivers
-    input  logic            loopback,       // Internal loopback; asynchronous
-    output logic [2:0]      gt_loopback,
     output logic [3:0]      gt_reset,
     input  logic [3:0]      gt_tx_done,     // Asynchronous
     input  logic [3:0]      gt_rx_done,     // Asynchronous
-
-    // Status
-    output logic            link_up,
-    output logic [31:0]     rx_status,      // STAT_RX_STATUS of the MRMAC: 0 status, 1 block lock, 2 aligned, 6 remote fault, 7 local fault
 
     // Registers of the MRMAC (AXI4-Lite)
     output logic [31:0]     axi_awaddr,
@@ -100,10 +94,9 @@ always_comb begin
 end
 
 // Synchronization
-(* ASYNC_REG = "TRUE" *) logic [1:0] loopback_sync, done_sync;
+(* ASYNC_REG = "TRUE" *) logic [1:0] done_sync;
 
 always_ff @(posedge aclk) begin
-    loopback_sync <= {loopback_sync[0], loopback};
     done_sync <= {done_sync[0], &{gt_tx_done, gt_rx_done}};
 end
 
@@ -130,13 +123,11 @@ end
 typedef enum logic [2:0] {ST_CNFG, ST_CNFG_WAIT, ST_GT_RESET, ST_GT_WAIT, ST_READ, ST_READ_WAIT, ST_CLEAR_WAIT, ST_POLL_WAIT} state_t;
 state_t state;
 
-logic           loopback_reg;
 logic [3:0]     n_down;
 logic           wr_done, rd_done;
 
 assign wr_done = axi_bvalid & axi_bready;
 assign rd_done = axi_rvalid & axi_rready;
-assign gt_loopback = {2'b00, loopback_reg};
 
 task write(input logic [31:0] addr, input logic [31:0] data);
     axi_awaddr <= addr;
@@ -206,8 +197,6 @@ always_ff @(posedge aclk) begin
 
         ST_READ_WAIT: begin
             if (rd_done) begin
-                rx_status <= axi_rdata;
-                link_up <= &axi_rdata[2:0];
                 n_down <= &axi_rdata[2:0] ? 0 : n_down + 1;
                 write(RX_STATUS_REG, '1);
                 state <= ST_CLEAR_WAIT;
@@ -222,9 +211,7 @@ always_ff @(posedge aclk) begin
         end
 
         ST_POLL_WAIT: begin
-            if (n_down == N_RETRIES || loopback_sync[1] != loopback_reg) begin
-                loopback_reg <= loopback_sync[1];
-                link_up <= 1'b0;
+            if (n_down == N_RETRIES) begin
                 idx <= 0;
                 state <= ST_CNFG;
             end
@@ -240,9 +227,6 @@ always_ff @(posedge aclk) begin
         n_down <= 0;
         timer_rst <= 1'b0;
         gt_reset <= '0;
-        loopback_reg <= 1'b0;
-        link_up <= 1'b0;
-        rx_status <= '0;
         axi_awvalid <= 1'b0;
         axi_wvalid <= 1'b0;
         axi_bready <= 1'b0;

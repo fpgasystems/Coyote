@@ -25,7 +25,7 @@
  */
 
 /**
- * @brief Splits an AXI4 interface into a read-only and a write-only one, as in opendpu; used by cr_ddr.tcl (VCK5000)
+ * @brief Splits an AXI4 interface into a read-only and a write-only one; used by cr_ddr.tcl (VCK5000)
  *
  * Reads and writes enter the NoC through separate NMUs. A channel bound to one DDR controller only uses its block of the card
  * memory, the 2^BLOCK_BITS bytes from BLOCK * 2^BLOCK_BITS, which is moved to the controller's NoC address NOC_BLOCK * 2^BLOCK_BITS.

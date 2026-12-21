@@ -921,6 +921,9 @@ struct vfpga_irq_pfault {
     /// Stream: HOST (1) or CARD (0) memory
     int32_t stream;
 
+    /// Index (dest) of the stream that faulted, e.g. card stream dest
+    int32_t dest;
+
     /// The page faulting operation: write (1) or read (0)
     bool wr;
 
@@ -1175,8 +1178,8 @@ struct bus_driver_data {
     /// Pointer to the DMA engine configuration registers; points into bar[BAR_DMA_CONFIG] and is not unmapped separately
     void __iomem *dma_cnfg;
 
-    /// Don't sleep between two polls of the off-load and sync queues; only set for the VCK5000
-    bool mig_no_sleep;
+    /// Versal only: the QDMA is part of a CPM4 (VCK5000) instead of a CPM5 (V80); read once in pci_probe
+    bool cpm4;
     
     /*
      * The following are pointers to the vFPGA and reconfiguration devices.

@@ -22,11 +22,6 @@
 #include <linux/iopoll.h>
 #include "pci_qdma_cpm4.h"
 
-// Device type in bits 31:28: 1 for CPM4, 2 for CPM5
-#define QDMA_MISC_CAP_REG 0x134
-#define QDMA_MISC_CAP_DEVICE_SHIFT 28
-#define QDMA_MISC_CAP_CPM4 1
-
 #define CPM4_CTX_N_DATA_REGS 4
 #define CPM4_CTX_DATA_REG_START 0x804
 #define CPM4_CTX_MASK_REG_START 0x814
@@ -42,10 +37,6 @@
 #define CPM4_CMPT_RING_SIZE (PAGE_SIZE / 8)
 
 #define CPM4_C2H_BUF_SIZE_REG 0xab0
-
-bool qdma_is_cpm4(struct bus_driver_data *bd_data) {
-    return (ioread32(bd_data->dma_cnfg + QDMA_MISC_CAP_REG) >> QDMA_MISC_CAP_DEVICE_SHIFT) == QDMA_MISC_CAP_CPM4;
-}
 
 /// Executes a command on a queue context and waits until it's done
 static int cpm4_ctx_cmd(struct bus_driver_data *bd_data, uint32_t op, uint32_t sel, uint32_t qid) {
@@ -106,6 +97,7 @@ static int cpm4_enable_queue(struct bus_driver_data *bd_data, uint32_t qid, bool
 
         // Completion context: ring address (bits 85:28, 64-byte aligned), valid (bit 120). No status updates and no interrupts
         // The records are neither needed nor read; once the ring is full, the QDMA drops them (C2H_ERR_STAT[13]), which doesn't affect the data
+        // Assumption (seen on the VCK5000, no reference in the QDMA docs): a full ring never stalls the C2H data
         ret_val = cpm4_write_ctx(bd_data, QDMA_CTXT_SELC_WRB, qid, (const uint32_t[]) {
             (uint32_t) (cmpt_ring >> 6) << 28, (uint32_t) (cmpt_ring >> 10), (uint32_t) (cmpt_ring >> 42), 0x01000000
         });
@@ -146,9 +138,6 @@ int cpm4_enable_queues(struct bus_driver_data *bd_data) {
         cpm4_disable_queues(bd_data);
         return ret_val;
     }
-
-    // The DMA needs less time for DMA_THRSH migration requests than the shortest sleep
-    bd_data->mig_no_sleep = true;
 
     // Enable the H2C MM engine (PR)
     iowrite32(1, bd_data->dma_cnfg + QDMA_H2C_MM_CTRL_REG);

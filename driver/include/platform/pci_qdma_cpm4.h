@@ -36,8 +36,11 @@
 
 #include "coyote_defs.h"
 
-/// Returns true if the QDMA is part of a CPM4
-bool qdma_is_cpm4(struct bus_driver_data *bd_data);
+// Device type of the QDMA in GLBL2_MISC_CAP, bits 31:28
+#define QDMA_MISC_CAP_REG 0x134
+#define QDMA_MISC_CAP_DEVICE_SHIFT 28
+#define QDMA_MISC_CAP_CPM4 1
+#define QDMA_MISC_CAP_CPM5 2
 
 /// CPM4 version of enable_queues; enables the same queues and returns 0 on success, negative error code otherwise
 int cpm4_enable_queues(struct bus_driver_data *bd_data);

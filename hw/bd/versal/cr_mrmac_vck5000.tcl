@@ -40,7 +40,6 @@ proc cr_bd_design_mrmac { parentCell } {
       CONFIG.MRMAC_SPEED_C0 {4x25GE} \
       CONFIG.MRMAC_LOCATION_C0 {MRMAC_X0Y2} \
       CONFIG.MRMAC_CLIENTS_C0 {4} \
-      CONFIG.MRMAC_DATA_PATH_INTERFACE_C0 {64b  Non-Segmented} \
       CONFIG.FEC_SLICE0_CFG_C0 {25G (IEEE 802.3 CL108)- RS(528 514)} \
       CONFIG.FEC_SLICE1_CFG_C0 {FEC Disabled (Bypass)} \
       CONFIG.FEC_SLICE2_CFG_C0 {FEC Disabled (Bypass)} \
@@ -62,6 +61,15 @@ proc cr_bd_design_mrmac { parentCell } {
          CONFIG.PORT${i}_1588v2_Clocking_C0 {Ordinary/Boundary Clock}
    }
    set_property -dict $mrmac_cnfg $mrmac
+
+   # Vivado 2022.1 has one data path setting for all the ports; later versions derive it for each port from the preset
+   if {[llength [list_property $mrmac CONFIG.MRMAC_DATA_PATH_INTERFACE_C0]]} {
+      set_property CONFIG.MRMAC_DATA_PATH_INTERFACE_C0 {64b  Non-Segmented} $mrmac
+   }
+   # Since Vivado 2025.2, the default is the GT Wizard Subsystem, which the block automation below does not support
+   if {[llength [list_property $mrmac CONFIG.MRMAC_IS_GT_WIZ_OLD]]} {
+      set_property CONFIG.MRMAC_IS_GT_WIZ_OLD {1} $mrmac
+   }
 
    # Adds the GT quad with its settings, the clock buffers (mbufg_gt_0* for TX, mbufg_gt_1* for RX) and a port for each unconnected pin.
    # Of these ports, only the serial lanes and the reference clock are used; everything else is connected below.
@@ -120,10 +128,12 @@ proc cr_bd_design_mrmac { parentCell } {
 
    for {set i 0} {$i < 4} {incr i} {
       set sfx [expr {$i == 0 ? "" : "_$i"}]
+      # Since Vivado 2025.2, the block automation creates one TX clock buffer, for lane 0, which the four lanes share
+      set tx_buf [expr {[llength [get_bd_cells -quiet mbufg_gt_0$sfx]] ? "mbufg_gt_0$sfx" : "mbufg_gt_0"}]
       connect_bd_net [get_bd_pins clk_wizard/clk_out1] [get_bd_pins axis_clks/In$i]
       connect_bd_net [get_bd_ports clk] [get_bd_pins ts_clks/In$i]
-      connect_bd_net [get_bd_pins mbufg_gt_0$sfx/MBUFG_GT_O1] [get_bd_pins tx_clks/In$i]
-      connect_bd_net [get_bd_pins mbufg_gt_0$sfx/MBUFG_GT_O2] [get_bd_pins tx_clks_div2/In$i] [get_bd_pins gt_quad_base/ch${i}_txusrclk]
+      connect_bd_net [get_bd_pins $tx_buf/MBUFG_GT_O1] [get_bd_pins tx_clks/In$i]
+      connect_bd_net [get_bd_pins $tx_buf/MBUFG_GT_O2] [get_bd_pins tx_clks_div2/In$i] [get_bd_pins gt_quad_base/ch${i}_txusrclk]
       connect_bd_net [get_bd_pins mbufg_gt_1$sfx/MBUFG_GT_O1] [get_bd_pins rx_clks/In$i]
       connect_bd_net [get_bd_pins mbufg_gt_1$sfx/MBUFG_GT_O2] [get_bd_pins rx_clks_div2/In$i] [get_bd_pins gt_quad_base/ch${i}_rxusrclk]
       connect_bd_net [get_bd_pins line_rate/dout] [get_bd_pins gt_quad_base/ch${i}_txrate] [get_bd_pins gt_quad_base/ch${i}_rxrate]
@@ -162,15 +172,6 @@ proc cr_bd_design_mrmac { parentCell } {
    validate_bd_design
    save_bd_design
    close_bd_design design_mrmac
-
-   # Debug core: state of the link and control of the internal loopback (mrmac_axis_wrapper.sv)
-   create_ip -name axis_vio -vendor xilinx.com -library ip -version 1.0 -module_name vio_link
-   set_property -dict [list \
-      CONFIG.C_NUM_PROBE_IN {3} \
-      CONFIG.C_PROBE_IN1_WIDTH {32} \
-      CONFIG.C_PROBE_IN2_WIDTH {8} \
-      CONFIG.C_NUM_PROBE_OUT {1} \
-   ] [get_ips vio_link]
 
    return 0
 }

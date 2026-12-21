@@ -26,7 +26,7 @@
 
 # Static layer for devices with a CPM4 QDMA (VCK5000); cr_pci.tcl is the CPM5 (V80) version
 # The ports are the same as in cr_pci.tcl, so static_top, the QDMA wrappers and the shell are shared; cpm4_qdma_shim.v converts
-# between them and the CPM4 pins. The CPM4 PCIe link only comes up with CIPS 3.2, i.e., Vivado 2022.1.
+# between them and the CPM4 pins. CIPS and NoC are unversioned; the PCIe link has only been tested with CIPS 3.2 (Vivado 2022.1), see STA-15 in known_issues.md.
 proc cr_bd_design_static { parentCell } {
   upvar #0 cfg cnfg
 
@@ -45,8 +45,8 @@ proc cr_bd_design_static { parentCell } {
     set list_check_ips "\
       xilinx.com:ip:proc_sys_reset:5.0\
       xilinx.com:ip:util_vector_logic:2.0\
-      xilinx.com:ip:versal_cips:3.2\
-      xilinx.com:ip:axi_noc:1.0\
+      xilinx.com:ip:versal_cips:*\
+      xilinx.com:ip:axi_noc:*\
       xilinx.com:ip:smartconnect:1.0\
       xilinx.com:ip:axi_register_slice:2.1\
       xilinx.com:ip:xlconstant:1.1\
@@ -209,7 +209,7 @@ proc cr_bd_design_static { parentCell } {
   set_property CONFIG.CONST_VAL {1} $const_1
 
   # CIPS; CPM4 QDMA on PCIE0 at Gen4x8 (the bandwidth of Gen3x16), with lane reversal for x8 slots
-  set versal_cips_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:versal_cips:3.2 versal_cips_0 ]
+  set versal_cips_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:versal_cips versal_cips_0 ]
   set_property -dict [list \
     CONFIG.BOOT_MODE {Custom} \
     CONFIG.CLOCK_MODE {Custom} \
@@ -281,7 +281,7 @@ proc cr_bd_design_static { parentCell } {
   # AXI NoC
   # The NoC is used to route AXI-MM interfaces from the QDMA to the shell
   # Additionally, it will perform clock-domain crossing, reducing the frequency from 1000 MHz to shell frequency
-  set axi_noc_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc:1.0 axi_noc_0 ]
+  set axi_noc_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc axi_noc_0 ]
   set_property -dict [list \
     CONFIG.MI_SIDEBAND_PINS {0} \
     CONFIG.NUM_CLKS {5} \

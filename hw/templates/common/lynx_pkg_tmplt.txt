@@ -505,6 +505,7 @@ package lynxTypes;
         logic [VADDR_BITS-1:0] vaddr;
         logic [LEN_BITS-1:0] len;
         logic [STRM_BITS-1:0] strm;
+        logic [DEST_BITS-1:0] dest;
         logic [PID_BITS-1:0] pid;
     } irq_pft_t;
 

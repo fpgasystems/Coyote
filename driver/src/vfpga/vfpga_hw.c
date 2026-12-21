@@ -41,6 +41,7 @@ void read_irq_pfault(struct vfpga_dev *device, struct vfpga_irq_pfault *irq_pf) 
     irq_pf->len = (int32_t) LOW_32(device->cnfg_regs->isr_len);
     irq_pf->ctid = (int32_t) LOW_32(device->cnfg_regs->isr_pid);
     irq_pf->stream = (int32_t) (device->cnfg_regs->isr_meta_3 & 0x3);
+    irq_pf->dest = (int32_t) ((device->cnfg_regs->isr_meta_3 >> 4) & 0xf);
     irq_pf->wr = (int32_t) (device->cnfg_regs->isr_meta_3 >> 8);
 }
 
@@ -156,11 +157,7 @@ void trigger_dma_offload(struct vfpga_dev *device, uint64_t *host_address, uint6
                 pr_warn("vFPGA %d off-load queue made no progress for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
                 return;
             }
-            if (bus_data->mig_no_sleep) {
-                cond_resched();
-            } else {
-                usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
-            }
+            usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
         }
 
         // Write to registers for off-loading; the last one triggers the actual off-load
@@ -192,11 +189,7 @@ void trigger_dma_sync(struct vfpga_dev *device, uint64_t *host_address, uint64_t
                 pr_warn("vFPGA %d sync queue made no progress for %d ms\n", device->id, CYT_POLL_TIMEOUT_MS);
                 return;
             }
-            if (bus_data->mig_no_sleep) {
-                cond_resched();
-            } else {
-                usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
-            }
+            usleep_range(DMA_MIN_SLEEP_CMD, DMA_MAX_SLEEP_CMD);
         }
 
         // Write to registers for syncing; the last one triggers the actual sync

@@ -66,8 +66,8 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 
 | Aspect | UltraScale+ (u55c/u280/u250/u200) | Versal (v80) |
 |---|---|---|
-| Boards | u55c, u280, u250, u200 (`FPGA_ARCH=ultrascale_plus`) | v80 (`FPGA_ARCH=versal`) |
-| Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv` |
+| Boards | u55c, u280, u250, u200 (`FPGA_ARCH=ultrascale_plus`) | v80, vck5000 (`FPGA_ARCH=versal`; VCK5000 differences in [vck5000.md](vck5000.md)) |
+| Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv`; VCK5000: CPM4 QDMA Gen4x8 |
 | Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x208_0000_0000` (shell); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
@@ -76,8 +76,8 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set (VCK5000: MRMAC 100G for RDMA, see [vck5000.md](vck5000.md#networking)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`) |
-| Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma.c`) |
-| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static) |
+| Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma.c`, `pci_qdma_cpm4.c`) |
+| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); VCK5000: block designs created with 2022.1 to 2026.1, PCIe link only tested on hardware with 2022.1 ([STA-15](known_issues.md)) |
 
 Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ultrascale_plus,versal}/`, `{% if cnfg.fpga_arch == ... %}` blocks in common templates, and `#ifdef PLATFORM_*` in the driver.
 

@@ -513,7 +513,7 @@ int enable_queues(struct bus_driver_data *bd_data) {
     BUG_ON(!bd_data);
     int ret_val = 0;
 
-    if (qdma_is_cpm4(bd_data)) {
+    if (bd_data->cpm4) {
         return cpm4_enable_queues(bd_data);
     }
 
@@ -652,7 +652,7 @@ success:
 void disable_queues(struct bus_driver_data *bd_data) {
     BUG_ON(!bd_data);
 
-    if (qdma_is_cpm4(bd_data)) {
+    if (bd_data->cpm4) {
         cpm4_disable_queues(bd_data);
         return;
     }
@@ -860,6 +860,16 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
 
     // DMA engine registers; the BAR is already mapped by map_bars and unmapped by unmap_bars
     bd_data->dma_cnfg = bd_data->bar[BAR_DMA_CONFIG];
+
+    // The queue setup differs between the QDMA of a CPM4 and a CPM5
+    uint32_t cpm = ioread32(bd_data->dma_cnfg + QDMA_MISC_CAP_REG) >> QDMA_MISC_CAP_DEVICE_SHIFT;
+    if (cpm != QDMA_MISC_CAP_CPM4 && cpm != QDMA_MISC_CAP_CPM5) {
+        dev_err(&pdev->dev, "unknown QDMA device type %u\n", cpm);
+        ret_val = -ENODEV;
+        goto err_queues;
+    }
+    bd_data->cpm4 = cpm == QDMA_MISC_CAP_CPM4;
+    dev_info(&pdev->dev, "QDMA of a CPM%d\n", bd_data->cpm4 ? 4 : 5);
 
     // Set-up the QDMA queues
     ret_val = enable_queues(bd_data);

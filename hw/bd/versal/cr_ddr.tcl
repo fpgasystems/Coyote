@@ -49,8 +49,12 @@ proc cr_bd_design_ddr { parentCell } {
 
    if { $bCheckIPs == 1 } {
       set list_check_ips "\
-         xilinx.com:ip:axi_noc:*\
+         xilinx.com:ip:axi_noc:1.1\
       "
+      # The VCK5000 branch also works with axi_noc 1.0 (Vivado 2022.1)
+      if {$cnfg(fdev) eq "vck5000"} {
+         set list_check_ips "xilinx.com:ip:axi_noc:*"
+      }
 
       set list_ips_missing ""
       common::send_msg_id "BD_TCL-006" "INFO" "Checking if the following IPs exist in the project's IP catalog: $list_check_ips ."
@@ -250,12 +254,12 @@ proc cr_bd_design_ddr { parentCell } {
 
    } elseif {$cnfg(fdev) eq "vck5000"} {
 
-        # As in opendpu: each of the four DDR4 controllers (4 GiB, 64 bits without ECC) has its own NoC and address region, so that
+        # Each of the four DDR4 controllers (4 GiB, 64 bits without ECC) has its own NoC and address region, so that
         # every NMU has a single destination. The card memory has one block per controller: card stream t (counted over all vFPGAs)
         # is bound to controller t % 4, and the driver allocates its memory in block t % 4 (get_card_target_block); axi_rw_split.v
         # moves the block to the region of the controller. The sync channel reaches all blocks through INI links and NMU remaps.
         # The RDMA retransmission buffer is in controller 0, below block 0. The pins are in hw/constraints/vck5000/dynamic/ddr.
-        # Two streams per controller, as in opendpu; with RDMA, one, since the RDMA channel takes the place of the second on controller 0
+        # Two streams per controller; with RDMA, one, since the RDMA channel takes the place of the second on controller 0
         set n_mc $cnfg(n_ddr_chan)
         set n_net $cnfg(n_net_chan)
         set en_sync [expr {$cnfg(n_mem_chan) > $n_net}]
@@ -274,7 +278,7 @@ proc cr_bd_design_ddr { parentCell } {
         set regions {DDR_LOW1 DDR_CH1 DDR_CH2 DDR_CH3}
         set noc_addr [list $cnfg(mem_start) 0x50000000000 0x60000000000 0x70000000000]
 
-        # NMUs of each channel, as in opendpu: a read and a write NMU in the column of the controller, on their own MC ports.
+        # NMUs of each channel: a read and a write NMU in the column of the controller, on their own MC ports.
         # Channel: {controller row read_port write_port block_addr noc_addr}; the sync channel has its own NoC, below
         set chans {}
         for {set k 0} {$k < $cnfg(n_mem_chan)} {incr k} {
@@ -370,7 +374,7 @@ proc cr_bd_design_ddr { parentCell } {
             connect_bd_net [get_bd_pins aclk0] [get_bd_pins noc_sync/aclk0]
         }
 
-        # Each channel: axi_rw_split.v and a SmartConnect for each direction, as in opendpu. QoS as in opendpu: 10 GB/s per NMU,
+        # Each channel: axi_rw_split.v and a SmartConnect for each direction. QoS: 10 GB/s per NMU,
         # reads in the route group Sel1 and writes in Sel2; the first stream pair of each controller is exclusive (excl_group)
         set si_idx [lrepeat $n_mc 0]
         for {set k 0} {$k < $cnfg(n_mem_chan)} {incr k} {

@@ -131,7 +131,8 @@ struct CoyoteAlloc {
 
     /// Target memory block (HBM pseudo-channel port) on the card; selects a block only on Versal HBM shells.
     /// On Versal, it must be -1 or in [0, N_CARD_AXI), otherwise the mapping fails; a valid value has no effect with DDR,
-    /// except on the VCK5000, where card stream dest needs mem_block = dest (one block per DDR controller).
+    /// except on the VCK5000, where card stream dest needs mem_block = dest (one block per DDR controller); with N_CARD_AXI > 1,
+    /// -1 sets no block: the mapping fails unless lazy, and the first card stream that faults on the buffer sets it.
     /// On UltraScale+, it is ignored.
     /// TODO: Add a pointer to some docs, once available
     int32_t mem_block = { -1 };
