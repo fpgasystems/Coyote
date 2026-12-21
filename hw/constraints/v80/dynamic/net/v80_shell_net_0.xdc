@@ -1,9 +1,10 @@
 ##
-## QSFP 0
+## QSFP 0 (with networking only; the ports exist only then, see cyt_top)
 ##
 
 # Reference clock (322 MHz)
 set_property    PACKAGE_PIN AR51    [get_ports 	gt0_refclk_p]; 
+create_clock -period 3.103 -name gt0_refclk_p [get_ports gt0_refclk_p];
 
 # Transceiver connections
 set_property    PACKAGE_PIN AE67    [get_ports  {gt0_rxp_in[0]} ];

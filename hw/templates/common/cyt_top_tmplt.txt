@@ -38,6 +38,7 @@ import lynxTypes::*;
 // ================-----------------------------------------------------------------
 
 module cyt_top (
+{% if cnfg.fdev != 'v80' or cnfg.en_net %}
     // GT 0
     (* io_buffer_type = "none" *) input  wire[3:0]            gt0_rxp_in,
     (* io_buffer_type = "none" *) input  wire[3:0]            gt0_rxn_in,
@@ -49,6 +50,7 @@ module cyt_top (
     (* io_buffer_type = "none" *) output wire                 qsfp0_resetn,
     (* io_buffer_type = "none" *) output wire                 qsfp0_lpmode,
     (* io_buffer_type = "none" *) output wire                 qsfp0_modseln,
+{% endif %}
 {% endif %}
 {% if cnfg.fdev != 'u50d' and cnfg.fdev != 'vck5000' and cnfg.fdev != 'v80' %}  
     // GT 1
@@ -597,6 +599,7 @@ module cyt_top (
 
     {% endfor %}
     {% if s == 0 %}
+    {% if cnfg.fdev != 'v80' or cnfg.en_net %}
         // I/O
         .gt0_rxp_in(gt0_rxp_in),
         .gt0_rxn_in(gt0_rxn_in),
@@ -604,6 +607,7 @@ module cyt_top (
         .gt0_txn_out(gt0_txn_out),
         .gt0_refclk_p(gt0_refclk_p),
         .gt0_refclk_n(gt0_refclk_n),
+    {% endif %}
     {% if cnfg.fdev != 'u50d' and cnfg.fdev != 'vck5000' and cnfg.fdev != 'v80' %}  
         .gt1_rxp_in(gt1_rxp_in),
         .gt1_rxn_in(gt1_rxn_in),

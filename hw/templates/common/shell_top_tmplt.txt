@@ -130,6 +130,7 @@ module shell_top (
     
     {% endfor %}
 
+    {% if cnfg.fdev != 'v80' or cnfg.en_net %}
     // GT 0
     (* io_buffer_type = "none" *) input  logic[3:0]                         gt0_rxp_in,
     (* io_buffer_type = "none" *) input  logic[3:0]                         gt0_rxn_in,
@@ -137,6 +138,7 @@ module shell_top (
     (* io_buffer_type = "none" *) output  logic[3:0]                        gt0_txn_out,
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_p,
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_n,
+    {% endif %}
     
     {% if cnfg.fdev != 'u50d' and cnfg.fdev != 'vck5000' and cnfg.fdev != 'v80' %}  
     // GT 1     

@@ -857,8 +857,20 @@ macro(validation_checks_hw)
             set(EN_NET 0)
         endif()
 
-        if (EN_NET_1 AND FPGA_ARCH STREQUAL "versal")
-            message(FATAL_ERROR "Versal devices currently support networking only via QSFP port 0. Set EN_NET_1=0, EN_NET_0=")
+        # V80 networking: QSFP port 0 only, static flow only (the prebuilt static checkpoints and the shell pblock
+        # have no network ports) and Vivado 2025.1 or newer (DCMAC block design, hw/bd/versal/cr_dcmac.tcl)
+        if(EN_NET AND FDEV_NAME STREQUAL "v80")
+            if(EN_NET_1)
+                message(FATAL_ERROR "The V80 only supports networking through QSFP port 0 (EN_NET_1=0).")
+            endif()
+            if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
+                message(FATAL_ERROR "Networking on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
+            endif()
+            execute_process(COMMAND ${VIVADO_BINARY} -version OUTPUT_VARIABLE VIVADO_VERSION_OUT)
+            string(REGEX MATCH "v([0-9]+\\.[0-9]+)" VIVADO_VERSION_MATCH "${VIVADO_VERSION_OUT}")
+            if(NOT CMAKE_MATCH_1 OR CMAKE_MATCH_1 VERSION_LESS 2025.1)
+                message(FATAL_ERROR "Networking on the V80 requires Vivado 2025.1 or newer (found: ${CMAKE_MATCH_1}).")
+            endif()
         endif()
 
         # PCIe bifurcation: two shells, each behind its own Gen5x8 QDMA
@@ -882,7 +894,7 @@ macro(validation_checks_hw)
             if(EN_DCARD)
                 message(FATAL_ERROR "PCIE_BIFURCATED=1 supports only HBM as card memory.")
             endif()
-            # Networking is also rejected on every Versal build (above); kept explicit for when Versal adds it
+            # The second shell has no network ports
             if(EN_NET)
                 message(FATAL_ERROR "PCIE_BIFURCATED=1 does not support networking (EN_RDMA, EN_TCP, EN_SNIFFER).")
             endif()
