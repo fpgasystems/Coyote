@@ -74,7 +74,10 @@ module tlb_fsm #(
 	// Mutex
 	output logic 						lock,
 	output logic 						unlock,
-	input  logic [1:0]					mutex
+	input  logic [1:0]					mutex,
+
+    // A TLB entry was inserted or removed
+    input  logic                        tlb_upd
 );
 
 // ----------------------------------------------------------------------------------------------------------
@@ -233,6 +236,8 @@ metaIntf #(.STYPE(ack_t)) card_done_q [N_CARD_AXI] (.*);
 logic [VADDR_BITS-1:0] vaddr_delta_L_N, vaddr_delta_L_C;
 logic [VADDR_BITS-1:0] vaddr_delta_S_N, vaddr_delta_S_C;
 
+logic lup_ok_C, lup_ok_N; // no TLB update since the lookup started
+
 // -- I/O ---------------------------------------------------------------------------------------------------
 `ifdef EN_STRM
 assign m_HDMA.valid = hdma_valid;
@@ -293,6 +298,7 @@ always_ff @(posedge aclk) begin: PROC_REG
         // Intermediate results
         vaddr_delta_L_C <= 'X;
         vaddr_delta_S_C <= 'X;
+        lup_ok_C <= 1'b0;
 
     `ifdef EN_STRM
         head_host_C <= 0;
@@ -342,6 +348,7 @@ always_ff @(posedge aclk) begin: PROC_REG
         // Intermediate results
         vaddr_delta_L_C <= vaddr_delta_L_N;
         vaddr_delta_S_C <= vaddr_delta_S_N;
+        lup_ok_C <= lup_ok_N;
 
     `ifdef EN_STRM
         head_host_C <= head_host_N;
@@ -516,9 +523,12 @@ always_comb begin: NSL
         ST_WAIT_2:
 			state_N = ST_CHECK;
 
-		// Check hits
+		// Check hits, look up again if a TLB entry was written meanwhile (ST_HIT_* reads the TLB one cycle later)
 		ST_CHECK: begin
-            if(hit) begin
+            if(!lup_ok_C) begin
+                state_N = ST_MUTEX;
+            end
+            else if(hit) begin
                 state_N = lTlb.hit ? ST_HIT_LARGE : ST_HIT_SMALL;    
             end
             else begin
@@ -765,6 +775,7 @@ always_comb begin: DP
     // Intermediate results
     vaddr_delta_L_N = vaddr_delta_L_C;
     vaddr_delta_S_N = vaddr_delta_S_C;
+    lup_ok_N = lup_ok_C && !tlb_upd;
 
 	unique case(state_C)
 
@@ -941,10 +952,14 @@ always_comb begin: DP
 
 		ST_MUTEX: begin 
 			lock = 1'b1;
+            lup_ok_N = !tlb_upd;
         end
 
 		ST_CHECK: begin
-            if(hit) begin
+            if(!lup_ok_C) begin
+                // keep the mutex, retry
+            end
+            else if(hit) begin
                 unlock_N = 1'b1;
             end
             else begin
