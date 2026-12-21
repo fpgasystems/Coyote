@@ -195,7 +195,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 - Clock-region-only pblocks (current U55C example) leave fabric columns inside the region unreserved; DFX wants pblock edges aligned to reconfiguration-frame boundaries (UG909). Hence the committed U55C example adds explicit SLICE/DSP/RAMB/URAM ranges.
 - Vivado AR 73360: no clock buffers across PR boundaries; do not remove `CLOCK_BUFFER_TYPE NONE` from generated clock XDC.
 - `link.tcl` suppresses `DRC RPBF-3` (IO buffering incomplete), `Constraints 18-4866` and `Vivado 12-2261/4385` (HD.PARTPIN_RANGE); real problems of those kinds will not show in the link log. Newly added top-level ports without `io_buffer_type="none"` or a buffer in the shell will not be flagged by RPBF-3 here.
-- US+ PR: the `eost` timer, not ICAP `PRDONE`, raises the PR IRQ, so keep the driver `eost` (default 1000000 cycles) large enough (see runtime section). `PRDONE` across SLRs: [reconfig.md](../static/reconfig.md#21-ultrascale-xdma--icape3).
+- US+ PR: the `eost` timer, not ICAP `PRDONE`, raises the PR IRQ, so keep the driver `eost` (default 1000000 cycles) large enough (see runtime section).
 - Max 15 vFPGAs (`N_REGIONS`), each needs its own pblock.
 - Known defects in this area: [known_issues.md](../known_issues.md) (`BLD-02`, `BLD-07`, `BLD-08`, `BLD-11`).
 

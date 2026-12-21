@@ -18,8 +18,8 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | [xdma_wrapper.sv](../../../hw/hdl/static/xdma_wrapper.sv) | `dmaIntf` -> XDMA descriptor-bypass (US+) |
 | [qdma_rd_wrapper.sv](../../../hw/hdl/static/qdma_rd_wrapper.sv), [qdma_wr_wrapper.sv](../../../hw/hdl/static/qdma_wr_wrapper.sv), [qdma_reg_slice.sv](../../../hw/hdl/static/qdma_reg_slice.sv), [qdma_interrupt_wrapper.sv](../../../hw/hdl/static/qdma_interrupt_wrapper.sv) | `dmaIntf` -> QDMA streaming bypass, IRQ serializer (Versal) |
 | [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal PR controller (QDMA MM descriptor to PMC SBI) |
-| [pr_arb_versal.sv](../../../hw/hdl/static/pr_arb_versal.sv) | Versal, `PCIE_BIFURCATED`: PMC keyhole arbiter between the two PR controllers |
 | [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+ PR completion (`eos`) after `eos_time` pclk cycles; ICAPE3 status capture (`icap_stat`) |
+| [pr_arb_versal.sv](../../../hw/hdl/static/pr_arb_versal.sv) | Versal, `PCIE_BIFURCATED`: PMC keyhole arbiter between the two PR controllers |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | Counters on the PR/WB channel (`hdma_stat_t`) |
 | [common/decouplers/](../../../hw/hdl/static/common/decouplers/), [common/regs/](../../../hw/hdl/static/common/regs/) | `*_decoupler_static`, `*_reg_array_static` building blocks |
 | [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `lynxTypes` package: `N_HCHAN`, `N_SCHAN`, `STAT_PROBE`, `QDMA_*_QUEUE_*`, `dma_req_t`, `hdma_stat_t` |
@@ -142,7 +142,7 @@ AXI4-Lite, 32-bit, base = BAR0 (`bar_phys_addr[BAR_STAT_CONFIG]`). 32 word slots
 |---|---|---|---|---|
 | 0 | `0x00` | `PROBE_REG` (`probe`) | RO | `STAT_PROBE` (CMake `STATIC_PROBE`, default 1044942 = `0xFF1CE`); logged by the driver at probe (`dbg_info`); **not** exposed via sysfs (`cyt_attr_cnfg` prints only the shell probe) |
 | 1 | `0x04` | `PR_CTRL_REG` (`reconfig_ctrl`) | W (self-clearing) / R | W: bit0 `PR_START` (push descriptor into FIFO), bit1 `PR_CTL` (descriptor is last), bit2 `PR_CLR` (clear `PR_DONE`, deasserts `pr_irq`). Whole register cleared every cycle. R: FIFO write-data-count (`pr_used`), i.e. descriptors currently queued. Driver values: `RECONFIG_CTRL_START_MIDDLE=0x1`, `START_LAST=0x7`, `IRQ_CLR_PENDING=0x4`. Note `START_LAST` (0x7) also carries `PR_CLR`, so the last descriptor clears any stale `PR_DONE`/`pr_irq` before the new PR starts |
-| 2 | `0x08` | `PR_STAT_REG` (`reconfig_stat`) | RO | bit0 `PR_DONE` (set by `eos`, cleared by `PR_CLR`), bit1 `PR_READY` (= descriptor FIFO `s_axis_tready`); US+ only (0 on Versal): bit2 `ICAP_AVAIL` (live `AVAIL`), bit3 `ICAP_PRDONE`, bit4 `ICAP_PRERROR` (sticky, [reconfig.md](reconfig.md#21-ultrascale-xdma--icape3)) |
+| 2 | `0x08` | `PR_STAT_REG` (`reconfig_stat`) | RO | bit0 `PR_DONE` (set by `eos`, cleared by `PR_CLR`), bit1 `PR_READY` (= descriptor FIFO `s_axis_tready`); US+ only (0 on Versal): bit2 `ICAP_AVAIL`, bit3 `ICAP_PRDONE`, bit4 `ICAP_PRERROR` ([reconfig.md](reconfig.md#21-ultrascale-xdma--icape3)) |
 | 3 | `0x0C` | `PR_CNT_REG` (`reconfig_cnt`) | RO | Number of `eos` events since reset |
 | 4 | `0x10` | `PR_ADDR_LOW_REG` (`reconfig_addr_low`) | RW | Host physical address [31:0] of bitstream chunk |
 | 5 | `0x14` | `PR_ADDR_HIGH_REG` (`reconfig_addr_high`) | RW | Address [43:32] (`PADDR_BITS=44`) |
