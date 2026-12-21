@@ -31,7 +31,7 @@ import lynxTypes::*;
 /**
  * @brief   MRMAC with its transceivers (VCK5000)
  *
- * Has the name and the ports of the CMAC wrapper (UltraScale+), so that network_module is the same for both.
+ * Has the name and the ports of the CMAC wrapper (UltraScale+), so that network_module_cmac is the same for both.
  * The network side (usr_clk) runs at init_clk, the 250 MHz shell clock.
  */
 module cmac_axis_wrapper (

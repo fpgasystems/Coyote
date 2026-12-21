@@ -837,7 +837,7 @@ module shell_top (
 {% endif %}
     
     network_top #(
-{% if cnfg.fpga_arch == 'ultrascale_plus' %}
+{% if cnfg.fdev != 'v80' %}
 {% if cnfg.en_nclk %}
         .CROSS_EARLY(1),
 {% else %}

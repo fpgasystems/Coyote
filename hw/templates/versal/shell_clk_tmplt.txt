@@ -5,3 +5,8 @@ create_clock -period {{ cnfg.sclk_p }} [get_ports xclk];
 
 # There should be no clock buffers when crossing PR boundaries (Vivado 73360)
 set_property CLOCK_BUFFER_TYPE NONE [get_ports xclk]
+{% if cnfg.fdev == 'vck5000' %}
+
+# QSFP port 0 reference clock (161.13 MHz)
+create_clock -period 6.206 [get_ports gt0_refclk_p];
+{% endif %}
