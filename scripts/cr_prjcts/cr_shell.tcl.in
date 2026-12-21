@@ -35,7 +35,8 @@ if {[catch {
 unset ::env(PYTHONPATH)
 unset ::env(PYTHONHOME)
 
-source "${CMAKE_BINARY_DIR}/base.tcl"
+# PCIe bifurcation: the second shell's copy of this script (suffix _1) reads its configuration from base_1.tcl
+source "${CMAKE_BINARY_DIR}/base${SHELL_SFX}.tcl"
 
 ########################################################################################################
 # CREATE PROJECT
@@ -44,7 +45,7 @@ puts "[color $clr_flow "** Creating shell project ..."]"
 puts "[color $clr_flow "**"]"
 
 # Create project
-set proj_dir "$build_dir/$project\_shell"
+set proj_dir "$build_dir/$project\_shell$shell_sfx"
 create_project $project $proj_dir -part $part -force
 set proj [current_project]
 set_property IP_REPO_PATHS $lib_dir [current_fileset]
@@ -78,10 +79,14 @@ file mkdir "$proj_dir/xdc"
 
 # Call write HDL scripts
 proc call_write_hdl {r_path op c_cnfg c_reg} {
-    set output [exec /usr/bin/python3 "$r_path/write_hdl.py" $op $c_cnfg $c_reg]
+    set output [exec /usr/bin/python3 "$r_path/write_hdl${SHELL_SFX}.py" $op $c_cnfg $c_reg]
     puts $output
 }
-call_write_hdl $build_dir 1 0 0
+if {$cfg(shell_idx) eq 1} {
+    call_write_hdl $build_dir 4 0 0
+} else {
+    call_write_hdl $build_dir 1 0 0
+}
 
 # Add source files
 add_files "$hw_dir/hdl/pkg"

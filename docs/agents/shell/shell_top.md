@@ -56,7 +56,7 @@ shell_top
  ├─ debug_bridge_dynamic     -> US+ only: demux of the shell BSCAN chain into N_REGIONS user chains
  ├─ shell_slave              -> axi_cnfg regs (probe, config readback, IP/MAC, decouple, DMA/net stats)
  ├─ network_top              -> if EN_NET (RDMA / TCP / sniffer); see ../services/network.md
- ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc)   -> if EN_CARD; see ../services/memory.md
+ ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc; PCIE_BIFURCATED: one HBM stack per shell)   -> if EN_CARD; see ../services/memory.md
  ├─ design_dynamic_top (dynamic_top_tmplt)
  │    ├─ dcpl_select, decoupling of all vFPGA-facing interfaces (axis/dma/axil/meta decouplers)
  │    ├─ host path (EN_STRM): dma_reg_array -> mux_host -> [axis_ccross to uclk] -> slices -> decoupler
@@ -95,7 +95,7 @@ Channel numbering (CMake `FindCoyoteHW.cmake`, `N_HCHAN` / `N_SCHAN` / `N_CHAN`)
 
 `shell_ctrl_cc` ([shell_ctrl_tmplt.txt](../../../hw/templates/common/shell_ctrl_tmplt.txt)) only instantiates BD `design_ctrl` and maps the AXI interface structs onto its flattened ports. It does three jobs:
 
-1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`). All three outputs are *always* generated; `EN_NCLK`/`EN_UCLK` only decide whether downstream logic crosses into them. `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`.
+1. **Clocks**: `clk_wiz_0` (US+: `clk_wiz` 6.0, 250 MHz in; Versal: `clk_wizard` 1.0, input `SCLK_F`; note the Versal `cr_ctrl.tcl` IP-availability check still lists `clk_wiz:6.0`, not `clk_wizard:1.0`) from `xclk` -> `aclk` (`ACLK_F`), `nclk` (`NCLK_F`), `uclk` (`UCLK_F`). All three outputs are *always* generated; `EN_NCLK`/`EN_UCLK` only decide whether downstream logic crosses into them. `lckresetn` = `clk_wiz.locked`; `sys_reset` (active high, tied `1'b0` by `shell_top`) -> `clk_wiz.reset`. Versal: if `ACLK_F` and the enabled `NCLK_F`/`UCLK_F` all equal `SCLK_F`, there is no `clk_wizard`: `xclk` drives `aclk`/`nclk`/`uclk` directly (less skew on the static-to-shell crossing) and `lckresetn` is a constant 1.
 2. **Resets**: three `proc_sys_reset` (a/n/u), `ext_reset_in = xresetn`, `slowest_sync_clk` = each generated clock -> `aresetn/nresetn/uresetn`; `dcm_locked` = `clk_wiz.locked`.
 3. **Control crossbar**: one slave `axi_main` (AXI4, 512b data, 64b addr, ID 6b, on `xclk`) split into masters on `aclk`:
    - `axi_cnfg` : AXI4-Lite 64b
@@ -294,10 +294,10 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | Aspect | UltraScale+ | Versal |
 |---|---|---|
 | Shell BD interconnect | `axi_interconnect` 2.1 + regslices, address segments with `create_bd_addr_seg`; `arregion/awregion` used | `smartconnect` 1.0, `NUM_CLKS=2`; no region signals (template ifdefs them out); `ADVANCED_PROPERTIES` disable low-area mode (wrap/narrow bursts supported on S00) |
-| Clock generator | `clk_wiz` 6.0 (MMCM) | `clk_wizard` 1.0 (BUFG outputs), `PRIM_IN_FREQ = SCLK_F`; XDC `shell_clk` generated (`create_clock xclk`, `CLOCK_BUFFER_TYPE NONE`, placeholder GT refclk constraints for DCMAC) |
+| Clock generator | `clk_wiz` 6.0 (MMCM) | `clk_wizard` 1.0 (BUFG outputs), `PRIM_IN_FREQ = SCLK_F`, none if all shell clocks equal `SCLK_F`; XDC `shell_clk` generated (`create_clock xclk`, `CLOCK_BUFFER_TYPE NONE`, placeholder GT refclk constraints for DCMAC) |
 | Per-region crossbar | `dyn_crossbar_<i>` `axi_crossbar` IP; `M0k_A00_ADDR_WIDTH=16` only sizes the decoded region, it does **not** remap or mask: [template](../../../hw/templates/ultrascale_plus/dynamic_xbar_tmplt.txt) passes `araddr/awaddr` through unmasked, so slaves see the full BAR offset (e.g. `0x12_0000+offs` for region 0 user CSRs) and must decode only low bits | SmartConnect BD `dyn_crossbar_<i>`; template masks every output address with `& 64'hFFFF`, so slaves see offsets from 0 |
 | `axi_main` source | XDMA bypass AXI | CPM bridge; interrupts via `qdma_interrupt_wrapper`; QDMA queues > `3*N_OUTSTANDING` constraint |
-| Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead |
+| Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB; `0x0202_8000_0000` in the second shell of `PCIE_BIFURCATED`, `cfg(shell_idx)=1`); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead (`debug_hub_user`, same per-shell address from `cfg(shell_idx)`, [user_infrastructure.tcl](../../../scripts/ip_inst/user_infrastructure.tcl)) |
 | HBM | `design_hbm` BD (+RAMA IP striping); `hclk` from the HBM reference pins via `IBUFDS`, `hresetn = lckresetn`, `hclk`/`hresetn`/`dclk` into `design_hbm` | `clk_gen_hbm` + per-channel `hbm_cc_dwc` (dwc 512->256 + CDC) + `design_hbm` NoC; `BLOCK_MEM_IMPL_EN` in `MEM_CNFG_REG[15]` |
 | Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 4 GiB from 5 TiB (CMake device block, [memory.md](../services/memory.md) section 8) |
 

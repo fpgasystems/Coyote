@@ -56,6 +56,26 @@ module static_top (
     // Writeback interface
     metaIntf.s                              s_wback,
 
+{% if cnfg.pcie_bifurcated %}
+    // Second QDMA (PCIe bifurcation) and its shell
+    output logic                            xresetn_1,
+    output logic                            xclk_1,
+    input  logic [14:0]                     s_usr_irq_1,
+    AXI4.m                                  m_axi_main_1,
+    AXI4S.m                                 m_axis_dyn_out_1 [N_SCHAN],
+    AXI4S.s                                 s_axis_dyn_in_1 [N_SCHAN],
+    dmaIntf.s                               s_dma_rd_req_1 [N_SCHAN],
+    dmaIntf.s                               s_dma_wr_req_1 [N_SCHAN],
+    metaIntf.s                              s_wback_1,
+    AXI4.m                                  m_axi_debug_hub_1,
+    input  wire[0:0]                        pcie_clk_1_clk_n,
+    input  wire[0:0]                        pcie_clk_1_clk_p,
+    input  wire[PCIE_GT_BITS-1:0]           pcie_1_rxn,
+    input  wire[PCIE_GT_BITS-1:0]           pcie_1_rxp,
+    output wire[PCIE_GT_BITS-1:0]           pcie_1_txn,
+    output wire[PCIE_GT_BITS-1:0]           pcie_1_txp,
+
+{% endif %}
     // PCIe I/O
     // Note, since Versal supports both PCIe Gen4x16 and Gen5x8, we don't call it pcie_x16_* like on UltraScale+
     input  wire[0:0]                        pcie_clk_clk_n,
@@ -93,11 +113,16 @@ module static_top (
 
     // End-of-startup signals
     // The CIPS PMC asserts the eos_pmc signal after PR completion
-    // The module pr_ctrl simply set eos_ctrl if eos_pmc is asserted and
+    // The module pr_ctrl simply set eos_ctrl if eos_pmc is asserted,
     // the state machine is in the correct state (i.e. it's waiting after PR)
+    // and the QDMA has reported the marker of the last descriptor (see pr_ctrl_versal)
     // This simply prevents any erroneous eos_ctrl assertion
     logic eos_pmc;
     logic eos_ctrl;
+
+    // PR engine lock (see pr_ctrl_versal)
+    logic pr_lock_req;
+    logic pr_lock_gnt;
 
     // Decoupling 
     logic decouple_sw;
@@ -108,85 +133,110 @@ module static_top (
     // Stats
     hdma_stat_t hdma_stats_stat;
         
+{% if cnfg.pcie_bifurcated %}
+    // Second QDMA (PCIe bifurcation): own PR controller and decoupling for the second shell
+    logic sresetn_1;
+    logic eos_resetn_1;
+    logic decouple_1;
+    logic eos_ctrl_1;
+    logic pr_lock_req_1;
+    logic pr_lock_gnt_1;
+    qdmaH2CDescMM qdma_dsc_pr_1 ();
+    logic pr_cmd_sent_1;
+    logic pr_cmd_done_1;
+    hdma_stat_t hdma_stats_stat_1;
+    logic [15:0] usr_irq_1;
+    AXI4L #(.AXI4L_DATA_BITS(32), .AXI4L_ADDR_BITS(32)) axi_cnfg_int_1 ();
+    AXI4 axi_main_int_1 ();
+    logic [AXI_ADDR_BITS-1:0] lsb_araddr_1;
+    logic [AXI_ADDR_BITS-1:0] lsb_awaddr_1;
+    AXI4S axis_dyn_out_int_1 [N_HCHAN] ();
+    AXI4S axis_dyn_in_int_1 [N_HCHAN] ();
+    dmaIntf dma_rd_req_int_1 [N_HCHAN] ();
+    dmaIntf dma_wr_req_int_1 [N_HCHAN] ();
+
+{% endif %}
+{% for s in range(1 + cnfg.pcie_bifurcated) %}
+{% set sfx = '_1' if s == 1 else '' %}
     // ================-----------------------------------------------------------------
     // QDMA INTERRUPT WRAPPER
     // ================----------------------------------------------------------------- 
-    logic        usr_irq_valid;
-    logic [4:0]  usr_irq_vec;
-    logic [12:0] usr_irq_fnc;   
-    logic        usr_irq_ack;
-    logic        usr_irq_fail;
+    logic        usr_irq_valid{{ sfx }};
+    logic [4:0]  usr_irq_vec{{ sfx }};
+    logic [12:0] usr_irq_fnc{{ sfx }};   
+    logic        usr_irq_ack{{ sfx }};
+    logic        usr_irq_fail{{ sfx }};
     
-    qdma_interrupt_wrapper inst_qdma_interrupt_wrapper (
-        .aclk(xclk),
-        .aresetn(sresetn),
-        .usr_irq(usr_irq),
-        .usr_irq_valid(usr_irq_valid),
-        .usr_irq_vec(usr_irq_vec),
-        .usr_irq_fnc(usr_irq_fnc),
-        .usr_irq_ack(usr_irq_ack),
-        .usr_irq_fail(usr_irq_fail)
+    qdma_interrupt_wrapper inst_qdma_interrupt_wrapper{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
+        .usr_irq(usr_irq{{ sfx }}),
+        .usr_irq_valid(usr_irq_valid{{ sfx }}),
+        .usr_irq_vec(usr_irq_vec{{ sfx }}),
+        .usr_irq_fnc(usr_irq_fnc{{ sfx }}),
+        .usr_irq_ack(usr_irq_ack{{ sfx }}),
+        .usr_irq_fail(usr_irq_fail{{ sfx }})
     );
 
     // ================-----------------------------------------------------------------
     // QDMA READ (H2C) WRAPPER
     // ================----------------------------------------------------------------- 
-    qdmaH2CS h2c_data ();
-    qdmaH2CS h2c_data_int ();
+    qdmaH2CS h2c_data{{ sfx }} ();
+    qdmaH2CS h2c_data_int{{ sfx }} ();
 
-    qdmaH2CIntf h2c_cmd ();
-    qdmaH2CIntf h2c_cmd_int ();
+    qdmaH2CIntf h2c_cmd{{ sfx }} ();
+    qdmaH2CIntf h2c_cmd_int{{ sfx }} ();
 
-    qdmaH2CSts h2c_sts ();
+    qdmaH2CSts h2c_sts{{ sfx }} ();
 
     // host-to-vFPGA and host-to-memory streaming channels go through the QDMA wrapper
     // reconfig. data read request (channel 3) use a MM interface on Versal devices
     qdma_rd_wrapper #(
         .N_CHAN(N_SCHAN)
-    ) inst_qdma_rd_wrapper (
-        .aclk(xclk),
-        .aresetn(sresetn),
+    ) inst_qdma_rd_wrapper{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
 
-        .s_dma_rd(dma_rd_req_int[0+:N_SCHAN]),
-        .m_qdma_h2c_cmd(h2c_cmd_int),
-        .s_qdma_h2c_sts(h2c_sts),
+        .s_dma_rd(dma_rd_req_int{{ sfx }}[0+:N_SCHAN]),
+        .m_qdma_h2c_cmd(h2c_cmd_int{{ sfx }}),
+        .s_qdma_h2c_sts(h2c_sts{{ sfx }}),
 
-        .qdma_out(h2c_data),
-        .dyn_out(axis_dyn_out_int[0+:N_SCHAN])
+        .qdma_out(h2c_data{{ sfx }}),
+        .dyn_out(axis_dyn_out_int{{ sfx }}[0+:N_SCHAN])
     );
 
     // ================-----------------------------------------------------------------
     // QDMA WRITE (C2H) WRAPPER
     // ================----------------------------------------------------------------- 
-    qdmaC2HS c2h_data ();
-    qdmaC2HS c2h_data_int ();
+    qdmaC2HS c2h_data{{ sfx }} ();
+    qdmaC2HS c2h_data_int{{ sfx }} ();
     
-    qdmaC2HIntf c2h_cmd ();
-    qdmaC2HIntf c2h_cmd_int ();
+    qdmaC2HIntf c2h_cmd{{ sfx }} ();
+    qdmaC2HIntf c2h_cmd_int{{ sfx }} ();
     
-    qdmaC2HSts c2h_sts ();
+    qdmaC2HSts c2h_sts{{ sfx }} ();
 
-    logic qdma_pfch_tag_valid;
-    logic [11:0] qdma_pfch_tag_qid;
-    logic [6:0] qdma_pfch_tag;
+    logic qdma_pfch_tag_valid{{ sfx }};
+    logic [11:0] qdma_pfch_tag_qid{{ sfx }};
+    logic [6:0] qdma_pfch_tag{{ sfx }};
 
     qdma_wr_wrapper #(
         .N_CHAN(N_HCHAN),
         .N_QUEUES_PER_CHAN(N_OUTSTANDING)
-    ) inst_qdma_wr_wrapper (
-        .aclk(xclk),
-        .aresetn(sresetn),
+    ) inst_qdma_wr_wrapper{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
 
-        .s_dma_wr(dma_wr_req_int),
-        .m_qdma_c2h_cmd(c2h_cmd_int),
-        .s_qdma_c2h_sts(c2h_sts),
+        .s_dma_wr(dma_wr_req_int{{ sfx }}),
+        .m_qdma_c2h_cmd(c2h_cmd_int{{ sfx }}),
+        .s_qdma_c2h_sts(c2h_sts{{ sfx }}),
 
-        .qdma_in(c2h_data_int),
-        .dyn_in(axis_dyn_in_int),
+        .qdma_in(c2h_data_int{{ sfx }}),
+        .dyn_in(axis_dyn_in_int{{ sfx }}),
 
-        .pfch_tag_valid(qdma_pfch_tag_valid),
-        .pfch_tag_qid(qdma_pfch_tag_qid),
-        .pfch_tag(qdma_pfch_tag)
+        .pfch_tag_valid(qdma_pfch_tag_valid{{ sfx }}),
+        .pfch_tag_qid(qdma_pfch_tag_qid{{ sfx }}),
+        .pfch_tag(qdma_pfch_tag{{ sfx }})
     );
 
     // ================-----------------------------------------------------------------
@@ -196,23 +246,24 @@ module static_top (
     // Achieving timing closure for higher clock frequencies can be difficult
     // Therefore, we add a register slice between the QDMA wrappers and the QDMA core
 
-    qdma_reg_slice inst_qdma_reg_slice (
-        .aclk(xclk),
-        .aresetn(sresetn),
+    qdma_reg_slice inst_qdma_reg_slice{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
 
-        .s_h2c_cmd(h2c_cmd_int),
-        .m_h2c_cmd(h2c_cmd),
+        .s_h2c_cmd(h2c_cmd_int{{ sfx }}),
+        .m_h2c_cmd(h2c_cmd{{ sfx }}),
 
-        .s_c2h_cmd(c2h_cmd_int),
-        .m_c2h_cmd(c2h_cmd),
+        .s_c2h_cmd(c2h_cmd_int{{ sfx }}),
+        .m_c2h_cmd(c2h_cmd{{ sfx }}),
 
-        .s_h2c_data(h2c_data_int),
-        .m_h2c_data(h2c_data),
+        .s_h2c_data(h2c_data_int{{ sfx }}),
+        .m_h2c_data(h2c_data{{ sfx }}),
 
-        .s_c2h_data(c2h_data_int),
-        .m_c2h_data(c2h_data)
+        .s_c2h_data(c2h_data_int{{ sfx }}),
+        .m_c2h_data(c2h_data{{ sfx }})
     );
 
+{% endfor %}
     // ================-----------------------------------------------------------------
     // STATIC BD
     // ================----------------------------------------------------------------- 
@@ -404,6 +455,191 @@ module static_top (
         .dsc_pr_sdi(qdma_dsc_pr.req.sdi),
         .dsc_pr_valid(qdma_dsc_pr.valid),
         
+{% if cnfg.pcie_bifurcated %}
+        // Second QDMA (PCIe bifurcation)
+        .axi_cnfg_1_araddr(axi_cnfg_int_1.araddr),
+        .axi_cnfg_1_arprot(axi_cnfg_int_1.arprot),
+        .axi_cnfg_1_arready(axi_cnfg_int_1.arready),
+        .axi_cnfg_1_arvalid(axi_cnfg_int_1.arvalid),
+        .axi_cnfg_1_awaddr(axi_cnfg_int_1.awaddr),
+        .axi_cnfg_1_awprot(axi_cnfg_int_1.awprot),
+        .axi_cnfg_1_awready(axi_cnfg_int_1.awready),
+        .axi_cnfg_1_awvalid(axi_cnfg_int_1.awvalid),
+        .axi_cnfg_1_bready(axi_cnfg_int_1.bready),
+        .axi_cnfg_1_bresp(axi_cnfg_int_1.bresp),
+        .axi_cnfg_1_bvalid(axi_cnfg_int_1.bvalid),
+        .axi_cnfg_1_rdata(axi_cnfg_int_1.rdata),
+        .axi_cnfg_1_rready(axi_cnfg_int_1.rready),
+        .axi_cnfg_1_rresp(axi_cnfg_int_1.rresp),
+        .axi_cnfg_1_rvalid(axi_cnfg_int_1.rvalid),
+        .axi_cnfg_1_wdata(axi_cnfg_int_1.wdata),
+        .axi_cnfg_1_wready(axi_cnfg_int_1.wready),
+        .axi_cnfg_1_wstrb(axi_cnfg_int_1.wstrb),
+        .axi_cnfg_1_wvalid(axi_cnfg_int_1.wvalid),
+
+        .axi_main_1_araddr(lsb_araddr_1),
+        .axi_main_1_arburst(axi_main_int_1.arburst),
+        .axi_main_1_arcache(axi_main_int_1.arcache),
+        .axi_main_1_arlen(axi_main_int_1.arlen),
+        .axi_main_1_arlock(axi_main_int_1.arlock),
+        .axi_main_1_arprot(axi_main_int_1.arprot),
+        .axi_main_1_arready(axi_main_int_1.arready),
+        .axi_main_1_arsize(axi_main_int_1.arsize),
+        .axi_main_1_arvalid(axi_main_int_1.arvalid),
+        .axi_main_1_awaddr(lsb_awaddr_1),
+        .axi_main_1_awburst(axi_main_int_1.awburst),
+        .axi_main_1_awcache(axi_main_int_1.awcache),
+        .axi_main_1_awlen(axi_main_int_1.awlen),
+        .axi_main_1_awlock(axi_main_int_1.awlock),
+        .axi_main_1_awprot(axi_main_int_1.awprot),
+        .axi_main_1_awready(axi_main_int_1.awready),
+        .axi_main_1_awsize(axi_main_int_1.awsize),
+        .axi_main_1_awvalid(axi_main_int_1.awvalid),
+        .axi_main_1_bready(axi_main_int_1.bready),
+        .axi_main_1_bresp(axi_main_int_1.bresp),
+        .axi_main_1_bvalid(axi_main_int_1.bvalid),
+        .axi_main_1_rdata(axi_main_int_1.rdata),
+        .axi_main_1_rlast(axi_main_int_1.rlast),
+        .axi_main_1_rready(axi_main_int_1.rready),
+        .axi_main_1_rresp(axi_main_int_1.rresp),
+        .axi_main_1_rvalid(axi_main_int_1.rvalid),
+        .axi_main_1_wdata(axi_main_int_1.wdata),
+        .axi_main_1_wlast(axi_main_int_1.wlast),
+        .axi_main_1_wready(axi_main_int_1.wready),
+        .axi_main_1_wstrb(axi_main_int_1.wstrb),
+        .axi_main_1_wvalid(axi_main_int_1.wvalid),
+
+        .axi_debug_hub_1_araddr(m_axi_debug_hub_1.araddr),
+        .axi_debug_hub_1_arburst(m_axi_debug_hub_1.arburst),
+        .axi_debug_hub_1_arcache(m_axi_debug_hub_1.arcache),
+        .axi_debug_hub_1_arid(m_axi_debug_hub_1.arid),
+        .axi_debug_hub_1_arlen(m_axi_debug_hub_1.arlen),
+        .axi_debug_hub_1_arlock(m_axi_debug_hub_1.arlock),
+        .axi_debug_hub_1_arprot(m_axi_debug_hub_1.arprot),
+        .axi_debug_hub_1_arready(m_axi_debug_hub_1.arready),
+        .axi_debug_hub_1_arsize(m_axi_debug_hub_1.arsize),
+        .axi_debug_hub_1_arvalid(m_axi_debug_hub_1.arvalid),
+        .axi_debug_hub_1_awaddr(m_axi_debug_hub_1.awaddr),
+        .axi_debug_hub_1_awburst(m_axi_debug_hub_1.awburst),
+        .axi_debug_hub_1_awcache(m_axi_debug_hub_1.awcache),
+        .axi_debug_hub_1_awid(m_axi_debug_hub_1.awid),
+        .axi_debug_hub_1_awlen(m_axi_debug_hub_1.awlen),
+        .axi_debug_hub_1_awlock(m_axi_debug_hub_1.awlock),
+        .axi_debug_hub_1_awprot(m_axi_debug_hub_1.awprot),
+        .axi_debug_hub_1_awready(m_axi_debug_hub_1.awready),
+        .axi_debug_hub_1_awsize(m_axi_debug_hub_1.awsize),
+        .axi_debug_hub_1_awvalid(m_axi_debug_hub_1.awvalid),
+        .axi_debug_hub_1_bready(m_axi_debug_hub_1.bready),
+        .axi_debug_hub_1_bresp(m_axi_debug_hub_1.bresp),
+        .axi_debug_hub_1_bid(m_axi_debug_hub_1.bid),
+        .axi_debug_hub_1_bvalid(m_axi_debug_hub_1.bvalid),
+        .axi_debug_hub_1_rdata(m_axi_debug_hub_1.rdata),
+        .axi_debug_hub_1_rid(m_axi_debug_hub_1.rid),
+        .axi_debug_hub_1_rlast(m_axi_debug_hub_1.rlast),
+        .axi_debug_hub_1_rready(m_axi_debug_hub_1.rready),
+        .axi_debug_hub_1_rresp(m_axi_debug_hub_1.rresp),
+        .axi_debug_hub_1_rvalid(m_axi_debug_hub_1.rvalid),
+        .axi_debug_hub_1_wdata(m_axi_debug_hub_1.wdata),
+        .axi_debug_hub_1_wlast(m_axi_debug_hub_1.wlast),
+        .axi_debug_hub_1_wready(m_axi_debug_hub_1.wready),
+        .axi_debug_hub_1_wstrb(m_axi_debug_hub_1.wstrb),
+        .axi_debug_hub_1_wvalid(m_axi_debug_hub_1.wvalid),
+
+        .usr_irq_1_valid(usr_irq_valid_1),
+        .usr_irq_1_vec(usr_irq_vec_1),
+        .usr_irq_1_fnc(usr_irq_fnc_1),
+        .usr_irq_1_ack(usr_irq_ack_1),
+        .usr_irq_1_fail(usr_irq_fail_1),
+
+        .m_axis_h2c_1_tdata(h2c_data_int_1.payload.tdata),
+        .m_axis_h2c_1_tvalid(h2c_data_int_1.tvalid),
+        .m_axis_h2c_1_tready(h2c_data_int_1.tready),
+        .m_axis_h2c_1_tlast(h2c_data_int_1.tlast),
+        .m_axis_h2c_1_zero_byte(h2c_data_int_1.payload.zero_byte),
+        .m_axis_h2c_1_mdata(h2c_data_int_1.payload.mdata),
+        .m_axis_h2c_1_tcrc(h2c_data_int_1.payload.tcrc),
+        .m_axis_h2c_1_qid(h2c_data_int_1.payload.qid),
+        .m_axis_h2c_1_port_id(h2c_data_int_1.payload.port_id),
+        .m_axis_h2c_1_mty(h2c_data_int_1.payload.mty),
+        .m_axis_h2c_1_err(h2c_data_int_1.payload.err),
+
+        .dsc_bypass_h2c_1_addr(h2c_cmd_1.req.addr),
+        .dsc_bypass_h2c_1_cidx(h2c_cmd_1.req.cidx),
+        .dsc_bypass_h2c_1_eop(h2c_cmd_1.req.eop),
+        .dsc_bypass_h2c_1_error(h2c_cmd_1.req.error),
+        .dsc_bypass_h2c_1_func(h2c_cmd_1.req.func),
+        .dsc_bypass_h2c_1_len(h2c_cmd_1.req.len),
+        .dsc_bypass_h2c_1_mrkr_req(h2c_cmd_1.req.mrkr_req),
+        .dsc_bypass_h2c_1_no_dma(h2c_cmd_1.req.no_dma),
+        .dsc_bypass_h2c_1_port_id(h2c_cmd_1.req.port_id),
+        .dsc_bypass_h2c_1_qid(h2c_cmd_1.req.qid),
+        .dsc_bypass_h2c_1_ready(h2c_cmd_1.ready),
+        .dsc_bypass_h2c_1_sdi(h2c_cmd_1.req.sdi),
+        .dsc_bypass_h2c_1_sop(h2c_cmd_1.req.sop),
+        .dsc_bypass_h2c_1_valid(h2c_cmd_1.valid),
+
+        .h2c_status_1_vld(h2c_sts_1.valid),
+        .h2c_status_1_rdy(1'b1),
+        .h2c_status_1_qid(h2c_sts_1.qid),
+        .h2c_status_1_port_id(h2c_sts_1.port_id),
+        .h2c_status_1_data(h2c_sts_1.data),
+        .h2c_status_1_op(h2c_sts_1.op),
+
+        .s_axis_c2h_1_tdata(c2h_data_1.payload.tdata),
+        .s_axis_c2h_1_tvalid(c2h_data_1.tvalid),
+        .s_axis_c2h_1_tlast(c2h_data_1.tlast),
+        .s_axis_c2h_1_tready(c2h_data_1.tready),
+        .s_axis_c2h_1_mty(c2h_data_1.payload.mty),
+        .s_axis_c2h_1_tcrc(c2h_data_1.payload.tcrc),
+        .s_axis_c2h_1_ecc(c2h_data_1.payload.ecc),
+        .s_axis_c2h_1_ctrl_has_cmpt(c2h_data_1.payload.has_cmpt),
+        .s_axis_c2h_1_ctrl_len(c2h_data_1.payload.len),
+        .s_axis_c2h_1_ctrl_marker(c2h_data_1.payload.marker),
+        .s_axis_c2h_1_ctrl_port_id(c2h_data_1.payload.port_id),
+        .s_axis_c2h_1_ctrl_qid(c2h_data_1.payload.qid),
+
+        .dsc_bypass_c2h_1_addr(c2h_cmd_1.req.addr),
+        .dsc_bypass_c2h_1_error(c2h_cmd_1.req.error),
+        .dsc_bypass_c2h_1_func(c2h_cmd_1.req.func),
+        .dsc_bypass_c2h_1_pfch_tag(c2h_cmd_1.req.pfch_tag),
+        .dsc_bypass_c2h_1_port_id(c2h_cmd_1.req.port_id),
+        .dsc_bypass_c2h_1_qid(c2h_cmd_1.req.qid),
+        .dsc_bypass_c2h_1_ready(c2h_cmd_1.ready),
+        .dsc_bypass_c2h_1_valid(c2h_cmd_1.valid),
+
+        .c2h_status_1_drop(c2h_sts_1.drop),
+        .c2h_status_1_error(c2h_sts_1.error),
+        .c2h_status_1_last(c2h_sts_1.last),
+        .c2h_status_1_qid(c2h_sts_1.qid),
+        .c2h_status_1_status_cmp(c2h_sts_1.cmp),
+        .c2h_status_1_valid(c2h_sts_1.valid),
+
+        .dsc_pr_1_radr(qdma_dsc_pr_1.req.raddr),
+        .dsc_pr_1_wadr(qdma_dsc_pr_1.req.waddr),
+        .dsc_pr_1_cidx(qdma_dsc_pr_1.req.cidx),
+        .dsc_pr_1_error(qdma_dsc_pr_1.req.error),
+        .dsc_pr_1_func(qdma_dsc_pr_1.req.func),
+        .dsc_pr_1_len(qdma_dsc_pr_1.req.len),
+        .dsc_pr_1_mrkr_req(qdma_dsc_pr_1.req.mrkr_req),
+        .dsc_pr_1_no_dma(qdma_dsc_pr_1.req.no_dma),
+        .dsc_pr_1_port_id(qdma_dsc_pr_1.req.port_id),
+        .dsc_pr_1_qid(qdma_dsc_pr_1.req.qid),
+        .dsc_pr_1_ready(qdma_dsc_pr_1.ready),
+        .dsc_pr_1_sdi(qdma_dsc_pr_1.req.sdi),
+        .dsc_pr_1_valid(qdma_dsc_pr_1.valid),
+
+        .pcie_clk_1_clk_n(pcie_clk_1_clk_n),
+        .pcie_clk_1_clk_p(pcie_clk_1_clk_p),
+        .pcie_gt_1_grx_n(pcie_1_rxn),
+        .pcie_gt_1_grx_p(pcie_1_rxp),
+        .pcie_gt_1_gtx_n(pcie_1_txn),
+        .pcie_gt_1_gtx_p(pcie_1_txp),
+        .sresetn_1(sresetn_1),
+        .eos_resetn_1(eos_resetn_1),
+        .xclk_1(xclk_1),
+        .xresetn_1(xresetn_1),
+
+{% endif %}
         // Clocks, resets
         .pcie_clk_clk_n(pcie_clk_clk_n),
         .pcie_clk_clk_p(pcie_clk_clk_p),
@@ -420,31 +656,41 @@ module static_top (
 
     // The NoC addresses are 64-bit long and start 0x201_0000_0000
     // Therefore, we keep the lower 28 bits and ignore the upper bits, as they are used for NoC routing
-    assign axi_main_int.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr[AXI_BPSS_BAR_BITS-1:0];
-    assign axi_main_int.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
-    assign axi_main_int.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr[AXI_BPSS_BAR_BITS-1:0];
-    assign axi_main_int.awaddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
+{% for s in range(1 + cnfg.pcie_bifurcated) %}
+{% set sfx = '_1' if s == 1 else '' %}
+    assign axi_main_int{{ sfx }}.araddr[AXI_BPSS_BAR_BITS-1:0] = lsb_araddr{{ sfx }}[AXI_BPSS_BAR_BITS-1:0];
+    assign axi_main_int{{ sfx }}.araddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
+    assign axi_main_int{{ sfx }}.awaddr[AXI_BPSS_BAR_BITS-1:0] = lsb_awaddr{{ sfx }}[AXI_BPSS_BAR_BITS-1:0];
+    assign axi_main_int{{ sfx }}.awaddr[AXI_ADDR_BITS-1:AXI_BPSS_BAR_BITS] = 0;
+{% endfor %}
 
     // ================-----------------------------------------------------------------
     // STATIC CONFIG 
     // ================-----------------------------------------------------------------   
-    static_slave inst_static_slave (
+{% for s in range(1 + cnfg.pcie_bifurcated) %}
+{% set sfx = '_1' if s == 1 else '' %}
+    static_slave inst_static_slave{{ sfx }} (
         // Clock, reset
-        .aclk(xclk),
-        .aresetn(sresetn),
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
 
         // PR command
-        .m_pr_dma_rd_req(dma_rd_req_int[N_SCHAN]),
+        .m_pr_dma_rd_req(dma_rd_req_int{{ sfx }}[N_SCHAN]),
 
         // QDMA prefetch tag for C2H queues
-        .qdma_pfch_tag_valid(qdma_pfch_tag_valid),
-        .qdma_pfch_tag_qid(qdma_pfch_tag_qid),
-        .qdma_pfch_tag(qdma_pfch_tag),
+        .qdma_pfch_tag_valid(qdma_pfch_tag_valid{{ sfx }}),
+        .qdma_pfch_tag_qid(qdma_pfch_tag_qid{{ sfx }}),
+        .qdma_pfch_tag(qdma_pfch_tag{{ sfx }}),
 
         // End-of-startup after PR 
+    {% if s == 0 %}
         .eos(eos_ctrl),
         .eos_resetn(eos_resetn_sw),
-        .pr_irq(usr_irq[15]),
+    {% else %}
+        .eos(eos_ctrl_1),
+        .eos_resetn(eos_resetn_1),
+    {% endif %}
+        .pr_irq(usr_irq{{ sfx }}[15]),
 
         // Unlike UltraScale+, on Versal devices, the PMC issues an EOS signal after PR completion
         // Therefore, no need to wait for eos_time after PR
@@ -454,15 +700,16 @@ module static_top (
         .icap_stat(3'b0),
         
         // Decoupling
-        .decouple(decouple_sw),
+        .decouple({% if s == 0 %}decouple_sw{% else %}decouple_1{% endif %}),
         
         // PR & WB channel statistics
-        .s_hdma_stats(hdma_stats_stat),
+        .s_hdma_stats(hdma_stats_stat{{ sfx }}),
 
         // AXI4-Lite input
-        .s_axi_ctrl(axi_cnfg_int)
+        .s_axi_ctrl(axi_cnfg_int{{ sfx }})
     );
 
+{% endfor %}
     // ================-----------------------------------------------------------------
     // DECOUPLING AND SLICING 
     // ================-----------------------------------------------------------------   
@@ -485,67 +732,95 @@ module static_top (
         .eos_resetn(eos_resetn)
     );
 
+{% for s in range(1 + cnfg.pcie_bifurcated) %}
+{% set sfx = '_1' if s == 1 else '' %}
     dcpl_static #(
         .N_STAGES_0(N_REG_STAT_S0),
         .N_STAGES_1(N_REG_STAT_S1)  
-    ) inst_cnvrt_static (
-        .aclk(xclk),
-        .aresetn(sresetn),
+    ) inst_cnvrt_static{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
 
-        .s_decouple(decouple),
+        .s_decouple(decouple{{ sfx }}),
 
-        .s_usr_irq(s_usr_irq),
-        .m_usr_irq(usr_irq[14:0]),
+        .s_usr_irq(s_usr_irq{{ sfx }}),
+        .m_usr_irq(usr_irq{{ sfx }}[14:0]),
         
-        .s_axi_main(axi_main_int),
-        .m_axi_main(m_axi_main),
-        .s_axis_dyn_out(axis_dyn_out_int[0+:N_SCHAN]),
-        .m_axis_dyn_out(m_axis_dyn_out),
-        .s_axis_dyn_in(s_axis_dyn_in),
-        .m_axis_dyn_in(axis_dyn_in_int[0+:N_SCHAN]),
-        .s_dma_rd_req(s_dma_rd_req),
-        .m_dma_rd_req(dma_rd_req_int[0+:N_SCHAN]),
-        .s_dma_wr_req(s_dma_wr_req),
-        .m_dma_wr_req(dma_wr_req_int[0+:N_SCHAN]),
+        .s_axi_main(axi_main_int{{ sfx }}),
+        .m_axi_main(m_axi_main{{ sfx }}),
+        .s_axis_dyn_out(axis_dyn_out_int{{ sfx }}[0+:N_SCHAN]),
+        .m_axis_dyn_out(m_axis_dyn_out{{ sfx }}),
+        .s_axis_dyn_in(s_axis_dyn_in{{ sfx }}),
+        .m_axis_dyn_in(axis_dyn_in_int{{ sfx }}[0+:N_SCHAN]),
+        .s_dma_rd_req(s_dma_rd_req{{ sfx }}),
+        .m_dma_rd_req(dma_rd_req_int{{ sfx }}[0+:N_SCHAN]),
+        .s_dma_wr_req(s_dma_wr_req{{ sfx }}),
+        .m_dma_wr_req(dma_wr_req_int{{ sfx }}[0+:N_SCHAN]),
 
-        .s_wback(s_wback),
-        .m_axis_wb(axis_dyn_in_int[N_SCHAN]),
-        .m_dma_wb_req(dma_wr_req_int[N_SCHAN])
+        .s_wback(s_wback{{ sfx }}),
+        .m_axis_wb(axis_dyn_in_int{{ sfx }}[N_SCHAN]),
+        .m_dma_wb_req(dma_wr_req_int{{ sfx }}[N_SCHAN])
     );
 
+{% endfor %}
     // ================-----------------------------------------------------------------
     // PR CTRL
     // ================-----------------------------------------------------------------
-    pr_ctrl_versal inst_pr_ctrl (    
-        .aclk(xclk),
-        .aresetn(sresetn),
+{% for s in range(1 + cnfg.pcie_bifurcated) %}
+{% set sfx = '_1' if s == 1 else '' %}
+    pr_ctrl_versal inst_pr_ctrl{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
         
         .eos_pmc(eos_pmc),
-        .eos_ctrl(eos_ctrl),
+        .eos_ctrl(eos_ctrl{{ sfx }}),
 
-        .s_pr_dma_rd_req(dma_rd_req_int[N_SCHAN]),
-        .s_qdma_h2c_sts(h2c_sts),
-        .m_qdma_h2c_pr_desc(qdma_dsc_pr),
+        .lock_req(pr_lock_req{{ sfx }}),
+        .lock_gnt(pr_lock_gnt{{ sfx }}),
 
-        .pr_cmd_sent(pr_cmd_sent),
-        .pr_cmd_done(pr_cmd_done)
+        .s_pr_dma_rd_req(dma_rd_req_int{{ sfx }}[N_SCHAN]),
+        .s_qdma_h2c_sts(h2c_sts{{ sfx }}),
+        .m_qdma_h2c_pr_desc(qdma_dsc_pr{{ sfx }}),
+
+        .pr_cmd_sent(pr_cmd_sent{{ sfx }}),
+        .pr_cmd_done(pr_cmd_done{{ sfx }})
     );
+
+{% endfor %}
+{% if cnfg.pcie_bifurcated %}
+    // Both QDMAs write to the same PMC keyhole: one partial PDI at a time
+    pr_arb_versal inst_pr_arb (
+        .aclk(xclk),
+        .aresetn(sresetn),
+        .aclk_1(xclk_1),
+        .req_0(pr_lock_req),
+        .gnt_0(pr_lock_gnt),
+        .req_1(pr_lock_req_1),
+        .gnt_1(pr_lock_gnt_1)
+    );
+{% else %}
+    // Single PR controller: always granted
+    assign pr_lock_gnt = pr_lock_req;
+{% endif %}
 
     // ================-----------------------------------------------------------------
     // DEBUG
     // ================-----------------------------------------------------------------
     // NOTE: On Versal devices, PR data goes fully through the NoC
     // As such, it's not possible to monitor the number of data beats in the pr_stats module
-    pr_stats inst_pr_stats (
-        .aclk(xclk),
-        .aresetn(sresetn),
-        .dma_rd_req(pr_cmd_sent),
-        .dma_rd_done(pr_cmd_done),
+{% for s in range(1 + cnfg.pcie_bifurcated) %}
+{% set sfx = '_1' if s == 1 else '' %}
+    pr_stats inst_pr_stats{{ sfx }} (
+        .aclk(xclk{{ sfx }}),
+        .aresetn(sresetn{{ sfx }}),
+        .dma_rd_req(pr_cmd_sent{{ sfx }}),
+        .dma_rd_done(pr_cmd_done{{ sfx }}),
         .axis_rd(0),
-        .dma_wr_req(dma_wr_req_int[N_SCHAN].valid && dma_wr_req_int[N_SCHAN].ready),
-        .dma_wr_done(dma_wr_req_int[N_SCHAN].rsp.done),
-        .axis_wr(axis_dyn_in_int[N_SCHAN].tvalid && axis_dyn_in_int[N_SCHAN].tready),
-        .hdma_stats(hdma_stats_stat)
+        .dma_wr_req(dma_wr_req_int{{ sfx }}[N_SCHAN].valid && dma_wr_req_int{{ sfx }}[N_SCHAN].ready),
+        .dma_wr_done(dma_wr_req_int{{ sfx }}[N_SCHAN].rsp.done),
+        .axis_wr(axis_dyn_in_int{{ sfx }}[N_SCHAN].tvalid && axis_dyn_in_int{{ sfx }}[N_SCHAN].tready),
+        .hdma_stats(hdma_stats_stat{{ sfx }})
     );
 
+{% endfor %}
 endmodule
