@@ -748,9 +748,15 @@ proc cr_bd_design_static { parentCell } {
     eval $cmd
   }
 
-  # PCIe bifurcation: register slice (axi_cnfg_1) and SmartConnects of the second QDMA; the second shell gets its own clock buffer (clk_out2, same frequency)
+  # PCIe bifurcation: register slices (axi_cnfg_1, axi_main_1) and SmartConnects of the second QDMA; the second shell gets its own clock buffer (clk_out2, same frequency)
   if {$cnfg(pcie_bifurcated) eq 1} {
     create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_reg_slice_2
+    create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_reg_slice_3
+    set_property -dict [list \
+      CONFIG.ADDR_WIDTH {64} \
+      CONFIG.DATA_WIDTH {512} \
+      CONFIG.PROTOCOL {AXI4} \
+    ] [get_bd_cells axi_reg_slice_3]
 
     set smartconnect_2 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_2 ]
     set_property CONFIG.NUM_SI {1} $smartconnect_2
@@ -891,7 +897,8 @@ proc cr_bd_design_static { parentCell } {
     connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_2/M_AXI] [get_bd_intf_pins smartconnect_2/S00_AXI]
     connect_bd_intf_net [get_bd_intf_ports axi_cnfg_1] [get_bd_intf_pins smartconnect_2/M00_AXI]
 
-    connect_bd_intf_net [get_bd_intf_pins smartconnect_3/S00_AXI] [get_bd_intf_pins axi_noc_0/M05_AXI]
+    connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M05_AXI] [get_bd_intf_pins axi_reg_slice_3/S_AXI]
+    connect_bd_intf_net [get_bd_intf_pins axi_reg_slice_3/M_AXI] [get_bd_intf_pins smartconnect_3/S00_AXI]
     connect_bd_intf_net [get_bd_intf_ports axi_main_1] [get_bd_intf_pins smartconnect_3/M00_AXI]
 
     connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M06_AXI] [get_bd_intf_ports axi_debug_hub_1]
@@ -998,6 +1005,7 @@ proc cr_bd_design_static { parentCell } {
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_ports xclk_1]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins axi_noc_0/aclk5]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins axi_reg_slice_2/aclk]
+    connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins axi_reg_slice_3/aclk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins smartconnect_2/aclk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins smartconnect_3/aclk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins versal_cips_0/dma0_intrfc_clk]
@@ -1038,6 +1046,7 @@ proc cr_bd_design_static { parentCell } {
       connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins smartconnect_2/aresetn]
       connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins smartconnect_3/aresetn]
       connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins axi_reg_slice_2/aresetn]
+      connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins axi_reg_slice_3/aresetn]
     }
   } elseif {$cnfg(pcie_gen) eq 4} {
     # System reset
