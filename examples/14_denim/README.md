@@ -1,4 +1,4 @@
-# Example 13: DENIM (Dynamic Endpoint Network Impairment Model)
+# Example 14: DENIM (Dynamic Endpoint Network Impairment Model)
 
 DENIM applies configurable impairments: ECN marking, drop, delay to RoCE v2
 traffic **before it reaches the RDMA stack**. It lets network
@@ -130,14 +130,14 @@ qpn 0, psn +10    : drop, once         # exactly one, the shorthand for shots 1
 ```bash
 module load vivado/2024.1
 mkdir build_hw && cd build_hw
-cmake ../examples/13_denim/hw -DFDEV_NAME=u55c
+cmake ../examples/14_denim/hw -DFDEV_NAME=u55c
 make project && make bitgen
 ```
 
 **Software**, on the FPGA node itself:
 
 ```bash
-cd examples/13_denim/sw
+cd examples/14_denim/sw
 mkdir build_$(hostname -s) && cd build_$(hostname -s)
 cmake .. && make -j
 ```

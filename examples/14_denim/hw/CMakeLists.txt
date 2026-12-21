@@ -24,20 +24,42 @@
 # SOFTWARE.
 ######################################################################################
 
-cmake_minimum_required(VERSION 3.5)
-project(example_13_denim_sw CXX)
+cmake_minimum_required(VERSION 3.16)
+set(CYT_DIR ${CMAKE_SOURCE_DIR}/../../../)
+set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CYT_DIR}/cmake)
+find_package(CoyoteHW REQUIRED)
 
-set(TARGET_DIR "${CMAKE_SOURCE_DIR}/src")
+project(example_14_denim)
+message("*** Coyote Example 14: DENIM (Network Impairment) [Hardware] ***")
 
-message("*** Coyote Example 13: DENIM [Software] ***")
-message("    Build this on the FPGA node itself, not on a build server.")
+set(BUILD_OPT 1)
 
-add_subdirectory(../../../sw ${CMAKE_BINARY_DIR}/coyote)
+# One vFPGA, holding the DENIM control registers and a full RDMA endpoint. The
+# impairment datapath is in the shell, not here, the endpoint wiring exists so
+# the evaluation node terminates RoCE v2 itself.
+set(N_REGIONS 1)
+set(EN_STRM 1)
+set(N_STRM_AXI 2)
+set(EN_MEM 0)
 
-add_executable(denim_ctl ${TARGET_DIR}/main.cpp ${TARGET_DIR}/denim_rules.cpp)
-target_include_directories(denim_ctl PRIVATE ${TARGET_DIR})
-target_compile_features(denim_ctl PRIVATE cxx_std_17)
-target_link_libraries(denim_ctl PUBLIC Coyote)
+set(EN_RDMA 1)
 
-find_package(Boost REQUIRED COMPONENTS program_options)
-target_link_libraries(denim_ctl PUBLIC Boost::program_options)
+# DENIM itself
+set(EN_DENIM 1)
+set(DENIM_VFPGA_ID 0)
+
+# DENIM is placed upstream of the  sniffer tap in the shell, so enabling both gives
+# captures of post-impairment traffic. However, using them also needs the capture and DMA pipeline from
+# example 11 in this vFPGA. This example is the control plane on its own.
+set(EN_SNIFFER 0)
+
+# Confirm that the selected options are allowed
+validation_checks_hw()
+
+# Load a user application in Configuration #0, Region #0
+load_apps (
+    VFPGA_C0_0 "src"
+)
+
+# Create the hardware project
+create_hw()
