@@ -38,7 +38,7 @@ module denim_chain #(
     parameter integer           DATA_BITS  = 512,
     parameter integer           FIFO_BEATS = 512,
     parameter integer           META_ENTRIES = 512,
-    parameter integer           PMTU_BYTES = 4096
+    parameter integer           MAX_FRAME_BYTES = 9600
 ) (
     /* Network stream, nclk domain */
     input  logic [DATA_BITS-1:0]    s_axis_tdata,
@@ -173,7 +173,7 @@ denim_ecn #(.DATA_BITS(DATA_BITS)) inst_ecn (
 // The tag ends here. Downstream is the IP handler, which knows nothing about DENIM and must see an ordinary AXI4-Stream.
 denim_delay #(
     .DATA_BITS(DATA_BITS), .FIFO_BEATS(FIFO_BEATS),
-    .META_ENTRIES(META_ENTRIES), .PMTU_BYTES(PMTU_BYTES)
+    .META_ENTRIES(META_ENTRIES), .MAX_FRAME_BYTES(MAX_FRAME_BYTES)
 ) inst_delay (
     .s_axis_tdata(ecn_tdata), .s_axis_tkeep(ecn_tkeep),
     .s_axis_tlast(ecn_tlast), .s_axis_tvalid(ecn_tvalid),

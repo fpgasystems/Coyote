@@ -39,7 +39,8 @@ module denim_delay #(
     parameter integer           FIFO_BEATS = 512,
     // Packets in flight, which is a separate bound from beats in flight.
     parameter integer           META_ENTRIES = 512,
-    parameter integer           PMTU_BYTES = 4096,
+    // Largest RX frame the MAC delivers (9600 B for the CMAC and the MRMAC).
+    parameter integer           MAX_FRAME_BYTES = 9600,
     parameter logic [31:0]      TIME_INIT  = 32'd0
 ) (
     /* Network stream in, carrying the filter's verdict tag */
@@ -76,8 +77,9 @@ localparam integer KEEP_BITS     = DATA_BITS/8;
 localparam integer WORD_BITS     = TAG_BITS + 1 + KEEP_BITS + DATA_BITS;
 
 // Packet length is unknown on the first beat, so admission reserves room for
-// the largest frame the build can produce. 
-localparam integer MAX_PKT_BEATS = (PMTU_BYTES + 128 + 63) / 64;
+// the largest frame the MAC can deliver, not just the RoCE PMTU: every RX
+// frame passes through here.
+localparam integer MAX_PKT_BEATS = (MAX_FRAME_BYTES + KEEP_BITS - 1) / KEEP_BITS;
 
 /**
  * Storage
