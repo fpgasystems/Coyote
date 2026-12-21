@@ -169,7 +169,7 @@ always_ff @(posedge aclk) begin
   end
 end
 
-// AXI CTRL  
+// AXI CTRL
 // Don't edit
 
 // I/O
@@ -189,9 +189,9 @@ always_ff @(posedge aclk) begin
       axi_awready <= 1'b0;
       axi_awaddr <= 0;
       aw_en <= 1'b1;
-    end 
+    end
   else
-    begin    
+    begin
       if (~axi_awready && axi_ctrl.awvalid && axi_ctrl.wvalid && aw_en)
         begin
           axi_awready <= 1'b1;
@@ -203,12 +203,12 @@ always_ff @(posedge aclk) begin
           aw_en <= 1'b1;
           axi_awready <= 1'b0;
         end
-      else           
+      else
         begin
           axi_awready <= 1'b0;
         end
-    end 
-end  
+    end
+end
 
 // arready and araddr
 always_ff @(posedge aclk) begin
@@ -216,9 +216,9 @@ always_ff @(posedge aclk) begin
     begin
       axi_arready <= 1'b0;
       axi_araddr  <= 0;
-    end 
+    end
   else
-    begin    
+    begin
       if (~axi_arready && axi_ctrl.arvalid)
         begin
           axi_arready <= 1'b1;
@@ -228,8 +228,8 @@ always_ff @(posedge aclk) begin
         begin
           axi_arready <= 1'b0;
         end
-    end 
-end    
+    end
+end
 
 // bvalid and bresp
 always_ff @(posedge aclk) begin
@@ -237,20 +237,20 @@ always_ff @(posedge aclk) begin
     begin
       axi_bvalid  <= 0;
       axi_bresp   <= 2'b0;
-    end 
+    end
   else
-    begin    
+    begin
       if (axi_awready && axi_ctrl.awvalid && ~axi_bvalid && axi_wready && axi_ctrl.wvalid)
         begin
           axi_bvalid <= 1'b1;
           axi_bresp  <= 2'b0;
-        end                   
+        end
       else
         begin
-          if (axi_ctrl.bready && axi_bvalid) 
+          if (axi_ctrl.bready && axi_bvalid)
             begin
-              axi_bvalid <= 1'b0; 
-            end  
+              axi_bvalid <= 1'b0;
+            end
         end
     end
 end
@@ -260,9 +260,9 @@ always_ff @(posedge aclk) begin
   if ( aresetn == 1'b0 )
     begin
       axi_wready <= 1'b0;
-    end 
+    end
   else
-    begin    
+    begin
       if (~axi_wready && axi_ctrl.wvalid && axi_ctrl.awvalid && aw_en )
         begin
           axi_wready <= 1'b1;
@@ -271,8 +271,8 @@ always_ff @(posedge aclk) begin
         begin
           axi_wready <= 1'b0;
         end
-    end 
-end  
+    end
+end
 
 // rvalid and rresp
 always_ff @(posedge aclk) begin
@@ -280,19 +280,19 @@ always_ff @(posedge aclk) begin
     begin
       axi_rvalid <= 0;
       axi_rresp  <= 0;
-    end 
+    end
   else
-    begin    
+    begin
       if (axi_arready && axi_ctrl.arvalid && ~axi_rvalid)
         begin
           axi_rvalid <= 1'b1;
           axi_rresp  <= 2'b0;
-        end   
+        end
       else if (axi_rvalid && axi_ctrl.rready)
         begin
           axi_rvalid <= 1'b0;
-        end                
+        end
     end
-end    
+end
 
 endmodule

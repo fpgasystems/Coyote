@@ -320,7 +320,7 @@ vio_ip inst_vio_ip (
  *
  * In-path impairment, placed ahead of the sniffer tap so that captures show
  * the traffic as the RDMA stack will see it, with effects already applied.
- * Useful for tracking that e.g. ECN marking was applied. 
+ * Useful for tracking that e.g. ECN marking was applied.
  */
 `ifdef EN_DENIM
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_slice_to_denim();

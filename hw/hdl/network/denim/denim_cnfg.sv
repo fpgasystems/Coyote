@@ -70,7 +70,7 @@ module denim_cnfg (
 );
 
 // Bump on any change to the register map. denim_ctl refuses to run on a mismatch.
-// {major[15:0], minor[15:0]} 
+// {major[15:0], minor[15:0]}
 localparam logic [31:0] DENIM_VERSION = 32'h0001_0003;
 
 localparam integer N_GLOBAL   = 8;

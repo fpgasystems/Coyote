@@ -36,7 +36,7 @@ set(BUILD_OPT 1)
 
 # One vFPGA, holding the DENIM control registers and a full RDMA endpoint. The
 # impairment datapath is in the shell, not here, the endpoint wiring exists so
-# the evaluation node terminates RoCE v2 itself. 
+# the evaluation node terminates RoCE v2 itself.
 set(N_REGIONS 1)
 set(EN_STRM 1)
 set(N_STRM_AXI 2)
@@ -48,7 +48,7 @@ set(EN_RDMA 1)
 set(EN_DENIM 1)
 set(DENIM_VFPGA_ID 0)
 
-# DENIM is placed upstream of the  sniffer tap in the shell, so enabling both gives 
+# DENIM is placed upstream of the  sniffer tap in the shell, so enabling both gives
 # captures of post-impairment traffic. However, using them also needs the capture and DMA pipeline from
 # example 11 in this vFPGA. This example is the control plane on its own.
 set(EN_SNIFFER 0)
