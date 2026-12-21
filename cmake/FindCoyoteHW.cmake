@@ -272,9 +272,9 @@ set(ROUTE_DIRECTIVE "" CACHE STRING "route_design directive")
 set(ROUTE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-route phys_opt_design directive")
 # place_design -subdirective list (Versal only, needs PLACE_DIRECTIVE), e.g. "GPlace.ForceSpreading.high;DPlace.ReducePinDensity.high"
 set(PLACE_SUBDIRECTIVE "" CACHE STRING "place_design subdirectives (Versal), separated by ';'")
-# 32-bit constant RANDOM_FREQ_VAR in lynx_pkg; apps may fold it into logic to perturb place-and-route
+# 32-bit constant RANDOM_VAR in lynx_pkg; apps may fold it into logic to perturb place-and-route
 # for timing-closure studies; 0 = no perturbation, unused by the shell
-set(RANDOM_FREQ_VAR 0 CACHE STRING "Design perturbation constant (0 to 4294967295)")
+set(RANDOM_VAR 0 CACHE STRING "Design perturbation constant (0 to 4294967295)")
 
 ##
 ## DESIGN CHECKPOINTS
@@ -1104,10 +1104,10 @@ macro(validation_checks_hw)
             message(WARNING "PMTU_BYTES is ignored in the app flow; the shell's values are used")
         endif()
 
-        set(RANDOM_FREQ_VAR_APP ${RANDOM_FREQ_VAR})
+        set(RANDOM_VAR_APP ${RANDOM_VAR})
         include("${SHELL_PATH}/export.cmake")
-        if(NOT RANDOM_FREQ_VAR STREQUAL RANDOM_FREQ_VAR_APP)
-            message(WARNING "RANDOM_FREQ_VAR=${RANDOM_FREQ_VAR_APP} is ignored in the app flow; the shell's value ${RANDOM_FREQ_VAR} is used")
+        if(NOT RANDOM_VAR STREQUAL RANDOM_VAR_APP)
+            message(WARNING "RANDOM_VAR=${RANDOM_VAR_APP} is ignored in the app flow; the shell's value ${RANDOM_VAR} is used")
         endif()
 
         if(EN_PR EQUAL 0)
@@ -1144,8 +1144,8 @@ macro(validation_checks_hw)
     list(JOIN PLACE_SUBDIRECTIVE " " PLACE_SUBDIRECTIVE_TCL)
 
     # Rendered as a 32-bit sized literal in lynx_pkg; larger values would be truncated
-    if(NOT RANDOM_FREQ_VAR MATCHES "^[0-9]+$" OR RANDOM_FREQ_VAR GREATER 4294967295)
-        message(FATAL_ERROR "RANDOM_FREQ_VAR=${RANDOM_FREQ_VAR} must be an integer between 0 and 4294967295.")
+    if(NOT RANDOM_VAR MATCHES "^[0-9]+$" OR RANDOM_VAR GREATER 4294967295)
+        message(FATAL_ERROR "RANDOM_VAR=${RANDOM_VAR} must be an integer between 0 and 4294967295.")
     endif()
 
     # PCIe bifurcation: shell 1's vFPGAs (base.tcl, read by link, flow_dyn and bitgen); without save_shell_config() as many as shell 0's, 0 without bifurcation

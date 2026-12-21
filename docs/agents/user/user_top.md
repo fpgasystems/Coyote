@@ -312,7 +312,7 @@ Deploy: program bitstream, `insmod coyote_driver.ko`, run (see [examples/README.
 | `DATA_DEST_BITS` (4) | width of `dest`/`vfid` fields |
 | `VADDR_BITS` (48) | `vaddr` width |
 | `EN_UCLK` (0), `UCLK_F` (250), `ACLK_F` (250) | user clock |
-| `RANDOM_FREQ_VAR` (0) | `lynxTypes::RANDOM_FREQ_VAR` (32 bit); fold it into app logic to perturb place-and-route in timing-closure studies (0 = no perturbation). App flow: the shell's value is used (warning if `-D` differs) |
+| `RANDOM_VAR` (0) | `lynxTypes::RANDOM_VAR` (32 bit); fold it into app logic to perturb place-and-route in timing-closure studies (0 = no perturbation). App flow: the shell's value is used (warning if `-D` differs) |
 | `EN_PR` (0), `N_CONFIG` (1), `FPLAN_PATH`, `EOS_TIME` | app reconfiguration |
 | `EN_SHELL_PBLOCK` (1) | shell floorplan/reconfigurability; must be 0 on Versal with `EN_PR=1` |
 | `PMTU_BYTES` (4096), `N_OUTSTANDING` (8) | request split size, outstanding reads (sizes the data FIFOs) |

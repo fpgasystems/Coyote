@@ -193,7 +193,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `BUILD_OPT` | 0 | 0/1 | PnR directives: `opt_design Explore`, `place_design Auto_1` (Versal >= 2024.2: `AggressiveExplore`), `phys_opt AggressiveExplore`, `route AggressiveExplore`, post-route phys_opt. Much longer | Per-step overrides: §4.4 |
 | `OPT_DIRECTIVE`, `PLACE_DIRECTIVE`, `PLACE_PHYS_OPT_DIRECTIVE`, `ROUTE_DIRECTIVE`, `ROUTE_PHYS_OPT_DIRECTIVE` | `""` (unset) | any Vivado directive name, passed through unchecked | `-directive <value>` for one P&R step, overriding `BUILD_OPT` for that step (§4.4) | |
 | `PLACE_SUBDIRECTIVE` | `""` (unset) | CMake list of `<Floorplan\|GPlace\|DPlace>.<name>[.<low\|med\|high>]` (`;`-separated), passed through unchecked | `place_design -directive $PLACE_DIRECTIVE -subdirective {<list>}`; rendered as a space-separated Tcl list in `cfg(place_subdirective)` (§4.4) | Versal only; requires `PLACE_DIRECTIVE` |
-| `RANDOM_FREQ_VAR` | 0 | integer 0..4294967295 | Rendered as `localparam logic [31:0] RANDOM_FREQ_VAR = 32'd<value>` in `lynx_pkg`. Unused by the shell; a user app may fold it into its logic to perturb place-and-route for timing-closure studies (one value per build). 0 = no perturbation | Exported: in the app flow the shell's value wins (warning if the app build's value differs) |
+| `RANDOM_VAR` | 0 | integer 0..4294967295 | Rendered as `localparam logic [31:0] RANDOM_VAR = 32'd<value>` in `lynx_pkg`. Unused by the shell; a user app may fold it into its logic to perturb place-and-route for timing-closure studies (one value per build). 0 = no perturbation | Exported: in the app flow the shell's value wins (warning if the app build's value differs) |
 | `STATIC_PATH` | `<CYT_DIR>/hw/checkpoints` | dir | Where `static_routed_locked_*.dcp` (shell flow) / `static_synthed_*` (Versal PR) live | |
 | `SHELL_PATH` | `"0"` | build dir of a finished shell | App flow input (`export.cmake`, `checkpoints/shell_routed_locked.dcp`) | App flow only |
 | `TLBS_S/A/BITS` | 10 / 4 / 12 | | Small-page TLB: 2^S sets, associativity, page order (4 KiB) | Driver asserts page_shift == `PAGE_SHIFT` |
@@ -234,9 +234,9 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1, vck5000: 4), not a user parameter.
-- `RANDOM_FREQ_VAR` not an integer in 0..4294967295 (all flows; checked after the app flow's `export.cmake` import).
+- `RANDOM_VAR` not an integer in 0..4294967295 (all flows; checked after the app flow's `export.cmake` import).
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
-- Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0); app flow: `RANDOM_FREQ_VAR` differs from the shell's (the shell's value is used).
+- Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0); app flow: `RANDOM_VAR` differs from the shell's (the shell's value is used).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
 
 ### 4.4 Implementation directives
@@ -389,7 +389,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 | `EN_RDMA`/`EN_TCP`, `QSFP` | `RDMA_FLOW`, `TCP_FLOW`, `QSFP` | `rdma_cnfg`/`tcp_cnfg` -> `en_rdma`, `en_tcp`, `qsfp` (IP/MAC come from driver module params) |
 
 - `N_STRM_AXI` and `N_CARD_AXI` are each 6-bit fields (`N_STRM_AXI_MASK` 0x1f8, `N_CARD_AXI_MASK` 0x7e00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
-- Not discoverable (compile-time only): `PMTU_BYTES`, `N_OUTSTANDING`, `STRIPE_FRAG_SIZE`, `RANDOM_FREQ_VAR`, clocks. Driver-side limits to keep in sync: `QDMA_N_ACTIVE_QUEUES >= 3*N_OUTSTANDING` and `MAX_N_REGIONS` in [coyote_defs.h](../../../driver/include/coyote_defs.h).
+- Not discoverable (compile-time only): `PMTU_BYTES`, `N_OUTSTANDING`, `STRIPE_FRAG_SIZE`, `RANDOM_VAR`, clocks. Driver-side limits to keep in sync: `QDMA_N_ACTIVE_QUEUES >= 3*N_OUTSTANDING` and `MAX_N_REGIONS` in [coyote_defs.h](../../../driver/include/coyote_defs.h).
 - Everything is visible through sysfs (`/sys/kernel/coyote_sysfs_0/cyt_attr_cnfg`); `dmesg` prints the parsed values and `probe returning 0` on success.
 - **Driver build** ([driver/Makefile](../../../driver/Makefile)): `make TARGET_PLATFORM=ultrascale_plus|versal` (default `ultrascale_plus`) -> `build/coyote_driver.ko`; selects `pci_xdma.o` + `-DPLATFORM_ULTRASCALE_PLUS` or `pci_qdma_core.o` + `pci_qdma_cpm4_ext.o` + `pci_qdma_cpm5_ext.o` + `-DPLATFORM_VERSAL`. Must be built on the target host (kernel headers via `KERNELDIR`). Insert: `insmod coyote_driver.ko [ip_addr=.. mac_addr=.. eost=<cycles> en_hmm=<bool>]` (`eost` default 1000000; `en_hmm` legacy/deprecated, see [driver/src/coyote_driver.c](../../../driver/src/coyote_driver.c)).
 - **Software build** ([sw/CMakeLists.txt](../../../sw/CMakeLists.txt)): shared library `libcoyote.so` (C++17, `-march=native`). Options: `EN_AVX` (default 1 -> `-DEN_AVX -mavx`, **compiles in** the AVX register path; at run time `cThread` still checks the HW's `en_avx` from the driver, so HW `EN_AVX=0` works with an `EN_AVX` library), `EN_ROCM`/`EN_CUDA` (GPU P2P, mutually exclusive; ROCm needs `CXX=hipcc`), requires Boost. Examples link it with `add_subdirectory(<root>/sw coyote)`, or `EN_SIM=ON` -> `add_subdirectory(<root>/sim/sw coyote)` for simulation ([../simulation.md](../simulation.md)). `find_package(CoyoteSW)` is deprecated. `VERBOSE_DEBUG_1..3` enable run-time prints.
