@@ -75,6 +75,8 @@ Coyote currently includes thirteen examples, covering the following concepts:
 
 **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
 
+**Example 14: DENIM network impairment [ADVANCED]:** Shows an in-path service that drops, delays or ECN-marks incoming RoCEv2 packets matching rules set from host software, for testing congestion control and loss recovery.
+
 Be sure to check out the accompanying README.md, in **Coyote/examples**, to get started with these examples and deploy them on your FPGA set-up.
 
 The above-mentioned examples include software examples in C++ as well as hardware examples in HLS and RTL. However, Coyote can also be used with Python via the pyCoyote library.

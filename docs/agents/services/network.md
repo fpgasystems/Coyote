@@ -13,6 +13,7 @@ RDMA is the RoCEv2 ("BALBOA") stack. TCP/IP (TOE) uses the generic vFPGA interfa
 | [hw/hdl/network/mrmac/](../../../hw/hdl/network/mrmac/), [cr_mrmac.tcl](../../../hw/bd/versal/cr_mrmac.tcl) | VCK5000: replaces `hw/hdl/network/cmac` (`cr_shell.tcl.in`); `mrmac_axis_wrapper.sv` is a `cmac_axis_wrapper` around `design_mrmac` (MRMAC, GTY quad and clocks), `network_ip_versal.sv` replaces IPs that don't exist on Versal |
 | [network_stack.sv](../../../hw/hdl/network/stack/network_stack.sv) | L2/L3 plumbing: sniffer, `ip_handler`, ARP, ICMP, `mac_ip_encode`, merge of TX streams, instantiates `roce_stack` / `tcp_stack`, stats counters, IP/MAC registers |
 | [network_packet_sniffer.sv](../../../hw/hdl/network/stack/network_packet_sniffer.sv) | `packet_filter` + `packet_sniffer` (RX/TX tap, header-only truncation) |
+| [denim/](../../../hw/hdl/network/denim/) | DENIM (`EN_DENIM`): in-path RX impairment, see [7.1](#71-denim) |
 | [network_ccross_early.sv](../../../hw/hdl/network/stack/network_ccross_early.sv), [common/network_ccross_late.sv](../../../hw/hdl/network/stack/common/network_ccross_late.sv) | CDC 322 MHz -> nclk (early) and nclk -> aclk (late, control/stats) |
 | [net_mem_intf.sv](../../../hw/hdl/network/stack/net_mem_intf.sv) | AXI datamover wrapper: stack mem cmds -> AXI4 to card memory (adds `ddr_offset_addr_*`) |
 | [roce_stack.sv](../../../hw/hdl/network/rdma/roce_stack.sv) | RoCE wrapper: `rdma_flow`, `rocev2_ip` (HLS), ICRC, ACK gap enforcer, retransmission mux |
@@ -48,11 +49,11 @@ QSFP -- GT/CMAC (322 MHz usr_clk = rclk) ---------------------------------------
 network_ccross_early (rclk -> nclk; only if EN_NCLK=1, else n_clk = rclk)  ---------- stack/network_top.sv
    v                                                          nclk domain
 network_stack
-   RX: axis_reg -> [packet_sniffer RX tap] -> ip_handler_ip (HLS) -+-> ARP -> arp_server_subnet_ip
-                                                                   +-> ICMP -> 512->64 -> icmp_server_ip -> 64->512
-                                                                   +-> UDP  -> sink (tready=1, dropped)
-                                                                   +-> TCP  -> tcp_stack (EN_TCP)  [toe_ip + hash_table_ip]
-                                                                   +-> RoCE -> roce_stack (EN_RDMA) [rocev2_ip]
+   RX: axis_reg -> [denim_top] -> [packet_sniffer RX tap] -> ip_handler_ip (HLS) -+-> ARP -> arp_server_subnet_ip
+                                                                                  +-> ICMP -> 512->64 -> icmp_server_ip -> 64->512
+                                                                                  +-> UDP  -> sink (tready=1, dropped)
+                                                                                  +-> TCP  -> tcp_stack (EN_TCP)  [toe_ip + hash_table_ip]
+                                                                                  +-> RoCE -> roce_stack (EN_RDMA) [rocev2_ip]
    TX: icmp / udp(unused) / tcp / roce -> axis_interconnect_512_4to1 -> mac_ip_encode_ip (ARP lookup, IP->Eth)
          -> axis_interconnect_512_2to1 (mac_merger: ARP replies + IP frames) -> [packet_sniffer TX tap] -> m_axis_net
    v
@@ -196,6 +197,7 @@ For `REMOTE_RDMA_READ` the SW swaps source/destination roles in `invoke`; only t
 | `rq_wr`, `sq_rd`, `cq_rd`, `axis_tcp_recv[N_TCP_AXI]` (TCP RX) | One `rq_wr` `{sid,len}` per received segment; `sq_rd` reads it (`dest` = stream), `cq_rd` if `last` | `tcp_rq_wr`, `tcp_sq_rd`, `tcp_cq_rd`, `axis_tcp_recv_int` | `dreq_mux_net_1_2`, `req_arb_2_1`, `axis_mux_user_tcp` (by `tid`) |
 | `sq_wr`, `cq_wr`, `axis_tcp_send[N_TCP_AXI]` (TCP TX) | `sq_wr` sends `len` bytes on `sid` from `axis_tcp_send[dest]`; `cq_wr` if `last` | `remote_sq_wr_tcp`, `tcp_sq_wr`, `tcp_cq_wr`, `axis_tcp_send_int` | `dreq_mux_net_1_2`, `remote_credits_wr_tcp`, `meta_arb_2_1` |
 | `axis_rx_sniffer`, `axis_tx_sniffer`, `filter_config` | Only on vFPGA `SNIFFER_VFPGA_ID` | `rx_sniffer`, `tx_sniffer`, `filter_config` | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) (`cnfg.sniffer_vfpga_id` block) |
+| `denim_cnfg`, `denim_stat` | Only on vFPGA `DENIM_VFPGA_ID`; 72 b `{addr, data}` rule writes in, register mirror out | `m_denim_cnfg`, `s_denim_stat` | same (`cnfg.denim_vfpga_id` block) |
 
 - `N_RDMA_AXI` = number of destination streams per vFPGA (indexed by `dest`; example 09 keeps `N_RDMA_AXI=1`; its 0/1 convention is on the *host* streams (`N_STRM_AXI=2`: index 0 = requester side, 1 = responder side, see its [vfpga_top.svh](../../../examples/09_perf_rdma/hw/src/vfpga_top.svh)). `N_RDMA_AXI>1` sets `MULT_RDMA_AXI`.
 - **ID encoding**: `req_t`/`ack_t` carry `vfid` (`DEST_BITS`=4 = CMake `DATA_DEST_BITS`), `pid` (`PID_BITS`=6, = ctid), `dest`, `strm`, `host`. QPN = `{vfid, pid}`. The HLS stack only sees QPN; vfid/pid are recovered from the same bits in the memory command / ACK metadata (`roce_stack.sv` unpack: `pid = [32+:PID_BITS]`, `vfid = [32+PID_BITS+:DEST_BITS]`). `ack_t.host` distinguishes host-initiated from vFPGA-initiated commands (for completion routing).
@@ -251,6 +253,7 @@ Within one vFPGA, its TCP and RDMA requests share the split muxes, so a full TCP
 - `EN_NCLK=1` (default): `CROSS_EARLY=1`, stack and HLS cores run at `nclk` (`axis_data_fifo_net_ccross_early_512` async FIFOs, depth 512). `EN_NCLK=0`: the stack runs directly at 322 MHz (`n_clk = r_clk`); HLS cores were synthesized for 4 ns, so 322 MHz timing is likely not met.
 - Late crossing nclk -> aclk is always instantiated (`CROSS_LATE=1`): control and data of RDMA/TCP (`rdma_ccross_net_late`, `tcp_ccross_late_net`, `network_ccross_late`) via `axis_clock_converter_*`/async `axis_data_fifo_*_ccross_*`; `ENABLED=0` would just wire through. Stats/IP/MAC/ARP also cross here.
 - **The sniffer streams and `s_filter_config` are NOT crossed and not decoupled**: they leave `network_stack` at `n_clk` and are wired straight into the user wrapper ([dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt), `cnfg.sniffer_vfpga_id` block): no nclk->aclk CDC, no aclk->uclk CDC, no PR decoupler. It works by default only because `NCLK_F == ACLK_F == 250` come from the same phase-aligned MMCM; changing `NCLK_F`/`UCLK_F` or reconfiguring the sniffer vFPGA needs extra logic.
+- DENIM's `denim_cnfg`/`denim_stat` are crossed aclk <-> nclk (`meta_ccross` in `network_top`), but likewise have no aclk -> uclk CDC and no PR decoupler.
 - Pipeline/slice depths (CMake `NR_*`): `NR_N_S0` (6, aclk-side slices in network_top), `NR_N_S1` (4, early CDC), `NR_N_S2` (5, CMAC side), `NR_DN_S0/S1` (3/3, dynamic layer), `NR_NST` (4, stats). Increase if timing fails on SLR crossings.
 - vFPGA side: `rdma_ccross_ul` / `tcp_ccross_ul` (TCP data streams; the TCP descriptors use `meta_ccross`) cross aclk -> uclk only if `EN_UCLK`; decouplers (`meta_decoupler`, `axis_decoupler`) sit at the PR boundary on all RDMA/TCP interfaces, including the completion path (`rdma_meta_rx_arbiter` -> `rdma_cq_s1..s3` -> decoupler) ([dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt)).
 
@@ -260,6 +263,11 @@ Within one vFPGA, its TCP and RDMA requests share the split muxes, so a full TCP
 - Filter bits (`local_filter_config`, bit set = ignore): 8 IPv4, 9 IPv6, 16 ARP, 18 ICMPv4, 20 ICMPv6, 22 UDPv4, 23 UDPv4 payload (keep 42 B header), 24 UDPv6, 25 UDPv6 payload (62 B), 26 TCPv4, 27 TCPv4 payload (54 B, options dropped), 30 RoCEv4, 31 RoCEv4 payload (54 B BTH; +RETH 16 B for WRITE/READ-request opcodes -> 70 B, +AETH 4 B -> 58 B). Protocol detect assumes a 20 B IPv4 header (no options).
 - vFPGA ([vfpga_top.svh](../../../examples/11_packet_sniffer/hw/src/vfpga_top.svh), [packet_scheduler.sv](../../../examples/11_packet_sniffer/hw/src/hdl/packet_scheduler.sv)): merges RX/TX preserving packet order, writes 32 KiB chunks (`SIZE_PER_REQ`) as `LOCAL_WRITE` to **card memory** (`STRM_CARD`) at the host-buffer vaddr; SW afterwards `LOCAL_SYNC`s to host. CSRs ([packet_sniffer_slv.sv](../../../examples/11_packet_sniffer/hw/src/hdl/packet_sniffer_slv.sv), SW enum `SnifferCSRs` in [main.cpp](../../../examples/11_packet_sniffer/sw/src/main.cpp)): 0 `CTRL_0` start/stop, 1 `CTRL_1` host-mem info ready, 2 `CTRL_FILTER`, 3 `SNIFFER_STATE` (0 idle, 1 sniffing, 3 finishing), 4 size, 5 timer, 6 `HOST_VADDR`, 7 `HOST_LEN`, 8 `SNIFFER_CTID`, 9 `HOST_DEST`. Flow: `getMem(HPF)` -> `LOCAL_OFFLOAD` -> set CSRs -> `CTRL_FILTER`, `CTRL_0=1` -> ... -> `CTRL_0=0` -> wait idle -> `LOCAL_SYNC` -> convert to pcap ([conversion.cpp](../../../examples/11_packet_sniffer/sw/src/conversion.cpp)).
 - Known limits: timestamp insertion is a commented-out stub; sniffer tready in the vFPGA must stay 1 (overflow silently loses data; `sniffer_size` vs `wrote_len` mismatch indicates insufficient memory bandwidth).
+
+### 7.1 DENIM
+- Enable: `EN_DENIM=1`, `DENIM_VFPGA_ID=<i>` (only that vFPGA gets the control ports). Example 14 builds with `EN_RDMA=1`, `N_REGIONS=1`.
+- RTL: `denim_top` sits on the RX stream between the first `axis_reg` and the sniffer tap, so it sees every received frame. `denim_chain` = `denim_filter` (first matching rule of 8 tags the frame) -> `denim_drop` -> `denim_ecn` (sets CE, patches the IPv4 checksum) -> `denim_delay` (in-order FIFO with a release time per frame). Rules live in `denim_cnfg`; the register map version is `DENIM_VERSION`, checked by `denim_ctl`.
+- Known limits: the delay FIFO is in order, so a delayed frame holds back all later frames (including ARP/TCP); when it cannot reserve room for a 9600 B frame, new frames are dropped and counted as overflow. ECN marks Not-ECT frames as well. Relative PSN ranges do not handle 24-bit wraparound.
 
 ## 8. Config knobs
 
@@ -271,6 +279,7 @@ Set before `find_package(CoyoteHW)`/`validation_checks_hw()` in the example `CMa
 | `EN_TCP` | 0 | Build `toe`+`hash_table`, TCP ports |
 | `TCP_RX_QUEUE_BYTES` | 262080 | Per-vFPGA TCP RX queue and initial TOE RX credit (multiple of 64, <= 4095 x 64); sets the TOE's `TCP_STACK_RX_QUEUE_SIZE`; caps one vFPGA's RX at this size per RTT |
 | `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | Sniffer RTL and ports on one vFPGA |
+| `EN_DENIM`, `DENIM_VFPGA_ID` | 0, 0 | DENIM RTL in `network_stack` and its control ports on one vFPGA |
 | `EN_NET_0` / `EN_NET_1` | 1 / 0 | QSFP port (GT quad) for the single CMAC; both set = fatal error. Reported to SW via `rdma_cnfg[1]`/`tcp_cnfg[1]` -> `qsfp` |
 | `N_RDMA_AXI`, `N_TCP_AXI` | 1, 1 | Network data streams per vFPGA |
 | `PMTU_BYTES` | 4096 | RoCE MTU / packetisation (also host/card packetisation) |
