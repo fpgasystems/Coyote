@@ -254,7 +254,7 @@ Card-memory layout: set per board in [FindCoyoteHW.cmake](../../../cmake/FindCoy
 | `n_small_chunks` / `n_large_chunks` | 1 Mi x 4 KiB = 4 GiB each | 64 Ki x 4 KiB = 256 MiB each per block | 512 Ki x 4 KiB = 2 GiB each |
 | `card_reg_offs` / `card_huge_offs` | 0 / 4 GiB | 0 / 256 MiB (within each 512 MiB block) | 0 / 2 GiB |
 
-V80 with `EN_TCP`: the TCP buffers start at `MEM_OFFSET` (`TCP_MEM_OFFS` in [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)), so the first block is not handed out, as on the VCK5000 (5.5): HBM (`HBM_IMPL=unified`) has 63 blocks from `MEM_OFFSET` + 512 MiB, DDR one 2 GiB block (`MEM_BLOCK_BITS=31`) from `MEM_OFFSET` + 2 GiB. `HBM_IMPL=block` keeps 64 blocks from `MEM_OFFSET`, since the driver derives the HBM port of a card stream from `N_MEM_BLOCKS` (5.2); networking with `HBM_IMPL=block` does not work anyway (NET-23).
+V80 with `EN_TCP`: the TCP buffers start at `MEM_OFFSET` (`TCP_MEM_OFFS` in [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)), so the first block is not handed out, as on the VCK5000 (5.5): HBM (`HBM_IMPL=unified`) has 63 blocks from `MEM_OFFSET` + 512 MiB, DDR one 2 GiB block (`MEM_BLOCK_BITS=31`) from `MEM_OFFSET` + 2 GiB. `HBM_IMPL=block` keeps 64 blocks from `MEM_OFFSET`, since the driver derives the HBM port of a card stream from `N_MEM_BLOCKS` (5.2); networking with card streams and `HBM_IMPL=block` is rejected anyway (NET-23).
 
 On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the memory size (u55c: 16 GiB HBM, of which 8 GiB are handed out; u280 HBM: MEM-07).
 `PCIE_BIFURCATED=1`: per-shell layout in 5.7.
