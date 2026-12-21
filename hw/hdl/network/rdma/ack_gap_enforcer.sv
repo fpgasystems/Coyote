@@ -37,9 +37,9 @@ module ack_gap_enforcer(
     AXI4S.m output_stream
 );
 
-    // Required variable 
+    // Required variable
     logic is_ack;
-    logic [7:0] gap_counter;
+    logic [31:0] gap_counter;
 
     // Check if the incoming packet is actually an ACK
     assign is_ack = input_stream.tvalid && (input_stream.tdata[15:0] == 16'h0245) && (input_stream.tdata[231:224] == 8'h11) && input_stream.tready;
@@ -47,31 +47,31 @@ module ack_gap_enforcer(
     // Synchronous block for the gap counter
     always_ff @(posedge nclk) begin
         if(!nresetn) begin
-            gap_counter <= 8'h0;
+            gap_counter <= 32'h0;
         end else begin
             if(is_ack) begin
                 // In case we witness an ACK, reset gap counter
                 // Smaller gap on 200G DCMAC, compared to 100G CMAC
                 `ifdef NET_DCMAC
-                    gap_counter <= 8'h10; 
+                    gap_counter <= 8'h10;
                 `else
-                    gap_counter <= 8'h55; // 85 clock cycle gap
-                `endif  
+                    gap_counter <= RANDOM_VAR;
+                `endif
             end else begin
-                // As long as the gap is present, decrement the counter 
-                if(gap_counter > 8'h0) begin
-                    gap_counter <= gap_counter - 8'h1;
+                // As long as the gap is present, decrement the counter
+                if(gap_counter > 32'h0) begin
+                    gap_counter <= gap_counter - 32'h1;
                 end
             end
         end
     end
-    
+
     // Connect incoming and outgoing AXI-streams, tready and tvalid is where the gap is enforced
-    assign output_stream.tvalid = (gap_counter == 8'h0) ? input_stream.tvalid : 1'b0; // If gap is over, connect to input valid 
+    assign output_stream.tvalid = (gap_counter == 32'h0) ? input_stream.tvalid : 1'b0; // If gap is over, connect to input valid
     assign output_stream.tlast = input_stream.tlast;
     assign output_stream.tdata = input_stream.tdata;
     assign output_stream.tkeep = input_stream.tkeep;
-    assign input_stream.tready = (gap_counter == 8'h0) ? output_stream.tready : 1'b0; // If gap is over, connect to output ready 
+    assign input_stream.tready = (gap_counter == 32'h0) ? output_stream.tready : 1'b0; // If gap is over, connect to output ready
     
 endmodule
 

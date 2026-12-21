@@ -232,6 +232,14 @@ set(SHELL_PROBE 1044942 CACHE STRING "Shell probe ID")
 # Number of cores to use for synthesis and implementation
 set(COMP_CORES 8 CACHE STRING "Number of compilation cores")
 
+##
+## RANDOM SEED
+##
+# 64-bit perturbation constant injected into the design to change the synthesis/P&R seed
+# without altering the ML directives or Vivado random seed setting.
+# Set to a different decimal value for each run to study timing-closure variance.
+set(RANDOM_VAR "1" CACHE STRING "64-bit perturbation variable (decimal)")
+
 # Run implementation with optimization, can help close timing but significantly longer compilation time
 set(BUILD_OPT 0 CACHE STRING "Build optimizations (significantly longer compilation times)")
 
