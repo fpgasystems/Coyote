@@ -254,7 +254,7 @@ Every P&R script ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in), [f
 - Congested designs (e.g. many HBM channels): e.g. US+ `-DBUILD_OPT=1 -DPLACE_DIRECTIVE=SSI_SpreadLogic_high -DROUTE_DIRECTIVE=AlternateCLBRouting`.
 - One `-directive` per variable. Versal `place_design` has no spreading directive; spreading is a placer subdirective, set with `PLACE_SUBDIRECTIVE` (a CMake list, so quote it on the command line). Spreading place step for congested V80 designs (many HBM NMUs): `-DBUILD_OPT=1 -DPLACE_DIRECTIVE=AggressiveExplore -DPLACE_SUBDIRECTIVE="Floorplan.ExtraTimingUpdate;GPlace.ForceSpreading.high;GPlace.ExtraTimingUpdate;DPlace.ReducePinDensity.high;DPlace.ExtraTimingOpt.high;DPlace.ExtraTimingUpdate"`.
 - `-subdirective` is Versal-only (US+ parts fail with `Vivado_Tcl 4-2310`). Vivado accepts it without `-directive`; CMake still requires `PLACE_DIRECTIVE` (`Default` = the plain placer) so each script needs one extra branch only. `flow_dyn_ultrascale_plus` has no subdirective branch.
-- Vivado-version workarounds ([known_issues.md](../known_issues.md)): a set `OPT_DIRECTIVE` replaces the split `opt_design` of BLD-14; a set `PLACE_DIRECTIVE` keeps the `-psip_options` of BLD-13 but has no `Explore` retry.
+- Vivado-version workarounds ([known_issues.md](../known_issues.md)): a set `OPT_DIRECTIVE` replaces the `opt_design` workaround of BLD-14/BLD-15; a set `PLACE_DIRECTIVE` keeps the `-psip_options` of BLD-13 but has no `Explore` retry.
 - App flow: `export.cmake` sets a directive from the shell only if the app build left it empty, so `-D<STEP>_DIRECTIVE=...` (and `-DPLACE_SUBDIRECTIVE=...`) on the app build wins (unlike other exported parameters); an app build cannot clear a directive the shell set.
 
 ## 5. Code generation (templates)
@@ -371,7 +371,7 @@ Cross-layer summary: [coyote_top.md](../coyote_top.md#ultrascale-vs-versal-summa
 | User synthesis | in-context | out-of-context (`-mode out_of_context`), resource numbers only valid after PnR |
 | `BUILD_OPT` place directive | `Auto_1` | `Auto_1` (< 2024.2) / `AggressiveExplore` (>= 2024.2), retried with `Explore` if it fails (2025.1 internal placer error `Place 30-8497`) |
 | Placer physical synthesis (PSIP) | Vivado default | Vivado default; on 2025.1 all `-psip_options` except `control_set_opt` ([BLD-13](../known_issues.md)) |
-| `opt_design` | default / `Explore` (`BUILD_OPT`); on 2025.2 two calls, `-retarget -propconst -sweep` then `-bufg_opt -shift_register_opt` ([BLD-14](../known_issues.md)) | default / `Explore` (`BUILD_OPT`) |
+| `opt_design` | default / `Explore` (`BUILD_OPT`); on 2025.2 `pnr_shell` makes two calls, `-retarget -propconst -sweep` then `-bufg_opt -shift_register_opt` ([BLD-14](../known_issues.md)), the vFPGA flows one call without `-bufg_opt` ([BLD-15](../known_issues.md)) | default / `Explore` (`BUILD_OPT`) |
 | App flow (`BUILD_APP`) | Supported | Not validated (TODO in `gen_targets`); `flow_app.tcl` is arch-agnostic and `flow_dyn_versal` does write `shell_routed_locked.dcp`, but it has not been tested |
 
 ## 10. How build parameters reach driver & software

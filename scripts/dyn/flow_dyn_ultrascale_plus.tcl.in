@@ -116,12 +116,12 @@ write_checkpoint -force "$dcp_dir/config_0/shell_linked_c0.dcp"
 
 # Compilation
 # The BUFG optimisation of Vivado 2025.2 can crash when it follows sweep in the same opt_design call (see docs/agents/known_issues.md, BLD-14)
-# Hence, unless OPT_DIRECTIVE is set, opt_design is split into two calls, which run the same phases as the Explore directive
+# A second opt_design call cannot be used instead: it disconnects the debug bridge clock of a vFPGA without debug cores (BLD-15)
+# Hence, unless OPT_DIRECTIVE is set, opt_design runs once on 2025.2, with the phases of the Explore directive except the BUFG optimisation
 if {$cfg(opt_directive) ne ""} {
     opt_design -directive $cfg(opt_directive)
 } elseif {[string match "2025.2*" [version -short]]} {
-    opt_design -retarget -propconst -sweep
-    opt_design -bufg_opt -shift_register_opt
+    opt_design -retarget -propconst -sweep -shift_register_opt
 } elseif {$cfg(build_opt) eq 1} {
     opt_design -directive Explore
 } else {
@@ -212,12 +212,11 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     eval $cmd
     write_checkpoint -force "$dcp_dir/config_$i/shell_linked_c$i.dcp"
 
-    # Compilation; unless OPT_DIRECTIVE is set, opt_design is split on Vivado 2025.2 (BLD-14, see config 0 above)
+    # Compilation; unless OPT_DIRECTIVE is set, opt_design runs without the BUFG optimisation on Vivado 2025.2 (BLD-14, BLD-15, see config 0 above)
     if {$cfg(opt_directive) ne ""} {
         opt_design -directive $cfg(opt_directive)
     } elseif {[string match "2025.2*" [version -short]]} {
-        opt_design -retarget -propconst -sweep
-        opt_design -bufg_opt -shift_register_opt
+        opt_design -retarget -propconst -sweep -shift_register_opt
     } elseif {$cfg(build_opt) eq 1} {
         opt_design -directive Explore
     } else {
