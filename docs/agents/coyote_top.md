@@ -2,14 +2,14 @@
 
 **Purpose:** Orientation map for coding agents working on Coyote (open-source FPGA shell, "OS for FPGAs"). Read this first, then follow links to the layer docs. Code is the source of truth; the published papers/thesis (external, not in this repo) may be stale.
 
-**Supported devices:** AMD Alveo U55C, U280, U250, U200 (UltraScale+, `FPGA_ARCH=ultrascale_plus`) and V80 (Versal, `FPGA_ARCH=versal`). Deprecated/ignore: U50, VCU118, Enzian and everything under [scripts/LEGACY](../../scripts/LEGACY/), [driver/LEGACY](../../driver/LEGACY/), [hw/hdl/LEGACY](../../hw/hdl/LEGACY/), [hw/constraints/LEGACY](../../hw/constraints/LEGACY/).
+**Supported devices:** AMD Alveo U55C, U280, U250, U200 (UltraScale+, `FPGA_ARCH=ultrascale_plus`) and V80, VCK5000 (Versal, `FPGA_ARCH=versal`). Deprecated/ignore: U50, VCU118, Enzian and everything under [scripts/LEGACY](../../scripts/LEGACY/), [driver/LEGACY](../../driver/LEGACY/), [hw/hdl/LEGACY](../../hw/hdl/LEGACY/), [hw/constraints/LEGACY](../../hw/constraints/LEGACY/).
 
 ## What Coyote is / problem it solves
 - Data-center FPGAs are usually used as raw devices: each project re-implements host communication, memory controllers, networking and isolation, and that infrastructure is rarely reusable (Coyote v2 paper, §1).
 - Coyote provides OS-like abstractions on the FPGA, packaged as a reusable **shell**:
   - **Processes/threads →** vFPGAs (spatially partitioned app regions, optionally reconfigurable) + software `cThread`s (up to `N_CTID_MAX=64` SW threads per vFPGA, distinguished in HW by `ctid`).
   - **Virtual memory →** per-vFPGA MMU/TLBs, shared virtual address space with the host process (host memory, FPGA card memory, GPU memory via dmabuf); TLB misses are served by the driver.
-  - **Services →** host DMA, card memory (HBM/DDR, striping), 100G RoCEv2 RDMA, TCP/IP (RX DDR bypass only, UltraScale+ only), packet sniffer (requires `EN_RDMA`).
+  - **Services →** host DMA, card memory (HBM/DDR, striping), 100G RoCEv2 RDMA, TCP/IP (RX DDR bypass only; not on the V80), packet sniffer (requires `EN_RDMA`).
   - **Execution environment / ABI →** one *unified user logic interface* per vFPGA (AXI4-Lite CSRs, send/completion queues, AXI4-Stream data to host/card/network, interrupts).
   - **Reconfiguration →** run-time shell reconfiguration (swap services + apps) and app reconfiguration of single vFPGAs, without taking the device offline.
 - v2 vs v1 (OSDI'20 / thesis): services moved from the static layer into the reconfigurable shell (three layers), unified interface with multiple parallel streams, multithreading, FPGA-initiated DMA, generic interrupts, QDMA/Versal support, GPU P2P.
@@ -64,20 +64,20 @@ FPGA
 ## UltraScale+ vs Versal (summary)
 Single cross-layer summary; layer docs link here and only add layer-specific details.
 
-| Aspect | UltraScale+ (u55c/u280/u250/u200) | Versal (v80) |
+| Aspect | UltraScale+ (u55c/u280/u250/u200) | Versal (v80, vck5000) |
 |---|---|---|
-| Boards | u55c, u280, u250, u200 (`FPGA_ARCH=ultrascale_plus`) | v80 (`FPGA_ARCH=versal`) |
-| Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv` |
+| Boards | u55c, u280, u250, u200 (`FPGA_ARCH=ultrascale_plus`) | v80, vck5000 (`FPGA_ARCH=versal`) |
+| Host DMA | XDMA Gen3x16, descriptor bypass per channel | CPM QDMA Gen4x16 or Gen5x8 (`PCIE_GEN`), `qdma_*_wrapper.sv`; VCK5000: CPM4 QDMA Gen4x8 (`cpm4_qdma_shim.v`, [host_dma.md](static/host_dma.md#cpm4-vck5000)) |
 | Interconnect | AXI interconnect (`cr_ctrl.tcl`), `axi_crossbar` per region | NoC, apertures `0x201_0000_0000` (static cnfg) / `0x208_0000_0000` (shell); SmartConnect (`cr_ctrl.tcl`, `cr_xbar.tcl` per region) |
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
-| Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only) |
-| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | **Not supported**: CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set |
-| Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400 |
-| Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`) |
-| Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma.c`) |
-| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static) |
+| Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only); VCK5000: four DDR4 controllers, one block each ([memory.md](services/memory.md)) |
+| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | V80: **not supported** (CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set); VCK5000: MRMAC 100G on QSFP port 0 ([network.md](services/network.md#ultrascale-vs-versal)) |
+| Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400; VCK5000: static on the 250 MHz user clock of the CPM4 |
+| Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`); VCK5000: none, static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`, `PCIE_GEN=4`) |
+| Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma_core.c`; queue setup in `pci_qdma_cpm5_ext.c` or `pci_qdma_cpm4_ext.c`, selected at probe) |
+| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); VCK5000: 2022.2 to 2026.1 (static flow) |
 
 Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ultrascale_plus,versal}/`, `{% if cnfg.fpga_arch == ... %}` blocks in common templates, and `#ifdef PLATFORM_*` in the driver.
 
@@ -108,9 +108,9 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [06_gpu_p2p](../../examples/06_gpu_p2p/) | FPGA↔GPU DMA bypassing CPU | sw only; reuses 01 bitstream; dmabuf, `EN_ROCM`/`EN_CUDA` |
 | [07_perf_fpga](../../examples/07_perf_fpga/) | FPGA-initiated DMA | user logic drives `sq_*`, consumes `cq_*` |
 | [08_multithreading](../../examples/08_multithreading/) | Many SW threads share one vFPGA | `ctid`, pipelined AES |
-| [09_perf_rdma](../../examples/09_perf_rdma/) | 100G RoCEv2 (US+ only) | `EN_RDMA`, `cThread::initRDMA` (out-of-band TCP QP exchange), `invoke(REMOTE_RDMA_*)` |
+| [09_perf_rdma](../../examples/09_perf_rdma/) | 100G RoCEv2 (US+, VCK5000) | `EN_RDMA`, `cThread::initRDMA` (out-of-band TCP QP exchange), `invoke(REMOTE_RDMA_*)` |
 | [10_app_reconfiguration](../../examples/10_app_reconfiguration/) | App reconfiguration + background service | `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `cService`, `cFunc`, `cConn` |
-| [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+ only) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
+| [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+, VCK5000) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).

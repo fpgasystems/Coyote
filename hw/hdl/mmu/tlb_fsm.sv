@@ -682,6 +682,7 @@ always_comb begin: DP
 	m_pfault.data.vaddr = pf_miss_C.vaddr;
 	m_pfault.data.pid = pf_miss_C.pid;
     m_pfault.data.strm = pf_miss_C.strm;
+    m_pfault.data.dest = pf_miss_C.dest;
     
     s_invldt.ready = 1'b0;
     
@@ -951,6 +952,7 @@ always_comb begin: DP
                 pf_miss_N.len = len_C;
                 pf_miss_N.pid = pid_C;
                 pf_miss_N.strm = strm_C;
+                pf_miss_N.dest = dest_C;
                 cch_cnt_N = 0;
             end
         end

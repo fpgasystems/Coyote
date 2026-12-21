@@ -107,7 +107,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 
 | Name | Default | Allowed / notes | Effect | Device constraints |
 |---|---|---|---|---|
-| `FDEV_NAME` | `"0"` | `u55c`, `u250`, `u280`, `u200`, `v80` | Selects part, arch, memory, constraints dir `hw/constraints/<dev>/`, checkpoint name | `"0"` fatals ("Target device not supported") in shell/static flows. Unused in app flow (from export.cmake) |
+| `FDEV_NAME` | `"0"` | `u55c`, `u250`, `u280`, `u200`, `v80`, `vck5000` | Selects part, arch, memory, constraints dir `hw/constraints/<dev>/`, checkpoint name | `"0"` fatals ("Target device not supported") in shell/static flows. Unused in app flow (from export.cmake) |
 | `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` | 0 / 1 / 0 | exactly one = 1 | Flow selection (§3) | `BUILD_STATIC` + `EN_PR` requires `EN_SHELL_PBLOCK=0` (fatal otherwise) |
 | `N_REGIONS` | 1 | 1..15 (fatal if >15; driver `MAX_N_REGIONS`=16) | Number of vFPGAs; `MULT_REGIONS` derived | |
 | `N_CONFIG` | 1 | >=1; >1 requires `EN_PR=1` (fatal) | PR configurations per vFPGA; `load_apps` needs `N_REGIONS*N_CONFIG` entries | |
@@ -131,15 +131,15 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
-| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not Versal (fatal) |
+| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not V80 (fatal) |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
-| `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | Not Versal |
+| `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | Not V80 (fatal) |
 | `N_TCP_AXI` | 1 | >=1 | TCP streams/vFPGA | |
 | `TCP_RX_QUEUE_BYTES` | 262080 | multiple of 64, 64..262080 | Per-vFPGA TCP RX queue and initial TOE RX credit; one vFPGA's RX is at most this per RTT ([network.md](../services/network.md#51-tcpip-toe-on-the-generic-interfaces)) | |
-| `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | 0/1, vFPGA id | Packet sniffer; turns on `EN_NET`. Needs `EN_RDMA` or `EN_TCP` too (example 11 sets `EN_RDMA=1`): the network HLS subdirs are gated on `EN_TCP OR EN_RDMA`, so a sniffer-only build has no `services` target and `make project` fails at `make services` | Not Versal |
+| `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | 0/1, vFPGA id | Packet sniffer; turns on `EN_NET`. Needs `EN_RDMA` or `EN_TCP` too (example 11 sets `EN_RDMA=1`): the network HLS subdirs are gated on `EN_TCP OR EN_RDMA`, so a sniffer-only build has no `services` target and `make project` fails at `make services` | Not V80 (fatal) |
 | `EN_XTERM` | 1 | 0/1 | Colored (`tput`) Tcl console output via `color` proc in `base.tcl`; set 0 for plain logs | |
-| `EN_NET_0` / `EN_NET_1` | 1 / 0 | exactly one (both = fatal) | QSFP port (`QSFP` = 0/1) | U55C/U280/U250/U200 |
-| `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC; fatal on Versal | |
+| `EN_NET_0` / `EN_NET_1` | 1 / 0 | exactly one (both = fatal) | QSFP port (`QSFP` = 0/1) | U55C/U280/U250/U200; VCK5000: `EN_NET_0` only (fatal) |
+| `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC (VCK5000: MRMAC); fatal on the V80 | |
 | `PMTU_BYTES` | 4096 | power of 2 up to 32768 effective (FIFO sizing in `common_infrastructure.tcl`) | Max packet size; splits transfers; sizes data FIFOs (`axis_data_fifo_512` depth = `N_OUTSTANDING*pmtu/64`); also HLS RoCE config | |
 | `N_OUTSTANDING` | 8 | | Outstanding transactions; scales FIFO depths | Versal/QDMA: driver `QDMA_N_ACTIVE_QUEUES` (64) must be >= `3*N_OUTSTANDING`, else rebuild driver |
 | `ACLK_F` | 250 | MHz | Shell/system clock; `ACLK_P=1000/ACLK_F` | |
@@ -187,11 +187,11 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
-- Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking) on the V80; VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
-- DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1), not a user parameter.
+- DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1, vck5000: 4), not a user parameter.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
@@ -264,7 +264,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 |---|---|---|
 | `base.tcl` | all | dirs (`build/{checkpoints,reports,logs,bitstreams,iprepo}`), `cfg()`; `color` helper; warns if `iprepo` missing |
 | `cr_static.tcl` | `project` (static) | project `<prj>_static`; `write_hdl 0`; adds `hw/hdl/{pkg,static}`, constraints `hw/constraints/<dev>/static/synth`; sources `pci_infrastructure.tcl` + `hw/bd/<arch>/cr_pci.tcl` (`design_static` BD, hierarchical) |
-| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net; IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
+| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net (VCK5000: `mrmac` instead of `cmac`); IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_mrmac` (VCK5000 with `EN_NET`), `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
 | `cr_user.tcl` | `project` | project per (cfg, region) `<prj>_config_<i>/user_c<i>_<j>`, top `design_user_wrapper_<j>`; `write_hdl 2`; with `load_apps`: copies `hdl/` (raw), creates `<kernel>_hls_ip` instances, adds Spinal Verilog, copies `vfpga_top.svh`, sources `init_ip.tcl`. Versal: synthesised **out-of-context** (ILA/DebugHub reasons) |
 | `cr_sim.tcl` | `sim` | single project `<build>/sim`, top `tb_user`, config 0 region 0 only |
 | `synth_*.tcl` | `synth` | `launch_runs -jobs COMP_CORES synth_1`, write `*_synthed.dcp` + utilization report. `synth_user` loops serially over configs/regions |
@@ -345,7 +345,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 - `N_STRM_AXI` and `N_CARD_AXI` are each 6-bit fields (`N_STRM_AXI_MASK` 0x1f8, `N_CARD_AXI_MASK` 0x7e00). `EN_STATS` has no driver-visible register (it only gates stats RTL/VIOs that sysfs reads).
 - Not discoverable (compile-time only): `PMTU_BYTES`, `N_OUTSTANDING`, `STRIPE_FRAG_SIZE`, clocks. Driver-side limits to keep in sync: `QDMA_N_ACTIVE_QUEUES >= 3*N_OUTSTANDING` and `MAX_N_REGIONS` in [coyote_defs.h](../../../driver/include/coyote_defs.h).
 - Everything is visible through sysfs (`/sys/kernel/coyote_sysfs_0/cyt_attr_cnfg`); `dmesg` prints the parsed values and `probe returning 0` on success.
-- **Driver build** ([driver/Makefile](../../../driver/Makefile)): `make TARGET_PLATFORM=ultrascale_plus|versal` (default `ultrascale_plus`) -> `build/coyote_driver.ko`; selects `pci_xdma.o` + `-DPLATFORM_ULTRASCALE_PLUS` or `pci_qdma.o` + `-DPLATFORM_VERSAL`. Must be built on the target host (kernel headers via `KERNELDIR`). Insert: `insmod coyote_driver.ko [ip_addr=.. mac_addr=.. eost=<cycles> en_hmm=<bool>]` (`eost` default 1000000; `en_hmm` legacy/deprecated, see [driver/src/coyote_driver.c](../../../driver/src/coyote_driver.c)).
+- **Driver build** ([driver/Makefile](../../../driver/Makefile)): `make TARGET_PLATFORM=ultrascale_plus|versal` (default `ultrascale_plus`) -> `build/coyote_driver.ko`; selects `pci_xdma.o` + `-DPLATFORM_ULTRASCALE_PLUS` or `pci_qdma_core.o` + `pci_qdma_cpm4_ext.o` + `pci_qdma_cpm5_ext.o` + `-DPLATFORM_VERSAL`. Must be built on the target host (kernel headers via `KERNELDIR`). Insert: `insmod coyote_driver.ko [ip_addr=.. mac_addr=.. eost=<cycles> en_hmm=<bool>]` (`eost` default 1000000; `en_hmm` legacy/deprecated, see [driver/src/coyote_driver.c](../../../driver/src/coyote_driver.c)).
 - **Software build** ([sw/CMakeLists.txt](../../../sw/CMakeLists.txt)): shared library `libcoyote.so` (C++17, `-march=native`). Options: `EN_AVX` (default 1 -> `-DEN_AVX -mavx`, **compiles in** the AVX register path; at run time `cThread` still checks the HW's `en_avx` from the driver, so HW `EN_AVX=0` works with an `EN_AVX` library), `EN_ROCM`/`EN_CUDA` (GPU P2P, mutually exclusive; ROCm needs `CXX=hipcc`), requires Boost. Examples link it with `add_subdirectory(<root>/sw coyote)`, or `EN_SIM=ON` -> `add_subdirectory(<root>/sim/sw coyote)` for simulation ([../simulation.md](../simulation.md)). `find_package(CoyoteSW)` is deprecated. `VERBOSE_DEBUG_1..3` enable run-time prints.
 
 ## 11. Gotchas

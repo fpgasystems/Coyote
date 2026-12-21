@@ -63,8 +63,12 @@ logic done_src;
 logic [N_REGIONS_BITS-1:0] rr_reg;
 logic [N_REGIONS_BITS-1:0] vfid;
 
-metaIntf #(.STYPE(logic[N_REGIONS_BITS-1:0])) done_seq_in (.*);
+// For host writes, the XDMA (UltraScale+) only reports the completion of the last request, but the QDMA (Versal) reports every request
+localparam logic DONE_PER_REQ = (RDWR == 1) && (FPGA_ARCH == "versal");
+
+metaIntf #(.STYPE(logic[1+N_REGIONS_BITS-1:0])) done_seq_in (.*);
 logic [N_REGIONS_BITS-1:0] done_vfid;
+logic done_last;
 
 // --------------------------------------------------------------------------------
 // IO
@@ -141,15 +145,15 @@ always_comb begin
     ready_snk[vfid] = ready_src && done_seq_in.ready;
     request_src = request_snk[vfid];
 
-    response_snk[done_vfid].done = done_src;
+    response_snk[done_vfid].done = done_src & done_last;
 end
 
-assign done_seq_in.valid = valid_src & ready_src & request_src.last;
-assign done_seq_in.data = vfid;
+assign done_seq_in.valid = valid_src & ready_src & (request_src.last | DONE_PER_REQ);
+assign done_seq_in.data = {request_src.last, vfid};
 
 // Completion sequence
 queue_stream #(
-    .QTYPE(logic [N_REGIONS_BITS-1:0]),
+    .QTYPE(logic [1+N_REGIONS_BITS-1:0]),
     .QDEPTH(N_OUTSTANDING)
 ) inst_seq_que_done (
     .aclk(aclk),
@@ -159,7 +163,7 @@ queue_stream #(
     .data_snk(done_seq_in.data),
     .val_src(),
     .rdy_src(done_src),
-    .data_src(done_vfid)
+    .data_src({done_last, done_vfid})
 );
 
 /////////////////////////////////////////////////////////////////////////////

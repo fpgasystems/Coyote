@@ -26,7 +26,7 @@ struct hlist_head user_buff_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX][1 <
 
 /*
  * Translates the memory block requested by the user (mem_block, -1 if none) into the memory block
- * on the card (target_block, -1 if any block can be used).
+ * on the card (target_block, -1 if any block can be used; on DDR shells with several blocks, -1 if none is set yet).
  * Returns 0 on success, -EINVAL if the requested memory block is out of range or the shell
  * requires a memory block but none was requested.
  */
@@ -46,6 +46,17 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
     if (mem_block < -1 || mem_block >= device->bd_data->n_card_axi) {
         pr_warn("invalid memory block %d, must be -1 or in [0, %d)\n", mem_block, device->bd_data->n_card_axi);
         return -EINVAL;
+    }
+
+    // DDR: one block per memory controller; card stream t of the shell can only access block t % n_mem_blocks (cr_ddr.tcl)
+    if (device->bd_data->en_ddr) {
+        if (mem_block == -1 && device->bd_data->n_mem_blocks > 1 && device->bd_data->n_card_axi > 1) {
+            // The card streams of the vFPGA use different blocks; no block until one is specified (see alloc_user_card_pages)
+            *target_block = -1;
+        } else {
+            *target_block = (device->id * device->bd_data->n_card_axi + (mem_block == -1 ? 0 : mem_block)) % device->bd_data->n_mem_blocks;
+        }
+        return 0;
     }
 
     if (device->bd_data->en_block_mem) {
@@ -91,7 +102,7 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
     if (user_pg->cpages)
         return 0;
 
-    if (!device->bd_data->en_mem) {
+    if (!device->bd_data->en_card_mem) {
         pr_warn("cannot migrate user pages to the card when the shell is built without memory\n");
         return -EINVAL;
     }
@@ -99,6 +110,12 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
     ret_val = get_card_target_block(device, user_pg->mem_block, &target_block);
     if (ret_val)
         return ret_val;
+
+    // DDR shells with several blocks: card memory needs the block of the card stream, i.e., mem_block
+    if (device->bd_data->en_ddr && device->bd_data->n_mem_blocks > 1 && target_block == -1) {
+        pr_warn("no memory block specified, but the card streams of vFPGA %d use different DDR blocks\n", device->id);
+        return -EINVAL;
+    }
 
     uint64_t *cpages = vmalloc(user_pg->n_pages * sizeof(uint64_t));
     if (!cpages)
@@ -189,8 +206,18 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
                 tlb_map_gup(device, &pf_desc, user_pg, hpid);
             }
         } else if(stream == CARD_ACCESS) {
+            // DDR shells with several blocks: a card stream only reaches its own block (get_card_target_block), so the fault is dropped
+            if (mem_block != -1 && user_pg->mem_block != -1 && (mem_block - user_pg->mem_block) % device->bd_data->n_mem_blocks != 0) {
+                pr_warn("card stream %d cannot access a buffer in the DDR block of card stream %d, vFPGA %d\n", mem_block, user_pg->mem_block, device->id);
+                ret_val = -EINVAL;
+                goto out;
+            }
+
             if(user_pg->host == HOST_ACCESS) {
                 dbg_info("host access, map present, migration\n");
+                // A buffer without a memory block takes the one of the card stream that faulted (vfpga_pfault_handler)
+                if (!user_pg->cpages && user_pg->mem_block == -1)
+                    user_pg->mem_block = mem_block;
                 ret_val = alloc_user_card_pages(device, user_pg);
                 if (ret_val) {
                     pr_err("card memory could not be allocated, vFPGA %d\n", device->id);
@@ -403,7 +430,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
         return NULL;
 
     // Validate the memory block up front, so that lazily allocated buffers fail when they are mapped and not on the first card access
-    if (bd_data->en_mem) {
+    if (bd_data->en_card_mem) {
         int32_t target_block;
         if (get_card_target_block(device, mem_block, &target_block))
             return NULL;
@@ -531,7 +558,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
     user_pg->mem_block = mem_block;
 
     // Allocate memory on the card if available. Lazily allocated card memory is allocated once the pages are migrated to the card
-    if (bd_data->en_mem && !lazy_card_alloc) {
+    if (bd_data->en_card_mem && !lazy_card_alloc) {
         ret_val = alloc_user_card_pages(device, user_pg);
         if (ret_val)
             goto fail_dma_map;
@@ -1021,7 +1048,7 @@ int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int
     user_pg->mem_block = mem_block;
 
     // Allocate card memory, if available; GPU buffers always allocate their card memory eagerly
-    if(bd_data->en_mem) {
+    if(bd_data->en_card_mem) {
         ret_val = alloc_user_card_pages(device, user_pg);
         if (ret_val)
             goto err_card_unmap;

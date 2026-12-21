@@ -26,7 +26,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | [pci_infrastructure.tcl](../../../scripts/ip_inst/pci_infrastructure.tcl) | IPs used by the static layer (FIFOs, PR converters/slices, debug bridge/hub, VIOs, `qdma_ecc`) |
 | [cr_static.tcl.in](../../../scripts/cr_prjcts/cr_static.tcl.in), [synth_static.tcl.in](../../../scripts/synth/synth_static.tcl.in) | Static project creation / synthesis |
 | [hw/checkpoints/](../../../hw/checkpoints/) | Pre-routed, locked static checkpoints (see "Routed-locked checkpoints") |
-| [pci_xdma.c](../../../driver/src/platform/pci_xdma.c), [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) | Driver PCI probe, BAR mapping, IRQ setup (see [host_dma.md](host_dma.md)) |
+| [pci_xdma.c](../../../driver/src/platform/pci_xdma.c), [pci_qdma_core.c](../../../driver/src/platform/pci_qdma_core.c) | Driver PCI probe, BAR mapping, IRQ setup (see [host_dma.md](host_dma.md)) |
 | [coyote_defs.h](../../../driver/include/coyote_defs.h) | `struct cyt_stat_cnfg_regs`, BAR indices, IOCTL numbers |
 
 **Related:** [host_dma.md](host_dma.md) (DMA wrappers, IRQs, driver PCI code) | [reconfig.md](reconfig.md) (PR / shell reconfiguration) | [../shell/shell_top.md](../shell/shell_top.md) (the other side of the interface) | [../coyote_top.md](../coyote_top.md) | [../build/build_top.md](../build/build_top.md) | [../build/constraints.md](../build/constraints.md) | [../driver.md](../driver.md) | [../software.md](../software.md)
@@ -101,7 +101,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | PR path | PR bitstream = H2C stream ch `N_SCHAN` -> `pr_clock_converter` -> `pr_dwidth_converter` (64B->4B) -> `N_REG_PR` x `pr_reg_slice` -> `ICAPE3`; `pr_cmplt` generates `eos` | `pr_ctrl_versal` issues QDMA MM H2C descriptors (queue 0) to PMC `slave_boot_stream` `0x1_0210_0000`; CIPS `eos` -> `eos_pmc` -> `eos_ctrl` |
 | Interrupts | `usr_irq[15:0]` straight to XDMA `usr_irq_req` | `qdma_interrupt_wrapper` serializes one-hot IRQs to `usr_irq_valid/vec/fnc/ack/fail` |
 | VIO decoupling override | yes (`pr_slct`) | no (SW registers only) |
-| Supported-device decode in driver | XDMA default device IDs (`0x10ee:*`, see `pci_ids` in [pci_xdma.c](../../../driver/src/platform/pci_xdma.c)) | `0x10ee:{B03F,B13F,B23F,B33F}` in [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) |
+| Supported-device decode in driver | XDMA default device IDs (`0x10ee:*`, see `pci_ids` in [pci_xdma.c](../../../driver/src/platform/pci_xdma.c)) | `0x10ee:{B03F,B13F,B23F,B33F}` in [pci_qdma_core.c](../../../driver/src/platform/pci_qdma_core.c) |
 
 ## 4. Clocks and resets
 
@@ -156,7 +156,7 @@ AXI4-Lite, 32-bit, base = BAR0 (`bar_phys_addr[BAR_STAT_CONFIG]`). 32 word slots
 | 14 | `0x38` | `HDMA_STAT_CMPL_WR` (`hdma_debug[3]`) | RO | C2H completion count |
 | 15 | `0x3C` | `HDMA_STAT_AXIS_RD` (`hdma_debug[4]`) | RO | H2C data beats (0 on Versal) |
 | 16 | `0x40` | `HDMA_STAT_AXIS_WR` (`hdma_debug[5]`) | RO | C2H data beats |
-| 17 | `0x44` | `QDMA_PFCH_TAG_REG` (`qdma_pfch_tag`) | RW | Versal only. `[6:0]` prefetch tag, `[19:8]` queue index relative to `QDMA_WR_QUEUE_START_IDX`, `[31]` valid (level; the driver writes the tag, waits, then writes 0 to drop valid, [pci_qdma.c](../../../driver/src/platform/pci_qdma.c), `stat_cnfg->qdma_pfch_tag`). Tied to hardware only by `qdma_wr_wrapper`; unused on US+ (outputs left unconnected) |
+| 17 | `0x44` | `QDMA_PFCH_TAG_REG` (`qdma_pfch_tag`) | RW | Versal only. `[6:0]` prefetch tag, `[19:8]` queue index relative to `QDMA_WR_QUEUE_START_IDX`, `[31]` valid (level; the driver writes the tag, waits, then writes 0 to drop valid, [pci_qdma_cpm5_ext.c](../../../driver/src/platform/pci_qdma_cpm5_ext.c), `stat_cnfg->qdma_pfch_tag`). Tied to hardware only by `qdma_wr_wrapper`; unused on US+ (outputs left unconnected) |
 
 Behaviour details:
 - `pr_req` descriptor = `{paddr, len, last}` pushed into `axis_data_fifo_static_slave` (12-byte entries, depth 64, 32 in the prebuilt checkpoints, [pci_infrastructure.tcl](../../../scripts/ip_inst/pci_infrastructure.tcl)). `pr_req.valid` is a one-cycle pulse; **if the FIFO is full the pulse is lost** (no back-pressure to AXI-Lite).
@@ -219,7 +219,7 @@ Forward path (SW -> HW), PR as the main user:
 
 Reverse path (HW -> SW): `eos` -> `PR_DONE` -> `pr_irq` -> `usr_irq[15]` -> MSI-X vector 15 -> [`reconfig_isr`](../../../driver/src/reconfig/reconfig_isr.c) (sets `wait_rcnfg`, wakes `waitqueue_rcnfg`, writes `PR_CLR`) -> `ioctl` returns to SW.
 
-Probe-time register use ([pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) `pci_probe`):
+Probe-time register use ([pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma_core.c](../../../driver/src/platform/pci_qdma_core.c) `pci_probe`):
 - `ioremap` BAR0 -> `stat_cnfg` (32 KB), BAR2-index -> `shell_cnfg` (32 KB).
 - Pulse `reconfig_eost_reset` 0 -> 1 (resets the shell domain once at load).
 - `read_shell_config()` ([coyote_setup.c](../../../driver/src/coyote_setup.c)): reads `probe`, then shell config; if the shell has `EN_PR`, writes `stat_cnfg->reconfig_eost = eost` (module param).
@@ -234,7 +234,7 @@ Probe-time register use ([pci_xdma.c](../../../driver/src/platform/pci_xdma.c) /
 | `PR_EOST_RESET` (0x20) | `static_slave.eos_resetn` -> `dcpl_select_static` -> BD `eos_resetn` | `pci_probe`, `IOCTL_RECONFIGURE_SHELL` | none |
 | `PR_DCPL_SET/CLR` (0x24,0x28) | `static_slave.decouple` | `IOCTL_RECONFIGURE_SHELL` (`reconfig_dcpl_set/clr`) | none |
 | `HDMA_STAT_*` (0x2C-0x40) | `pr_stats` -> `static_slave` | `IOCTL_PR_WB_STATS` ([reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c)), sysfs `cyt_attr_prstats` | `IOCTL_PR_WB_STATS` defined in [cDefs.hpp](../../../sw/include/coyote/cDefs.hpp) but no sw call site |
-| `QDMA_PFCH_TAG` (0x44) | `static_slave` -> `qdma_wr_wrapper` | `enable_queue()` ([pci_qdma.c](../../../driver/src/platform/pci_qdma.c)) | none |
+| `QDMA_PFCH_TAG` (0x44) | `static_slave` -> `qdma_wr_wrapper` | `cpm5_enable_queue()` ([pci_qdma_cpm5_ext.c](../../../driver/src/platform/pci_qdma_cpm5_ext.c)) | none |
 | `usr_irq[15]` | `static_slave.pr_irq` | `reconfig_isr` | `cRcnfg` blocks in `ioctl` |
 | `IOCTL_PR_CNFG` | shell `pr_cnfg` (not static) | `reconfig_dev_ioctl` returns `bd_data->en_pr` | [`cSched` ctor](../../../sw/src/cSched.cpp) |
 

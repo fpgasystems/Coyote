@@ -24,7 +24,8 @@
 # SOFTWARE.
 ######################################################################################
 
-# Static layer
+# Static layer; V80: CPM5 QDMA (Gen4x16 or Gen5x8), VCK5000: CPM4 QDMA (Gen4x8). On the VCK5000, cpm4_qdma_shim.v converts between
+# the CPM4 pins and the ports of the V80, so static_top, the QDMA wrappers and the shell are shared
 proc cr_bd_design_static { parentCell } {
   upvar #0 cfg cnfg
 
@@ -49,6 +50,10 @@ proc cr_bd_design_static { parentCell } {
       xilinx.com:ip:axi_register_slice:2.1\
       xilinx.com:ip:xlconstant:1.1\
     "
+    # The VCK5000 uses the CIPS and NoC of the Vivado version
+    if {$cnfg(fdev) eq "vck5000"} {
+      set list_check_ips [string map {versal_cips:3.4 versal_cips:* axi_noc:1.1 axi_noc:*} $list_check_ips]
+    }
 
     set list_ips_missing ""
     common::send_msg_id "BD_TCL-006" "INFO" "Checking if the following IPs exist in the project's IP catalog: $list_check_ips ."
@@ -373,6 +378,76 @@ proc cr_bd_design_static { parentCell } {
       puts "ERROR: Unsupported PCIe configuration: Gen$cnfg(pcie_gen). Supported configurations for V80 are Gen4x16 and Gen5x8."
       exit 1
     }   
+  } elseif {$cnfg(fdev) eq "vck5000"} {
+    # CPM4 QDMA on PCIE0 at Gen4x8 (the bandwidth of Gen3x16), with lane reversal for x8 slots
+    set versal_cips_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:versal_cips versal_cips_0 ]
+    set_property -dict [list \
+      CONFIG.BOOT_MODE {Custom} \
+      CONFIG.CLOCK_MODE {Custom} \
+      CONFIG.CPM_CONFIG { \
+        CPM_PCIE0_DMA_INTF {AXI_MM_and_AXI_Stream} \
+        CPM_PCIE0_DSC_BYPASS_RD {1} \
+        CPM_PCIE0_DSC_BYPASS_WR {1} \
+        CPM_PCIE0_FUNCTIONAL_MODE {QDMA} \
+        CPM_PCIE0_LANE_REVERSAL_EN {1} \
+        CPM_PCIE0_MAX_LINK_SPEED {16.0_GT/s} \
+        CPM_PCIE0_MODES {DMA} \
+        CPM_PCIE0_MODE_SELECTION {Advanced} \
+        CPM_PCIE0_MSI_X_OPTIONS {MSI-X_Internal} \
+        CPM_PCIE0_PF0_BAR0_QDMA_64BIT {1} \
+        CPM_PCIE0_PF0_BAR0_QDMA_AXCACHE {0} \
+        CPM_PCIE0_PF0_BAR0_QDMA_PREFETCHABLE {1} \
+        CPM_PCIE0_PF0_BAR0_QDMA_SCALE {Megabytes} \
+        CPM_PCIE0_PF0_BAR0_QDMA_SIZE {1} \
+        CPM_PCIE0_PF0_BAR0_QDMA_TYPE {AXI_Bridge_Master} \
+        CPM_PCIE0_PF0_BAR1_QDMA_AXCACHE {0} \
+        CPM_PCIE0_PF0_BAR2_QDMA_64BIT {1} \
+        CPM_PCIE0_PF0_BAR2_QDMA_AXCACHE {0} \
+        CPM_PCIE0_PF0_BAR2_QDMA_ENABLED {1} \
+        CPM_PCIE0_PF0_BAR2_QDMA_PREFETCHABLE {1} \
+        CPM_PCIE0_PF0_BAR2_QDMA_TYPE {DMA} \
+        CPM_PCIE0_PF0_BAR3_QDMA_AXCACHE {0} \
+        CPM_PCIE0_PF0_BAR4_QDMA_64BIT {1} \
+        CPM_PCIE0_PF0_BAR4_QDMA_AXCACHE {0} \
+        CPM_PCIE0_PF0_BAR4_QDMA_ENABLED {1} \
+        CPM_PCIE0_PF0_BAR4_QDMA_PREFETCHABLE {1} \
+        CPM_PCIE0_PF0_BAR4_QDMA_SCALE {Megabytes} \
+        CPM_PCIE0_PF0_BAR4_QDMA_SIZE {256} \
+        CPM_PCIE0_PF0_BAR5_QDMA_AXCACHE {0} \
+        CPM_PCIE0_PF0_MSIX_CAP_TABLE_SIZE {0x1F} \
+        CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_0 {0x020100000000} \
+        CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_2 {0x0} \
+        CPM_PCIE0_PF0_PCIEBAR2AXIBAR_QDMA_4 {0x020800000000} \
+        CPM_PCIE0_PL_LINK_CAP_MAX_LINK_WIDTH {X8} \
+        CPM_PCIE0_REF_CLK_FREQ {100_MHz} \
+        CPM_PCIE1_MODES {None} \
+        PS_USE_PS_NOC_PCI_0 {1} \
+      } \
+      CONFIG.DEVICE_INTEGRITY_MODE {Custom} \
+      CONFIG.PS_PMC_CONFIG { \
+        BOOT_MODE {Custom} \
+        CLOCK_MODE {Custom} \
+        DESIGN_MODE {1} \
+        DEVICE_INTEGRITY_MODE {Custom} \
+        PCIE_APERTURES_DUAL_ENABLE {0} \
+        PCIE_APERTURES_SINGLE_ENABLE {1} \
+        PMC_REF_CLK_FREQMHZ {33.333333} \
+        PMC_USE_NOC_PMC_AXI0 {1} \
+        PMC_USE_PMC_NOC_AXI0 {1} \
+        PS_BOARD_INTERFACE {Custom} \
+        PS_CRL_CPM_TOPSW_REF_CTRL_FREQMHZ {775} \
+        PS_PCIE1_PERIPHERAL_ENABLE {1} \
+        PS_PCIE2_PERIPHERAL_ENABLE {0} \
+        PS_PCIE_EP_RESET1_IO {PMC_MIO 38} \
+        PS_PCIE_RESET {ENABLE 1} \
+        PS_USE_STARTUP {1} \
+        SMON_ALARMS {Set_Alarms_On} \
+        SMON_ENABLE_TEMP_AVERAGING {0} \
+        SMON_OT {{THRESHOLD_LOWER -25} {THRESHOLD_UPPER 125}} \
+        SMON_TEMP_AVERAGING_SAMPLES {0} \
+        SMON_USER_TEMP {{THRESHOLD_LOWER 0} {THRESHOLD_UPPER 125} {USER_ALARM_TYPE window}} \
+      } \
+    ] $versal_cips_0
   } else {
     puts "ERROR: Unsupported FPGA part: $cnfg(fdev)"
     exit 1
@@ -381,7 +456,11 @@ proc cr_bd_design_static { parentCell } {
   # AXI NoC
   # The NoC is used to route AXI-MM interfaces from the QDMA to the shell
   # Additionally, it will perform clock-domain crossing, reducing the frequency from 1000 MHz to shell frequency
-  set axi_noc_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc:1.1 axi_noc_0 ]
+  if {$cnfg(fdev) eq "vck5000"} {
+    set axi_noc_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc axi_noc_0 ]
+  } else {
+    set axi_noc_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc:1.1 axi_noc_0 ]
+  }
   set_property -dict [list \
     CONFIG.MI_SIDEBAND_PINS {0} \
     CONFIG.NUM_CLKS {5} \
@@ -415,6 +494,14 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.ARUSER_WIDTH {0} \
     CONFIG.CATEGORY {pl} \
   ] [get_bd_intf_pins /axi_noc_0/M03_AXI]
+
+  # VCK5000: the NSUs are locked to the VNoC column next to the CPM4; otherwise, their locations differ between designs and the
+  # ones in the other columns can prevent timing closure
+  if {$cnfg(fdev) eq "vck5000"} {
+    set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y3} [get_bd_intf_pins /axi_noc_0/M00_AXI]
+    set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y5} [get_bd_intf_pins /axi_noc_0/M01_AXI]
+    set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y6} [get_bd_intf_pins /axi_noc_0/M03_AXI]
+  }
 
   # CPM_PCIE_NOC_0 is used for shell and static layer registers
   set_property -dict [ list \
@@ -472,22 +559,54 @@ proc cr_bd_design_static { parentCell } {
   set_property CONFIG.NUM_SI {1} $smartconnect_1
   set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $smartconnect_1
 
-  # Main clock gen
-  create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
-  set cmd "set_property -dict \[list \
-    CONFIG.CLKOUT_DRIVES {BUFG} \
-    CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {[expr {$cnfg(sclk_f)}]} \
-    CONFIG.CLKOUT_USED {true} \
-    CONFIG.PRIM_SOURCE {Global_Buffer} \
-    CONFIG.JITTER_SEL {Min_O_Jitter} \
-    CONFIG.USE_LOCKED {true} \
-  ] \[get_bd_cells clk_wiz_0]"
-  eval $cmd
+  if {$cnfg(fdev) eq "vck5000"} {
+    # CPM4 QDMA <-> eQDMA conversion (hw/hdl/static/cpm4_qdma_shim.v)
+    create_bd_cell -type module -reference cpm4_qdma_shim cpm4_shim_0
+  } else {
+    # Main clock gen
+    create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wizard:1.0 clk_wiz_0
+    set cmd "set_property -dict \[list \
+      CONFIG.CLKOUT_DRIVES {BUFG} \
+      CONFIG.CLKOUT_REQUESTED_OUT_FREQUENCY {[expr {$cnfg(sclk_f)}]} \
+      CONFIG.CLKOUT_USED {true} \
+      CONFIG.PRIM_SOURCE {Global_Buffer} \
+      CONFIG.JITTER_SEL {Min_O_Jitter} \
+      CONFIG.USE_LOCKED {true} \
+    ] \[get_bd_cells clk_wiz_0]"
+    eval $cmd
+  }
 
 ########################################################################################################
 # Create interface connections
 ########################################################################################################
-  if {$cnfg(pcie_gen) eq 5} {
+  if {$cnfg(fdev) eq "vck5000"} {
+    # QDMA interfaces that are the same as on the CPM5
+    connect_bd_intf_net [get_bd_intf_ports pcie_clk] [get_bd_intf_pins versal_cips_0/gt_refclk0]
+    connect_bd_intf_net [get_bd_intf_ports pcie_gt] [get_bd_intf_pins versal_cips_0/PCIE0_GT]
+    connect_bd_intf_net [get_bd_intf_ports dsc_bypass_h2c] [get_bd_intf_pins versal_cips_0/dma0_h2c_byp_in_st]
+    connect_bd_intf_net [get_bd_intf_ports usr_irq] [get_bd_intf_pins versal_cips_0/dma0_usr_irq]
+
+    # Shim, eQDMA side
+    foreach intf {m_axis_h2c s_axis_c2h h2c_status c2h_status dsc_bypass_c2h dsc_pr} {
+      connect_bd_intf_net [get_bd_intf_ports $intf] [get_bd_intf_pins cpm4_shim_0/$intf]
+    }
+
+    # Shim, CPM4 side: {shim prefix, CIPS prefix, signals}
+    foreach {shim cips signals} {
+      cpm_h2c       dma0_m_axis_h2c         {tdata tvalid tlast tready qid port_id err mdata mty zero_byte}
+      cpm_h2c_byp   dma0_h2c_byp_out        {valid mrkr_rsp error qid port_id ready}
+      cpm_c2h       dma0_s_axis_c2h         {tdata tvalid tlast tready mty dpar ctrl_marker ctrl_port_id ctrl_len ctrl_qid ctrl_dis_cmpt}
+      cpm_c2h_cmpt  dma0_s_axis_c2h_cmpt    {data dpar size tlast tvalid tready}
+      cpm_c2h_byp   dma0_c2h_byp_in_st_sim  {addr error func port_id qid ready valid}
+      cpm_mgmt      dma0_mgmt               {req_adr req_cmd req_dat req_fnc req_msc req_rdy req_vld cpl_dat cpl_rdy cpl_sts cpl_vld}
+      cpm_pr        dma0_h2c_byp_in_mm      {radr wadr cidx error func len mrkr_req port_id qid ready sdi valid}
+    } {
+      foreach s $signals {
+        connect_bd_net [get_bd_pins cpm4_shim_0/${shim}_$s] [get_bd_pins versal_cips_0/${cips}_$s]
+      }
+    }
+
+  } elseif {$cnfg(pcie_gen) eq 5} {
     # QDMA
     connect_bd_intf_net [get_bd_intf_ports pcie_clk] [get_bd_intf_pins versal_cips_0/gt_refclk1]
     connect_bd_intf_net [get_bd_intf_ports pcie_gt] [get_bd_intf_pins versal_cips_0/PCIE1_GT] 
@@ -558,7 +677,20 @@ proc cr_bd_design_static { parentCell } {
 # Create port connections
 ########################################################################################################
 
-  if {$cnfg(pcie_gen) eq 5} {
+  if {$cnfg(fdev) eq "vck5000"} {
+    # QDMA unused ready signals are tied off to 1
+    connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_st_rx_msg_tready]
+    connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_tm_dsc_sts_rdy]
+    connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_c2h_byp_out_ready]
+
+    # QDMA resetn is tied off to 1 (for now, keeping it consistent with rest of Coyote)
+    connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma0_soft_resetn]
+
+    # Tie off unused descriptor inputs; C2H streams use the simple bypass port (st_sim)
+    connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma0_c2h_byp_in_st_csh_valid]
+    connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma0_c2h_byp_in_mm_valid]
+    connect_bd_net [get_bd_pins const_0/dout] [get_bd_pins versal_cips_0/dma0_dsc_crdt_in_valid]
+  } elseif {$cnfg(pcie_gen) eq 5} {
     # QDMA unused ready signals are tied off to 1
     connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma1_st_rx_msg_tready]
     connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins versal_cips_0/dma1_tm_dsc_sts_rdy]
@@ -601,15 +733,22 @@ proc cr_bd_design_static { parentCell } {
   connect_bd_net [get_bd_pins versal_cips_0/pmc_axi_noc_axi0_clk] [get_bd_pins axi_noc_0/aclk2]
   connect_bd_net [get_bd_pins versal_cips_0/noc_pmc_axi_axi0_clk] [get_bd_pins axi_noc_0/aclk4]
   
-  # Main shell clock
-  connect_bd_net [get_bd_pins versal_cips_0/pl0_ref_clk] [get_bd_pins clk_wiz_0/clk_in1] 
+  # Main shell clock; VCK5000: the 250 MHz user clock of the CPM4 QDMA, since its interfaces run on it (there is no dma0_intrfc_clk input)
+  if {$cnfg(fdev) eq "vck5000"} {
+    set main_clk [get_bd_pins versal_cips_0/pcie0_user_clk]
+  } else {
+    connect_bd_net [get_bd_pins versal_cips_0/pl0_ref_clk] [get_bd_pins clk_wiz_0/clk_in1] 
+    set main_clk [get_bd_pins clk_wiz_0/clk_out1]
+  }
 
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_ports xclk] 
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_noc_0/aclk3] 
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_reg_slice_0/aclk]
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins smartconnect_0/aclk]
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins smartconnect_1/aclk]
-  if {$cnfg(pcie_gen) eq 5} {
+  connect_bd_net $main_clk [get_bd_ports xclk] 
+  connect_bd_net $main_clk [get_bd_pins axi_noc_0/aclk3] 
+  connect_bd_net $main_clk [get_bd_pins axi_reg_slice_0/aclk]
+  connect_bd_net $main_clk [get_bd_pins smartconnect_0/aclk]
+  connect_bd_net $main_clk [get_bd_pins smartconnect_1/aclk]
+  if {$cnfg(fdev) eq "vck5000"} {
+    connect_bd_net $main_clk [get_bd_pins cpm4_shim_0/aclk]
+  } elseif {$cnfg(pcie_gen) eq 5} {
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins versal_cips_0/dma1_intrfc_clk]
   } elseif {$cnfg(pcie_gen) eq 4} {
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins versal_cips_0/dma0_intrfc_clk]
@@ -620,10 +759,21 @@ proc cr_bd_design_static { parentCell } {
 
   # System reset
   connect_bd_net [get_bd_ports sresetn] [get_bd_pins proc_sys_reset_s/peripheral_aresetn]
-  connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins proc_sys_reset_s/slowest_sync_clk]
-  connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_s/dcm_locked]
+  connect_bd_net $main_clk [get_bd_pins proc_sys_reset_s/slowest_sync_clk]
+  if {$cnfg(fdev) ne "vck5000"} {
+    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_s/dcm_locked]
+  }
 
-  if {$cnfg(pcie_gen) eq 5} {
+  if {$cnfg(fdev) eq "vck5000"} {
+    # System reset
+    connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins proc_sys_reset_s/ext_reset_in]
+
+    # SmartConnect, register slice and shim reset
+    connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins smartconnect_0/aresetn]
+    connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins smartconnect_1/aresetn]
+    connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins axi_reg_slice_0/aresetn]
+    connect_bd_net [get_bd_pins versal_cips_0/dma0_axi_aresetn] [get_bd_pins cpm4_shim_0/aresetn]
+  } elseif {$cnfg(pcie_gen) eq 5} {
     # System reset
     connect_bd_net [get_bd_pins versal_cips_0/dma1_axi_aresetn] [get_bd_pins proc_sys_reset_s/ext_reset_in] 
     
@@ -647,8 +797,10 @@ proc cr_bd_design_static { parentCell } {
   # Shell reset
   connect_bd_net [get_bd_ports xresetn] [get_bd_pins proc_sys_reset_x/peripheral_aresetn]
   connect_bd_net [get_bd_ports eos_resetn] [get_bd_pins proc_sys_reset_x/ext_reset_in]
-  connect_bd_net [get_bd_pins proc_sys_reset_x/slowest_sync_clk] [get_bd_pins clk_wiz_0/clk_out1]
-  connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_x/dcm_locked]
+  connect_bd_net [get_bd_pins proc_sys_reset_x/slowest_sync_clk] $main_clk
+  if {$cnfg(fdev) ne "vck5000"} {
+    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_x/dcm_locked]
+  }
 
   # EOS
   connect_bd_net [get_bd_pins versal_cips_0/eos] [get_bd_ports eos_pmc]

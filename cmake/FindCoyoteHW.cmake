@@ -37,7 +37,7 @@ file(MAKE_DIRECTORY ${IPREPO_DIR})
 ############################################
 ##            USER CONFIGURATION          ##
 ############################################
-# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80
+# Target FPGA device; supported Alveo U55C, Alveo U280, Alveo U250, Alveo U200, Alveo V80, VCK5000
 set(FDEV_NAME "0" CACHE STRING "Target FPGA device")
 
 ##
@@ -169,6 +169,12 @@ set(EN_NET_0 1 CACHE STRING "QSFP port 0")
 
 # Use QSFP port 1
 set(EN_NET_1 0 CACHE STRING "QSFP port 1")
+
+# RS-FEC on the CMAC (UltraScale+ only); disabled by default, since it depends on the link partner/switch configuration
+set(EN_RSFEC 0 CACHE STRING "Enable RS-FEC on the CMAC")
+
+# CMAC GT TX swing of ~0.9-1 Vppd (can improve 100G DAC link stability; UltraScale+ only); if disabled, the TX swing is left at its minimum (default)
+set(DAC100G_TXDIFFCTL 0 CACHE STRING "Standard 100G TX swing on the CMAC GTs")
 
 ##
 ## RECONFIGURATION
@@ -549,6 +555,61 @@ macro(validation_checks_hw)
                 set(SCLK_F 333)
             endif()
         
+        # vck5000
+        elseif(FDEV_NAME STREQUAL "vck5000")
+            # Platform details
+            set(FPGA_ARCH "versal")
+            set(FPGA_PART xcvc1902-vsvd1760-2MP-e-S CACHE STRING "FPGA Part" FORCE)
+
+            # The static layer runs on the user clock of the CPM4 QDMA
+            set(SCLK_F 250)
+
+            # DDR configuration: four 4 GiB channels, each with its own NoC (cr_ddr.tcl). The card memory has one block per controller and
+            # card stream t uses block t % 4, i.e., no striping in the shell
+            set(DDR_SIZE 32)
+            set(N_DDR_CHAN 4)
+
+            # No HBM on the vck5000
+            set(HCLK_F 1)
+            set(HBM_SIZE 0)
+
+            set(MC_SIZE ${DDR_SIZE})
+            set(N_STRIPE_CHAN ${N_DDR_CHAN})
+            set(MEM_OFFSET 34359738368) # 0x800000000
+            set(MEM_START ${MEM_OFFSET})
+            set(N_MEM_BLOCKS 4)
+            set(MEM_BLOCK_BITS 32)
+
+            # There is no prebuilt static checkpoint and no shell floorplan
+            if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
+                message(FATAL_ERROR "The VCK5000 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
+            endif()
+
+            # The CPM4 has no Gen5; the static layer is always Gen4x8 (cr_pci.tcl)
+            if(NOT PCIE_GEN EQUAL 4)
+                message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
+            endif()
+
+            # Networking through QSFP port 0. The TCP and RDMA buffers are in the lower half of controller 0 (shell_slave.sv), and
+            # the four blocks have 2 GiB each
+            if(EN_NET_1)
+                message(FATAL_ERROR "The VCK5000 only supports networking through QSFP port 0 (EN_NET_1=0).")
+            endif()
+            if(EN_RDMA OR EN_TCP)
+                MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
+                set(MEM_BLOCK_BITS 31)
+            endif()
+
+            # Two card streams per DDR controller; with networking, one, since the network channels take the second on controller 0 (cr_ddr.tcl)
+            MATH(EXPR VCK5000_MAX_STRM "2 * ${N_DDR_CHAN}")
+            if(EN_RDMA OR EN_TCP)
+                set(VCK5000_MAX_STRM ${N_DDR_CHAN})
+            endif()
+            MATH(EXPR VCK5000_N_STRM "${N_REGIONS} * ${N_CARD_AXI}")
+            if(EN_MEM AND VCK5000_N_STRM GREATER VCK5000_MAX_STRM)
+                message(FATAL_ERROR "The VCK5000 supports up to ${VCK5000_MAX_STRM} card streams (N_REGIONS * N_CARD_AXI) here, requested ${VCK5000_N_STRM}.")
+            endif()
+
         # Fail on unsupported device
         else()
             message(FATAL_ERROR "Target device not supported.")
@@ -594,8 +655,8 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "Versal devices only support PCIe Gen4x16 or Gen5x8.")
             else()
                 # PCIe transceiver signal is 16 bits for Gen4x16
-                # and 8 bits for Gen5x8
-                if (PCIE_GEN EQUAL 4)
+                # and 8 bits for Gen5x8 and the VCK5000 (Gen4x8)
+                if (PCIE_GEN EQUAL 4 AND NOT FDEV_NAME STREQUAL "vck5000")
                     set(PCIE_GT_BITS 16)
                 else()
                     set(PCIE_GT_BITS 8)
@@ -704,9 +765,9 @@ macro(validation_checks_hw)
             set(EN_NET 0)
         endif()
 
-        # TODO (Versal): Add networking
-        if (EN_NET AND FPGA_ARCH STREQUAL "versal")
-            message(FATAL_ERROR "Networking not supported yet on Versal devices.")
+        # TODO (V80): Add networking
+        if (EN_NET AND FDEV_NAME STREQUAL "v80")
+            message(FATAL_ERROR "Networking not supported yet on the V80.")
         endif()
         
         # Mult user channels
@@ -734,6 +795,14 @@ macro(validation_checks_hw)
             if(EN_NET_1)
                 set(QSFP 1)
             endif()
+        endif()
+
+        # RS-FEC and TX swing settings on the CMAC, only on UltraScale+ devices
+        if(EN_RSFEC AND FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "EN_RSFEC is only supported on UltraScale+ devices.")
+        endif()
+        if(DAC100G_TXDIFFCTL AND FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "DAC100G_TXDIFFCTL is only supported on UltraScale+ devices.")
         endif()
 
         ##

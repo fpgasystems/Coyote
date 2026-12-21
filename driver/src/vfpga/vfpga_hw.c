@@ -41,6 +41,7 @@ void read_irq_pfault(struct vfpga_dev *device, struct vfpga_irq_pfault *irq_pf) 
     irq_pf->len = (int32_t) LOW_32(device->cnfg_regs->isr_len);
     irq_pf->ctid = (int32_t) LOW_32(device->cnfg_regs->isr_pid);
     irq_pf->stream = (int32_t) (device->cnfg_regs->isr_meta_3 & 0x3);
+    irq_pf->dest = (int32_t) ((device->cnfg_regs->isr_meta_3 >> 4) & 0xf);
     irq_pf->wr = (int32_t) (device->cnfg_regs->isr_meta_3 >> 8);
 }
 

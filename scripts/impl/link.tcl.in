@@ -71,6 +71,9 @@ add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dyna
 if {$cfg(en_dcard) eq 1 && $cfg(fpga_arch) eq "versal"} {
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/ddr"
 }
+if {$cfg(en_net) eq 1 && $cfg(fpga_arch) eq "versal"} {
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/net"
+}
 
 # Shell
 add_files "$dcp_dir/shell/shell_synthed.dcp"

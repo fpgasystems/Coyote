@@ -108,7 +108,7 @@ Happy path per page chunk: `ST_IDLE -> ST_MUTEX -> ST_WAIT_1 -> ST_WAIT_2 -> ST_
 
 - `mmu_arbiter` (host): RR pick among regions' `dma_req_t`, forces `req.last=1` towards the DMA engine (so the engine reports every sub-request), and pushes `{last, vfid, n_beats}` (`mux_host_t`, queue depth `N_OUTSTANDING`) to `m_mux`; a second queue returns `rsp.done` to the right region in issue order. The mux sequence drives `axis_mux_host_src` (rd: single host stream -> per-vFPGA, gated by beat count, `tlast = tlast & last`) and `axis_mux_host_sink` (wr: per-vFPGA -> single host stream) instantiated in `dynamic_top`.
 - `mmu_assign` (card, one per vFPGA x card AXI port): same `last=1` forcing, queues real `last` into `rd_fwd_last_card` -> `axis_last_rewriter` on the card read stream. The queue holds `N_OUTSTANDING` entries; when it is full, the request is back-pressured (the `tlb_fsm` page split can put more than `N_OUTSTANDING` requests in flight per stream). Write completion path needs no forward (`wr_fwd_last_card.ready = 1`).
-- `mmu_arbiter_isr`: migration (does not force `last=1`). **Offload** (`RDWR=0`): host **read** + card **write** (`m_rd_HDMA_mig` + `m_wr_CDMA_mig`), done = card write done. **Sync** (`RDWR=1`): card read + host write (`m_wr_HDMA_mig` + `m_rd_CDMA_mig`), done = host write done. Both halves carry the same `len` and `last`; completion queue entries only for `last` requests. The CDMA for migration (`cdma inst_cdma_sync`, AXI port 0 of the card memory) is in `dynamic_top`; per-vFPGA card streams use ports 1..N.
+- `mmu_arbiter_isr`: migration (does not force `last=1`). **Offload** (`RDWR=0`): host **read** + card **write** (`m_rd_HDMA_mig` + `m_wr_CDMA_mig`), done = card write done. **Sync** (`RDWR=1`): card read + host write (`m_wr_HDMA_mig` + `m_rd_CDMA_mig`), done = host write done. Both halves carry the same `len` and `last`; completion queue entries only for `last` requests, except for sync on Versal: there, the host DMA (QDMA) reports every request, so all of them are queued and only the `last` one is reported as done (`DONE_PER_REQ`). The CDMA for migration (`cdma inst_cdma_sync`, AXI port 0 of the card memory) is in `dynamic_top`; per-vFPGA card streams use ports 1..N.
 
 ### Credits and fairness
 
@@ -140,7 +140,7 @@ vFPGA sq_rd/sq_wr --(user wrapper: local credits, ccross)--> bpss_{rd,wr}_sq  (r
 HW                                              DRIVER                                     SW
 tlb_fsm ST_CHECK miss
  -> ST_MISS_CACHE (merge cached reqs)
- -> ST_MISS_SEND: m_pfault <= irq_pft_t{vaddr,strm,pid} (+ range on m_pfault_rng sideband); unlock mutex
+ -> ST_MISS_SEND: m_pfault <= irq_pft_t{vaddr,strm,dest,pid} (+ range on m_pfault_rng sideband); unlock mutex
  -> ST_MISS_IDLE (wait; caches later reqs)
 cnfg_slave: pfault_irq q -> isr regs
   type=IRQ_PFAULT, vaddr, pid(ctid), len=range, stream, wr

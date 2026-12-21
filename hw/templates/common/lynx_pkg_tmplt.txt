@@ -71,6 +71,12 @@
 {% if cnfg.pol_inv %}
 `define POLARITY_INV
 {% endif %}
+{% if cnfg.en_rsfec %}
+`define EN_RSFEC
+{% endif %}
+{% if cnfg.dac100g_txdiffctl %}
+`define DAC100G_TXDIFFCTL
+{% endif %}
 {% if cnfg.en_nru %}
 `define EN_NRU
 {% endif %}
@@ -291,7 +297,7 @@ package lynxTypes;
     localparam integer RDMA_N_WR_OUTSTANDING = 16;
     localparam integer RDMA_MAX_SINGLE_READ = 32 * 1024;
     localparam integer RDMA_WR_NET_THRS = 256; // beats
-    localparam integer RDMA_MEM_SHIFT = 27;
+    localparam integer RDMA_MEM_SHIFT = {% if cnfg.fpga_arch == 'versal' %}0{% else %}27{% endif %};
 
     // Network TCP/IP
     localparam integer N_TCP_CHANNELS = 2;
@@ -505,6 +511,7 @@ package lynxTypes;
         logic [VADDR_BITS-1:0] vaddr;
         logic [LEN_BITS-1:0] len;
         logic [STRM_BITS-1:0] strm;
+        logic [DEST_BITS-1:0] dest;
         logic [PID_BITS-1:0] pid;
     } irq_pft_t;
 
