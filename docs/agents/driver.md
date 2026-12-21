@@ -13,8 +13,8 @@
 | [driver/src/coyote_setup.c](../../driver/src/coyote_setup.c) | `read_shell_config`, card-memory allocators, vFPGA/reconfig device creation/teardown, sysfs registration |
 | [driver/src/coyote_sysfs.c](../../driver/src/coyote_sysfs.c) | sysfs show/store handlers |
 | [driver/src/platform/pci_xdma.c](../../driver/src/platform/pci_xdma.c) | US+ `pci_probe/pci_remove`, XDMA engines, MSI-X, `shell_pci_init/remove` |
-| [driver/src/platform/pci_qdma.c](../../driver/src/platform/pci_qdma.c) | Versal equivalent (QDMA queues/contexts) |
-| [driver/src/platform/pci_qdma_cpm4.c](../../driver/src/platform/pci_qdma_cpm4.c) | Versal: queue setup for the QDMA of a CPM4 (VCK5000), called from `enable_queues`/`disable_queues` ([vck5000.md](vck5000.md#driver)) |
+| [driver/src/platform/pci_qdma_core.c](../../driver/src/platform/pci_qdma_core.c) | Versal equivalent; reads the CPM type of the QDMA and calls the queue setup below |
+| [driver/src/platform/pci_qdma_cpm5_ext.c](../../driver/src/platform/pci_qdma_cpm5_ext.c), [pci_qdma_cpm4_ext.c](../../driver/src/platform/pci_qdma_cpm4_ext.c) | Versal: QDMA queues/contexts of a CPM5 (V80) or a CPM4 (VCK5000) ([host_dma.md](static/host_dma.md#pci_qdma_corec-pci_qdma_cpm5_extc-pci_qdma_cpm4_extc)) |
 | [driver/src/platform/pci_util.c](../../driver/src/platform/pci_util.c) | `msix_capable`, `build_vector_reg`, PCIe capability helper |
 | [driver/src/vfpga/vfpga_ops.c](../../driver/src/vfpga/vfpga_ops.c) | vFPGA `open/release/ioctl/mmap` |
 | [driver/src/vfpga/vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c) | Register-level ops: ISR regs, TLB entry writes, offload/sync triggers, card alloc |
@@ -35,7 +35,7 @@ cd driver && make TARGET_PLATFORM=<ultrascale_plus|versal>   # default: ultrasca
 sudo insmod build/coyote_driver.ko ip_addr=<hex>[,<hex>...] mac_addr=<hex>[,<hex>...] [eost=<cycles>]
 ```
 - [Makefile](../../driver/Makefile) copies `src/`, `include/`, `Makefile` into `driver/build/`, runs `make -C $(KERNELDIR) M=build modules` (`KERNELDIR` defaults to `/lib/modules/$(uname -r)/build`), then deletes the copies. Output: `driver/build/coyote_driver.ko`.
-- `TARGET_PLATFORM=versal` -> `-DPLATFORM_VERSAL`, objects `pci_qdma.o`, `pci_qdma_cpm4.o`; `ultrascale_plus` -> `-DPLATFORM_ULTRASCALE_PLUS`, `pci_xdma.o`. Anything else is a hard `$(error)`. Must match the board and the built shell.
+- `TARGET_PLATFORM=versal` -> `-DPLATFORM_VERSAL`, objects `pci_qdma_core.o`, `pci_qdma_cpm4_ext.o`, `pci_qdma_cpm5_ext.o`; `ultrascale_plus` -> `-DPLATFORM_ULTRASCALE_PLUS`, `pci_xdma.o`. Anything else is a hard `$(error)`. Must match the board and the built shell.
 - Flags: `-std=gnu11 -Wno-declaration-after-statement`, include dirs `include/{,reconfig,vfpga,platform}`. `HMM_KERNEL` is **not** set by the Makefile (see [HMM](#hmm-mmu-notifiers-and-dmabuf)).
 - Kernel version gates (all in-code `LINUX_VERSION_CODE`): `class_create` signature (6.5), `devnode` const (6.0), `pin_user_pages_remote` variants (5.4/5.9/6.5), `eventfd_signal` (6.8), `MODULE_IMPORT_NS("DMA_BUF")` quoting (6.13), dmabuf ioctls only >= 6.2 (otherwise `-1`), `dma_buf_attach_ops.invalidate_mappings` instead of `move_notify` (>= 7.1, [vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c), `gpu_importer_ops`).
 
@@ -56,17 +56,17 @@ Load order: program static bitstream -> PCIe rescan -> `insmod` (shell registers
 driver/
   Makefile
   include/  coyote_defs.h  coyote_driver.h  coyote_setup.h  coyote_sysfs.h
-            platform/{pci_xdma,pci_qdma,pci_qdma_cpm4,pci_util}.h   reconfig/{reconfig_hw,_isr,_mem,_ops}.h
+            platform/{pci_xdma,pci_qdma_core,pci_qdma_cpm4_ext,pci_qdma_cpm5_ext,pci_util}.h   reconfig/{reconfig_hw,_isr,_mem,_ops}.h
             vfpga/{vfpga_hw,_isr,_uisr,_gup,_ops}.h      (Doxygen docstrings live in headers)
   src/      coyote_driver.c coyote_setup.c coyote_sysfs.c
             platform/*.c   reconfig/*.c   vfpga/*.c
   LEGACY/   eci/ hmm/   (reference only)
 ```
-Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-versal-summary)): `pci_xdma.c` / `pci_qdma.c` both define the same symbols (`pci_init/exit`, `pci_probe`, `irq_setup`, `shell_pci_init/remove`, ...); exactly one is linked. Everything else is platform-neutral except `#ifdef PLATFORM_*` blocks in `coyote_defs.h` (`bus_driver_data` fields) and `vfpga_gup.c` (`get_card_target_block`, memory-block selection); the card-memory layout is read from the shell.
+Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-versal-summary)): `pci_xdma.c` / `pci_qdma_core.c` both define the same symbols (`pci_init/exit`, `pci_probe`, `irq_setup`, `shell_pci_init/remove`, ...); exactly one is linked. Everything else is platform-neutral except `#ifdef PLATFORM_*` blocks in `coyote_defs.h` (`bus_driver_data` fields) and `vfpga_gup.c` (`get_card_target_block`, memory-block selection); the card-memory layout is read from the shell.
 
 ## Probe and remove flow
 
-`coyote_init` ([coyote_driver.c](../../driver/src/coyote_driver.c)) -> `pci_init` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)) -> `pci_register_driver` with ID table (vendor `0x10ee`; US+: a discrete list `0x9011, 0x9012, 0x9014, 0x9018, 0x901F, 0x9021, ...`, `0x8011, ...`, `0x7011, ...` - see `pci_ids[]`; Versal: `0xB03F, 0xB13F, 0xB23F, 0xB33F`). `pci_probe` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c), [pci_qdma.c](../../driver/src/platform/pci_qdma.c)):
+`coyote_init` ([coyote_driver.c](../../driver/src/coyote_driver.c)) -> `pci_init` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)) -> `pci_register_driver` with ID table (vendor `0x10ee`; US+: a discrete list `0x9011, 0x9012, 0x9014, 0x9018, 0x901F, 0x9021, ...`, `0x8011, ...`, `0x7011, ...` - see `pci_ids[]`; Versal: `0xB03F, 0xB13F, 0xB23F, 0xB33F`). `pci_probe` ([pci_xdma.c](../../driver/src/platform/pci_xdma.c), [pci_qdma_core.c](../../driver/src/platform/pci_qdma_core.c)):
 
 1. `devm_kzalloc` `bus_driver_data`; `dev_set_drvdata`.
 2. `pci_enable_device`; `assign_device_id` (`ida_alloc_max` -> `dev_id` < `MAX_FPGA_DEVICES`=4, freed on removal or failed probe; names `coyote_fpga_<id>` and `coyote_fpga_<id>_reconfig`).
@@ -76,10 +76,10 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 6. `dma_set_mask_and_coherent(DMA_BIT_MASK(44))` (= `TLB_PADDR_RANGE`).
 7-9. **Order differs per platform** (steps 7-9 are not the same code):
    - US+ ([pci_xdma.c](../../driver/src/platform/pci_xdma.c)): `dma_cnfg = bar[BAR_DMA_CONFIG]` -> `probe_engines` (scan H2C/C2H channels 0..2, check IDs `0x1fc0/0x1fc1`, start engines) -> `init_spin_locks` -> `ioremap` `stat_cnfg` (BAR0, 32 KB) and `shell_cnfg` (BAR2 offset 0, 32 KB) -> shell reset (`stat_cnfg->reconfig_eost_reset` 0 then 1, `wmb` + sleep).
-   - Versal ([pci_qdma.c](../../driver/src/platform/pci_qdma.c)): `ioremap` `stat_cnfg`/`shell_cnfg` and `dma_cnfg = bar[BAR_DMA_CONFIG]` first -> device type of the QDMA from `GLBL2_MISC_CAP` into `bd_data->cpm4` (CPM4 or CPM5, else `-ENODEV`) -> `enable_queues` (CPM4: `cpm4_enable_queues` in [pci_qdma_cpm4.c](../../driver/src/platform/pci_qdma_cpm4.c), same queues, no prefetch-tag handoff; CPM5: PR MM queue 0, 64 H2C streaming queues from idx 1, 64 C2H from idx 256, H2C MM engine; needs `stat_cnfg` because each C2H queue's prefetch tag is forwarded to `stat_cnfg->qdma_pfch_tag`) -> shell reset -> `init_spin_locks`.
+   - Versal ([pci_qdma_core.c](../../driver/src/platform/pci_qdma_core.c)): `ioremap` `stat_cnfg`/`shell_cnfg` and `dma_cnfg = bar[BAR_DMA_CONFIG]` first -> device type of the QDMA from `GLBL2_MISC_CAP` into `bd_data->cpm4` (CPM4 or CPM5, else `-ENODEV`) -> `cpm4_enable_queues` ([pci_qdma_cpm4_ext.c](../../driver/src/platform/pci_qdma_cpm4_ext.c), same queues, no prefetch-tag handoff) or `cpm5_enable_queues` ([pci_qdma_cpm5_ext.c](../../driver/src/platform/pci_qdma_cpm5_ext.c): PR MM queue 0, 64 H2C streaming queues from idx 1, 64 C2H from idx 256, H2C MM engine; needs `stat_cnfg` because each C2H queue's prefetch tag is forwarded to `stat_cnfg->qdma_pfch_tag`) -> shell reset -> `init_spin_locks`.
 10. `read_shell_config` ([coyote_setup.c](../../driver/src/coyote_setup.c)) -> see [Shell registers](#shell-registers). Also builds `stlb_meta`/`ltlb_meta`, sets EOST, IP/MAC.
 11. `create_sysfs_entry` (`/sys/kernel/coyote_sysfs_<id>/`).
-12. `allocate_card_resources` (if `en_mem`).
+12. `allocate_card_resources` (if `en_card_mem`).
 13. `alloc_reconfig_device` + `setup_reconfig_device`; `alloc_vfpga_devices` + `setup_vfpga_devices` (see below).
 14. `irq_setup(..., enable_reconfig_irq=true)`; US+ additionally `reconfig_interrupt_enable` + `vfpga_interrupts_enable`.
 
@@ -117,7 +117,7 @@ Platform split ([UltraScale+ vs Versal summary](coyote_top.md#ultrascale-vs-vers
 | 6 | `UNMAP_USER_MEM` | `[0]=vaddr,[1]=ctid` | `tlb_put_user_pages` -> TLB unmap + invalidate (waits for `IRQ_INVLDT`) |
 | 7 | `MAP_DMABUF` | `[0]=dmabuf fd,[1]=vaddr,[2]=ctid,[3]=mem_block` | `p2p_attach_dma_buf`; kernel >= 6.2 |
 | 8 | `UNMAP_DMABUF` | `[0]=vaddr,[1]=ctid` | `p2p_detach_dma_buf`; driver comment says "fd" but the code (and SW, `cThread::userUnmap` in [cThread.cpp](../../sw/src/cThread.cpp)) use the vaddr |
-| 9 | `OFFLOAD_REQ` | `[0]=vaddr,[1]=len,[2]=ctid` | `offload_user_pages` -> `trigger_dma_offload` (`offl_*` regs); requires `en_mem` |
+| 9 | `OFFLOAD_REQ` | `[0]=vaddr,[1]=len,[2]=ctid` | `offload_user_pages` -> `trigger_dma_offload` (`offl_*` regs); requires `en_card_mem` |
 | 10 | `SYNC_REQ` | same | `sync_user_pages` -> `trigger_dma_sync` (`sync_*` regs) |
 | 11 | `SET_IP_ADDRESS` | `[0]=ip` | `shell_cnfg->net_ip` under `stat_lock`; needs `en_net` |
 | 12 | `SET_MAC_ADDRESS` | `[0]=mac` | `shell_cnfg->net_mac`; needs `en_net` |
@@ -200,8 +200,8 @@ Changing a register in RTL requires the matching struct edit here and the `CnfgA
 ## Static layer & host DMA
 
 **RTL counterpart**: static layer + XDMA/QDMA wrappers: [static/static_top.md](static/static_top.md), [static/host_dma.md](static/host_dma.md) (`xdma_wrapper.sv`, `qdma_*_wrapper.sv`, `wback_dma.sv`, `static_slave.sv`).
-- Driver files: [pci_xdma.c](../../driver/src/platform/pci_xdma.c) (US+), [pci_qdma.c](../../driver/src/platform/pci_qdma.c) (Versal), [pci_util.c](../../driver/src/platform/pci_util.c); structs `xdma_engine`, `xdma_engine_regs`, `xdma_interrupt_regs`, `qdma_queue`.
-- The driver does **not** issue DMA descriptors for user data. Data moves are started by SW writing commands into the vFPGA `ctrl` register (see [Shell registers](#shell-registers)); the host DMA core is driven by RTL. The driver only (a) initialises the core (US+: engine `ctrl` run bits + completion interrupt enables; Versal: queue contexts via `QDMA_CTX_*` regs, `0xab0` C2H buffer size, and, on CPM5, the **C2H prefetch-tag handoff**: for each C2H queue the driver reads the tag from `QDMA_C2H_PFCH_BYP_{QID,TAG}_REG` and writes `(1<<31)|(qid<<8)|tag` into `stat_cnfg->qdma_pfch_tag` (static_slave reg 17, `enable_queue` in [pci_qdma.c](../../driver/src/platform/pci_qdma.c)) so `qdma_wr_wrapper` can use it), (b) uses it indirectly for PR bitstream and writeback (static layer channel 2), (c) reads debug counters.
+- Driver files: [pci_xdma.c](../../driver/src/platform/pci_xdma.c) (US+), [pci_qdma_core.c](../../driver/src/platform/pci_qdma_core.c) with [pci_qdma_cpm5_ext.c](../../driver/src/platform/pci_qdma_cpm5_ext.c)/[pci_qdma_cpm4_ext.c](../../driver/src/platform/pci_qdma_cpm4_ext.c) (Versal), [pci_util.c](../../driver/src/platform/pci_util.c); structs `xdma_engine`, `xdma_engine_regs`, `xdma_interrupt_regs`, `qdma_queue`.
+- The driver does **not** issue DMA descriptors for user data. Data moves are started by SW writing commands into the vFPGA `ctrl` register (see [Shell registers](#shell-registers)); the host DMA core is driven by RTL. The driver only (a) initialises the core (US+: engine `ctrl` run bits + completion interrupt enables; Versal: queue contexts via `QDMA_CTX_*` regs, `0xab0` C2H buffer size, and, on CPM5, the **C2H prefetch-tag handoff**: for each C2H queue the driver reads the tag from `QDMA_C2H_PFCH_BYP_{QID,TAG}_REG` and writes `(1<<31)|(qid<<8)|tag` into `stat_cnfg->qdma_pfch_tag` (static_slave reg 17, `cpm5_enable_queue` in [pci_qdma_cpm5_ext.c](../../driver/src/platform/pci_qdma_cpm5_ext.c)) so `qdma_wr_wrapper` can use it), (b) uses it indirectly for PR bitstream and writeback (static layer channel 2), (c) reads debug counters.
 - Logical BAR roles: `bar[BAR_STAT_CONFIG]` -> `stat_cnfg`, `bar[BAR_DMA_CONFIG]` -> DMA IP regs (accessed via `dma_cnfg`), `bar[BAR_SHELL_CONFIG]` -> shell (see probe). XDMA channel/engine constants: `XDMA_*` in [coyote_defs.h](../../driver/include/coyote_defs.h); QDMA: `QDMA_N_ACTIVE_QUEUES`=64 (<= 64 due to bypass prefetch tags), `QDMA_PR_QUEUE_IDX`=0.
 - Writeback (RTL names `WBACK_LCL_RD/LCL_WR/RMT_RD/RMT_WR`): `en_wb` shell flag -> coherent UC buffer per vFPGA, base address programmed into `wback[]`; SW polls it via mmap offset 0 ([cThread::checkCompleted](../../sw/src/cThread.cpp)). HW: `wback_dma.sv`.
 - Stats (see stride mismatches in the ioctl table): `IOCTL_SHELL_HDMA_STATS`, `IOCTL_PR_WB_STATS`, sysfs `cyt_attr_hstats`, `cyt_attr_prstats`, `cyt_attr_engines` (US+), `cyt_attr_qdma_debug_regs` (Versal).
@@ -223,7 +223,7 @@ Changing a register in RTL requires the matching struct edit here and the `CnfgA
 ## Shell registers
 
 **RTL counterpart**: [shell/shell_top.md](shell/shell_top.md) (`shell_slave.sv`, `cnfg_slave*.sv`, address map `shell_ctrl`).
-- `read_shell_config` decodes `shell_cnfg->ctrl_cnfg` ([coyote_defs.h](../../driver/include/coyote_defs.h) `*_MASK`/`*_SHIFT`): `en_avx` bit0, `en_wb` bit3, small TLB order[7:4]/assoc[11:8], large TLB order[15:12]/assoc[19:16], small page shift [25:20] (must equal `PAGE_SHIFT`, `BUG_ON` otherwise), large page shift [31:26]; `mem_cnfg`: `en_strm` bit0, `en_mem` = bit1 (HBM) or bit2 (DDR), `n_host_axi` [8:3], `n_card_axi` [14:9], `en_block_mem` bit15, `n_mem_blocks` [39:32], log2 `mem_block_size` [45:40]; `mem_start` (whole register); `pr_cnfg` bit0; `shell_pblock_cnfg` bit0; `rdma_cnfg` bit0 + `qsfp` bit1; `tcp_cnfg` bit0.
+- `read_shell_config` decodes `shell_cnfg->ctrl_cnfg` ([coyote_defs.h](../../driver/include/coyote_defs.h) `*_MASK`/`*_SHIFT`): `en_avx` bit0, `en_wb` bit3, small TLB order[7:4]/assoc[11:8], large TLB order[15:12]/assoc[19:16], small page shift [25:20] (must equal `PAGE_SHIFT`, `BUG_ON` otherwise), large page shift [31:26]; `mem_cnfg`: `en_strm` bit0, `en_hbm` bit1, `en_ddr` bit2, `en_card_mem` = `en_hbm || en_ddr`, `n_host_axi` [8:3], `n_card_axi` [14:9], `en_block_mem` bit15, `n_mem_blocks` [39:32], log2 `mem_block_size` [45:40]; `mem_start` (whole register); `pr_cnfg` bit0; `shell_pblock_cnfg` bit0; `rdma_cnfg` bit0 + `qsfp` bit1; `tcp_cnfg` bit0.
 - Per-vFPGA data-path registers are driven **directly from user space** through the mmapped CNFG region: `ctrl` (command post), `stat_*`, writeback, RDMA ctx/conn, ARP. The driver itself uses `vfpga_cnfg_regs` only for ISR handling (`isr_*`), offload/sync (`offl_*`, `sync_*`), and writeback base programming.
 - Command encoding (SW `postCmd`) and the invoke path: [user/user_top.md §7.1](user/user_top.md#71-invoke---registers---hardware).
 - sysfs `cyt_attr_cnfg` dumps the parsed config. `read_shell_config` re-applies the `eost` module param on every shell re-init, discarding a value set via sysfs (REC-07 for the `stlb_meta`/`ltlb_meta` leak).
@@ -246,7 +246,7 @@ Changing a register in RTL requires the matching struct edit here and the `CnfgA
 ## Card memory
 
 **RTL counterpart**: [services/memory.md](services/memory.md) (HBM/DDR, striping, `hw/hdl/cdma`, `hw/hdl/stripe`).
-- Only if `en_mem`. Allocators created in `allocate_card_resources` ([coyote_setup.c](../../driver/src/coyote_setup.c)); `card_sblocks[]`/`card_lblocks[]` are arrays of `n_mem_blocks` `memory_partition`, each a circular list of `n_small_chunks`/`n_large_chunks` 4 KB `chunk`s.
+- Only if `en_card_mem`. Allocators created in `allocate_card_resources` ([coyote_setup.c](../../driver/src/coyote_setup.c)); `card_sblocks[]`/`card_lblocks[]` are arrays of `n_mem_blocks` `memory_partition`, each a circular list of `n_small_chunks`/`n_large_chunks` 4 KB `chunk`s.
 - The layout comes from the shell (no driver constants): `read_shell_config` sets `bd_data->mem_start` (`MEM_START_REG`), `n_mem_blocks` and `mem_block_size = 1 << MEM_BLOCK_BITS` (`MEM_CNFG_REG`), and `n_small_chunks = n_large_chunks = mem_block_size / 2 / PAGE_SIZE` (first half of each block regular pages, second half huge pages). Values per board: [services/memory.md](services/memory.md) section 8.
 
 - Address = `(chunk_id << 12) + (card_reg_offs=0 | card_huge_offs=n_small_chunks*4KB) + block*mem_block_size + mem_start` (`alloc_card_memory` in [vfpga_hw.c](../../driver/src/vfpga/vfpga_hw.c)). Huge-page buffers are also allocated as 4 KB chunks (n_pages is always in 4 KB units). The block search and allocation run under `card_lock`; allocation walks the chunk ring from `alloc`, skipping used chunks, and `free_card_memory` moves `alloc` back to the first freed chunk.

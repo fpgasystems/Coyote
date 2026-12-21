@@ -258,8 +258,8 @@ proc cr_bd_design_ddr { parentCell } {
         # every NMU has a single destination. The card memory has one block per controller: card stream t (counted over all vFPGAs)
         # is bound to controller t % 4, and the driver allocates its memory in block t % 4 (get_card_target_block); axi_rw_split.v
         # moves the block to the region of the controller. The sync channel reaches all blocks through INI links and NMU remaps.
-        # The RDMA retransmission buffer is in controller 0, below block 0. The pins are in hw/constraints/vck5000/dynamic/ddr.
-        # Two streams per controller; with RDMA, one, since the RDMA channel takes the place of the second on controller 0
+        # The TCP and RDMA buffers are in controller 0, below block 0. The pins are in hw/constraints/vck5000/dynamic/ddr.
+        # Two streams per controller; with networking, one, since the network channels take the place of the second on controller 0
         set n_mc $cnfg(n_ddr_chan)
         set n_net $cnfg(n_net_chan)
         set en_sync [expr {$cnfg(n_mem_chan) > $n_net}]
@@ -269,9 +269,9 @@ proc cr_bd_design_ddr { parentCell } {
             puts "ERROR: The VCK5000 supports up to $max_strm card streams (N_REGIONS * N_CARD_AXI) here, requested $n_strm."
             exit 1
         }
-        # A controller without a NoC connection stops the boot of the device (DCI calibration). Without the sync channel (RDMA only),
-        # the RDMA channel therefore has INI links to controllers 1 to 3, which it does not use, since its block is in controller 0
-        set rdma_ini [expr {$n_net && !$en_sync}]
+        # A controller without a NoC connection stops the boot of the device (DCI calibration). Without the sync channel (networking only),
+        # the first network channel therefore has INI links to controllers 1 to 3, which it does not use, since its buffers are in controller 0
+        set net_ini [expr {$n_net && !$en_sync}]
 
         # Block c of the card memory, and its address in the NoC (block 0 is in DDR_LOW1, the region of controller 0)
         set blk_size [expr {1 << $cnfg(mem_block_bits)}]
@@ -279,11 +279,13 @@ proc cr_bd_design_ddr { parentCell } {
         set noc_addr [list $cnfg(mem_start) 0x50000000000 0x60000000000 0x70000000000]
 
         # NMUs of each channel: a read and a write NMU in the column of the controller, on their own MC ports.
-        # Channel: {controller row read_port write_port block_addr noc_addr}; the sync channel has its own NoC, below
+        # Channel: {controller row read_port write_port block_addr noc_addr}; the sync channel has its own NoC, below.
+        # The network channels (TCP, RDMA) use the NMUs in rows 2 to 5 of controller 0. A route group (Sel1: reads, Sel2: writes) can use
+        # each MC port only once, hence the second network channel reads on MC port 1 and writes on port 0
         set chans {}
         for {set k 0} {$k < $cnfg(n_mem_chan)} {incr k} {
             if {$k < $n_net} {
-                lappend chans [list 0 2 2 3 $cnfg(mem_offset) $cnfg(mem_offset)]
+                lappend chans [list 0 [expr {2 + 2 * $k}] [expr {$k ? 1 : 2}] [expr {$k ? 0 : 3}] $cnfg(mem_offset) $cnfg(mem_offset)]
             } elseif {$k == $n_net} {
                 lappend chans {}
             } else {
@@ -307,7 +309,7 @@ proc cr_bd_design_ddr { parentCell } {
             foreach ch $chans {
                 if {[llength $ch] && [lindex $ch 0] == $c} { incr n_si 2 }
             }
-            set n_nsi [expr {$en_sync || ($rdma_ini && $c > 0) ? 2 : 0}]
+            set n_nsi [expr {$en_sync || ($net_ini && $c > 0) ? 2 : 0}]
             set busif($c) {}
             set noc [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc noc_$c]
             set_property -dict [list \
@@ -327,7 +329,7 @@ proc cr_bd_design_ddr { parentCell } {
                 CONFIG.NUM_MC {1} \
                 CONFIG.NUM_MCP {4} \
                 CONFIG.NUM_MI {0} \
-                CONFIG.NUM_NMI [expr {$rdma_ini && $c == 0 ? 2 * ($n_mc - 1) : 0}] \
+                CONFIG.NUM_NMI [expr {$net_ini && $c == 0 ? 2 * ($n_mc - 1) : 0}] \
                 CONFIG.NUM_NSI $n_nsi \
                 CONFIG.NUM_SI $n_si \
             ] $noc
@@ -375,7 +377,7 @@ proc cr_bd_design_ddr { parentCell } {
         }
 
         # Each channel: axi_rw_split.v and a SmartConnect for each direction. QoS: 10 GB/s per NMU,
-        # reads in the route group Sel1 and writes in Sel2; the first stream pair of each controller is exclusive (excl_group)
+        # reads in the route group Sel1 and writes in Sel2; the first stream pair of each controller is exclusive (excl_group), except on controller 0 with two network channels, which share its MC ports
         set si_idx [lrepeat $n_mc 0]
         for {set k 0} {$k < $cnfg(n_mem_chan)} {incr k} {
             create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 [format "S%02d_AXI" $k]
@@ -408,11 +410,11 @@ proc cr_bd_design_ddr { parentCell } {
             lset si_idx $c [expr {$i + 2}]
             set rd [format "S%02d_AXI" $i]
             set wr [format "S%02d_AXI" [expr {$i + 1}]]
-            set group [expr {$k > $n_net && $row == 0 ? "excl_group {G1} " : ""}]
+            set group [expr {$k > $n_net && $row == 0 && !($c == 0 && $n_net > 1) ? "excl_group {G1} " : ""}]
             lappend busif($c) $rd $wr
             set rd_ini ""
             set wr_ini ""
-            if {$k < $n_net && $rdma_ini} {
+            if {$k == 0 && $net_ini} {
                 for {set j 1} {$j < $n_mc} {incr j} {
                     set m [expr {2 * $j - 2}]
                     append rd_ini [format " M%02d_INI {read_bw {1} write_bw {0} read_avg_burst {64} write_avg_burst {1}}" $m]

@@ -433,7 +433,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
         // Off-load user buffer to card memory
         // Args: virtual address, buffer length, Coyote thread ID (ctid)
         case IOCTL_OFFLOAD_REQ:
-            if (!device_data->en_mem) {
+            if (!device_data->en_card_mem) {
                 pr_warn("cannot off-load buffer when shell is built without memory\n");
                 return -1;
             }
@@ -460,7 +460,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
         // Sync user buffer from card memory
         // Args: virtual address, buffer length, Coyote thread ID (ctid)
         case IOCTL_SYNC_REQ:
-            if (!device_data->en_mem) {
+            if (!device_data->en_card_mem) {
                 pr_warn("cannot sync buffer when shell is built without memory\n");
                 return -1;
             }
@@ -551,7 +551,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
         case IOCTL_READ_SHELL_CONFIG:
             tmp[0] = ((uint64_t)device_data->n_fpga_chan << 32) | ((uint64_t)device_data->n_fpga_reg << 48) |
                      ((uint64_t)device_data->en_avx) | ((uint64_t)device_data->en_wb << 1) |
-                     ((uint64_t)device_data->en_strm << 2) | ((uint64_t)device_data->en_mem << 3) | ((uint64_t)device_data->en_pr << 4) | 
+                     ((uint64_t)device_data->en_strm << 2) | ((uint64_t)device_data->en_card_mem << 3) | ((uint64_t)device_data->en_pr << 4) | 
                      ((uint64_t)device_data->en_rdma << 16) | ((uint64_t)device_data->en_tcp << 17);
 
             tmp[1] = ((uint64_t)device_data->shell_cnfg->ctrl_cnfg);

@@ -157,7 +157,7 @@ if {$cfg(en_dcard) eq 1} {
 }
 
 if {$cfg(en_net) eq 1 && $cfg(fdev) eq "vck5000"} {
-    source "$hw_dir/bd/$cfg(fpga_arch)/cr_mrmac_vck5000.tcl" -notrace
+    source "$hw_dir/bd/$cfg(fpga_arch)/cr_mrmac.tcl" -notrace
     cr_bd_design_mrmac ""
     set_property SYNTH_CHECKPOINT_MODE "Hierarchical" [get_files design_mrmac.bd ]
 }

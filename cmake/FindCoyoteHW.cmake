@@ -579,24 +579,17 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "The VCK5000 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
             endif()
 
-            # The CPM4 has no Gen5; the static layer is always Gen4x8 (cr_pci_cpm4.tcl)
+            # The CPM4 has no Gen5; the static layer is always Gen4x8 (cr_pci.tcl)
             if(NOT PCIE_GEN EQUAL 4)
                 message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
             endif()
 
-            # The block designs work with Vivado 2022.1 to 2026.1, but the PCIe link has only been tested on hardware with 2022.1
-            # (STA-15 in docs/agents/known_issues.md)
-            execute_process(COMMAND ${VIVADO_BINARY} -version OUTPUT_VARIABLE VIVADO_VERSION_OUT)
-            if(NOT VIVADO_VERSION_OUT MATCHES "v2022\\.1 ")
-                message(WARNING "The PCIe link of the VCK5000 has only been tested on hardware with Vivado 2022.1; with 2023.2, it did not train.")
-            endif()
-
-            # Networking: RDMA through QSFP port 0. The retransmission buffer (256 MiB) is in the lower half of controller 0, and
+            # Networking through QSFP port 0. The TCP and RDMA buffers are in the lower half of controller 0 (shell_slave.sv), and
             # the four blocks have 2 GiB each
-            if(EN_TCP OR EN_SNIFFER OR (EN_RDMA AND EN_NET_1))
-                message(FATAL_ERROR "The VCK5000 only supports RDMA through QSFP port 0 (no EN_TCP, EN_SNIFFER or EN_NET_1).")
+            if(EN_NET_1)
+                message(FATAL_ERROR "The VCK5000 only supports networking through QSFP port 0 (EN_NET_1=0).")
             endif()
-            if(EN_RDMA)
+            if(EN_RDMA OR EN_TCP)
                 MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
                 set(MEM_BLOCK_BITS 31)
             endif()
@@ -756,9 +749,9 @@ macro(validation_checks_hw)
             set(EN_NET 0)
         endif()
 
-        # TODO (Versal): Add networking
-        if (EN_NET AND FPGA_ARCH STREQUAL "versal" AND NOT FDEV_NAME STREQUAL "vck5000")
-            message(FATAL_ERROR "Networking not supported yet on Versal devices.")
+        # TODO (V80): Add networking
+        if (EN_NET AND FDEV_NAME STREQUAL "v80")
+            message(FATAL_ERROR "Networking not supported yet on the V80.")
         endif()
         
         # Mult user channels

@@ -20,33 +20,17 @@
  */
 
 #include <linux/iopoll.h>
-#include "pci_qdma_cpm4.h"
-
-#define CPM4_CTX_N_DATA_REGS 4
-#define CPM4_CTX_DATA_REG_START 0x804
-#define CPM4_CTX_MASK_REG_START 0x814
-#define CPM4_CTX_CMD_REG 0x824
-#define CPM4_CTX_TIMEOUT_US 100000
-
-// Queue range of physical function 0: first queue in bits 10:0, last queue in bits 22:11
-#define CPM4_FMAP_REG 0x400
-#define CPM4_FMAP_QID_MAX_SHIFT 11
-
-// Completion ring; one page with 8-byte records. Its size is entry 0 of the table with the global ring sizes
-#define CPM4_RING_SIZE_REG 0x204
-#define CPM4_CMPT_RING_SIZE (PAGE_SIZE / 8)
-
-#define CPM4_C2H_BUF_SIZE_REG 0xab0
+#include "pci_qdma_cpm4_ext.h"
 
 /// Executes a command on a queue context and waits until it's done
 static int cpm4_ctx_cmd(struct bus_driver_data *bd_data, uint32_t op, uint32_t sel, uint32_t qid) {
     uint32_t val;
     int ret_val;
 
-    iowrite32((sel << QDMA_CTX_SEL_SHIFT) | (op << QDMA_CTX_OP_SHIFT) | (qid << QDMA_CTX_QID_SHIFT), bd_data->dma_cnfg + CPM4_CTX_CMD_REG);
+    iowrite32((sel << QDMA_CTX_SEL_SHIFT) | (op << QDMA_CTX_OP_SHIFT) | (qid << QDMA_CTX_QID_SHIFT), bd_data->dma_cnfg + QDMA_CPM4_CTX_CMD_REG);
 
     // Bit 0 is set while the command is in progress; all ones means that the card is gone
-    ret_val = readl_poll_timeout(bd_data->dma_cnfg + CPM4_CTX_CMD_REG, val, val == ~0U || !(val & 0x1), DMA_MIN_SLEEP_CMD, CPM4_CTX_TIMEOUT_US);
+    ret_val = readl_poll_timeout(bd_data->dma_cnfg + QDMA_CPM4_CTX_CMD_REG, val, val == ~0U || !(val & 0x1), DMA_MIN_SLEEP_CMD, QDMA_CPM4_CTX_TIMEOUT_US);
     if (val == ~0U) {
         ret_val = -ENODEV;
     }
@@ -56,9 +40,9 @@ static int cpm4_ctx_cmd(struct bus_driver_data *bd_data, uint32_t op, uint32_t s
     return ret_val;
 }
 
-static int cpm4_write_ctx(struct bus_driver_data *bd_data, uint32_t sel, uint32_t qid, const uint32_t ctx[CPM4_CTX_N_DATA_REGS]) {
-    for (int i = 0; i < CPM4_CTX_N_DATA_REGS; i++) {
-        iowrite32(ctx[i], bd_data->dma_cnfg + CPM4_CTX_DATA_REG_START + i * 4);
+static int cpm4_write_ctx(struct bus_driver_data *bd_data, uint32_t sel, uint32_t qid, const uint32_t ctx[QDMA_CPM4_CTX_N_DATA_REGS]) {
+    for (int i = 0; i < QDMA_CPM4_CTX_N_DATA_REGS; i++) {
+        iowrite32(ctx[i], bd_data->dma_cnfg + QDMA_CTX_DATA_REG_START + i * 4);
     }
     return cpm4_ctx_cmd(bd_data, QDMA_CTX_WR, sel, qid);
 }
@@ -80,7 +64,7 @@ static int cpm4_enable_queue(struct bus_driver_data *bd_data, uint32_t qid, bool
 
     ret_val = cpm4_ctx_cmd(bd_data, QDMA_CTX_RD, sw_ctx, qid);
     if (ret_val) { return ret_val; }
-    if (!(ioread32(bd_data->dma_cnfg + CPM4_CTX_DATA_REG_START + 4) & 0x1)) {
+    if (!(ioread32(bd_data->dma_cnfg + QDMA_CTX_DATA_REG_START + 4) & 0x1)) {
         pr_err("failed to enable software context for qid %u\n", qid);
         return -EIO;
     }
@@ -118,12 +102,12 @@ int cpm4_enable_queues(struct bus_driver_data *bd_data) {
         return -ENOMEM;
     }
 
-    for (int i = 0; i < CPM4_CTX_N_DATA_REGS; i++) {
-        iowrite32(QDMA_CXT_MASK_DEF_VAL, bd_data->dma_cnfg + CPM4_CTX_MASK_REG_START + i * 4);
+    for (int i = 0; i < QDMA_CPM4_CTX_N_DATA_REGS; i++) {
+        iowrite32(QDMA_CXT_MASK_DEF_VAL, bd_data->dma_cnfg + QDMA_CPM4_CTX_MASK_REG_START + i * 4);
     }
-    iowrite32((QDMA_N_QUEUES - 1) << CPM4_FMAP_QID_MAX_SHIFT, bd_data->dma_cnfg + CPM4_FMAP_REG);
-    iowrite32(CPM4_CMPT_RING_SIZE, bd_data->dma_cnfg + CPM4_RING_SIZE_REG);
-    iowrite32(PAGE_SIZE, bd_data->dma_cnfg + CPM4_C2H_BUF_SIZE_REG);
+    iowrite32((QDMA_N_QUEUES - 1) << QDMA_CPM4_FMAP_QID_MAX_SHIFT, bd_data->dma_cnfg + QDMA_CPM4_FMAP_REG);
+    iowrite32(QDMA_CPM4_CMPT_RING_SIZE, bd_data->dma_cnfg + QDMA_CPM4_RING_SIZE_REG);
+    iowrite32(PAGE_SIZE, bd_data->dma_cnfg + QDMA_C2H_BUF_SIZE_REG);
 
     // The same queues as on CPM5: PR (memory-mapped), H2C and C2H streams
     ret_val = cpm4_enable_queue(bd_data, QDMA_PR_QUEUE_IDX, false, true, 0);

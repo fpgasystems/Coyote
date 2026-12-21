@@ -102,7 +102,7 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
     if (user_pg->cpages)
         return 0;
 
-    if (!device->bd_data->en_mem) {
+    if (!device->bd_data->en_card_mem) {
         pr_warn("cannot migrate user pages to the card when the shell is built without memory\n");
         return -EINVAL;
     }
@@ -112,7 +112,7 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
         return ret_val;
 
     // DDR shells with several blocks: card memory needs the block of the card stream, i.e., mem_block
-    if (device->bd_data->en_ddr && target_block == -1) {
+    if (device->bd_data->en_ddr && device->bd_data->n_mem_blocks > 1 && target_block == -1) {
         pr_warn("no memory block specified, but the card streams of vFPGA %d use different DDR blocks\n", device->id);
         return -EINVAL;
     }
@@ -423,7 +423,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
         return NULL;
 
     // Validate the memory block up front, so that lazily allocated buffers fail when they are mapped and not on the first card access
-    if (bd_data->en_mem) {
+    if (bd_data->en_card_mem) {
         int32_t target_block;
         if (get_card_target_block(device, mem_block, &target_block))
             return NULL;
@@ -551,7 +551,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
     user_pg->mem_block = mem_block;
 
     // Allocate memory on the card if available. Lazily allocated card memory is allocated once the pages are migrated to the card
-    if (bd_data->en_mem && !lazy_card_alloc) {
+    if (bd_data->en_card_mem && !lazy_card_alloc) {
         ret_val = alloc_user_card_pages(device, user_pg);
         if (ret_val)
             goto fail_dma_map;
@@ -1036,7 +1036,7 @@ int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int
     user_pg->mem_block = mem_block;
 
     // Allocate card memory, if available; GPU buffers always allocate their card memory eagerly
-    if(bd_data->en_mem) {
+    if(bd_data->en_card_mem) {
         ret_val = alloc_user_card_pages(device, user_pg);
         if (ret_val)
             goto err_card_unmap;

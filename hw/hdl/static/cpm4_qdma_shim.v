@@ -25,7 +25,7 @@
  */
 
 /**
- * @brief CPM4 QDMA <-> eQDMA (CPM5) conversion, used only by cr_pci_cpm4.tcl
+ * @brief CPM4 QDMA <-> eQDMA (CPM5) conversion, used only by the VCK5000 branches of cr_pci.tcl (Versal)
  *
  * Gives the CPM4 (VCK5000) the QDMA interfaces of the CPM5 (V80), so that static_top and the QDMA wrappers are shared.
  * Verilog, since block designs do not accept a SystemVerilog top-level module as a module reference.
@@ -116,7 +116,7 @@ module cpm4_qdma_shim (
   (* X_INTERFACE_INFO = "xilinx.com:interface:qdma_dsc_byp_rtl:1.0 dsc_pr valid" *)    input  wire         dsc_pr_valid,
 
   // ------------------------------------------------------------------------------------------------
-  // CPM4 side; connected pin by pin in cr_pci_cpm4.tcl
+  // CPM4 side; connected pin by pin in cr_pci.tcl
   // ------------------------------------------------------------------------------------------------
 
   // H2C data

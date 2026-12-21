@@ -42,7 +42,8 @@ Code is the source of truth: everything below was derived from `hw/constraints/*
   shell/synth/<board>_shell_base.xdc      # shell OOC synthesis: xclk/dclk/HBM/CMAC clocks, debug bridge   (synth only)
   shell/impl/<board>_shell_debug.xdc      # debug bridge settings for implementation (inst_shell/...)
   dynamic/impl/<board>_shell_{hbm,ddr_N,net_N,burn}.xdc   # board pins for shell-owned I/O (HBM refclk, DDR4, QSFP)
-  dynamic/ddr/<board>_shell_ddr_0.xdc     # V80 only: DDR4 pins, added only when en_dcard
+  dynamic/ddr/<board>_shell_ddr_N.xdc     # Versal only: DDR4 pins, added only when en_dcard
+  dynamic/net/<board>_shell_mrmac.xdc     # VCK5000 only: QSFP reference clock and MRMAC timing, added only when en_net
   fplan/<board>_static_floorplan.xdc      # pblock_inst_shell (shell pblock). NOT the vFPGA pblocks
 ```
 
@@ -54,6 +55,7 @@ This is the full layout for U200/U250/U280/U55C only; not every board has every 
 | U280 | `dynamic/impl` has `shell_{hbm,ddr_0,ddr_1,net_0,net_1}`; `fpga_burn` is in `static/impl/u280_static_base.xdc` |
 | U250, U200 | `dynamic/impl` has `shell_{ddr_0..3,net_0,net_1}`, no HBM; `shell/synth/<board>_shell_base.xdc` has only `xclk` + CMAC clocks (no `dclk`); debug files target `pclk` (static) / `inst_shell/dclk` (shell) |
 | V80 | Only `static/impl/v80_static_base.xdc` and `static/synth/v80_static_synth.xdc` carry content (PCIe `pcie_ref_clk`, power, compress), plus `dynamic/ddr/v80_shell_ddr_0.xdc` with the on-board DDR4 pins (banks 700-702) under the UltraScale+ port names `c0_ddr4_*`/`c0_sys_clk_p`. `shell/synth`, `shell/impl`, `dynamic/impl` each contain only `empty.xdc`; no `*_pcie`, `*_debug`. `xclk` comes from the generated `shell_clk.xdc` (below) |
+| VCK5000 | `static/impl/vck5000_static_base.xdc` (PCIe reference clock R36/R37, power, compress); `dynamic/impl/vck5000_shell_net_0.xdc` (QSFP 0 pins; the `gt0` ports always exist, as on the Alveo boards); `dynamic/ddr/vck5000_shell_ddr_{0..3}.xdc` (DDR4 pins of the four controllers); `dynamic/net/vck5000_shell_mrmac.xdc`; no floorplan, no checkpoint (static flow only) |
 
 Naming caveat: the folder called `dynamic/` holds **shell-level pin constraints** (the "dynamic layer" = shell, see [shell_top.md](../shell/shell_top.md)); it is *not* the vFPGA floorplan. The file `fplan/*_static_floorplan.xdc` is also misleadingly named: it floorplans the **shell** (`inst_shell`), the static layer is simply "everything outside" (there is no explicit static pblock on any board).
 
@@ -73,7 +75,7 @@ CMake flow selection (exactly one of `BUILD_STATIC`, `BUILD_SHELL`, `BUILD_APP`;
 | generated `xdc/` (project) | `shell_clk` (Versal) | same | `user_clk_c<cfg>_<reg>.xdc` per vFPGA, synth only |
 
 Mechanics worth knowing:
-- Folders are added as a whole (`add_files -fileset constrs_1 <dir>`): **every** `.xdc` in `dynamic/impl` is read regardless of `EN_NET_0/1`, `EN_MEM`, etc. Exceptions: `dynamic/net` (VCK5000) is added only when `en_net`, and `dynamic/ddr` (V80) only when `en_dcard` (Versal), in [link.tcl.in](../../../scripts/impl/link.tcl.in), because the V80 DDR ports exist only in DDR shells (static flow only; the PR and app flows cannot have DDR, see [memory.md](../services/memory.md) section 5.4). [`cyt_top`](../../../hw/templates/common/cyt_top_tmplt.txt) declares the board's QSFP/DDR/HBM ports unconditionally for a given `fdev` (U280/U250/U200 DDR0/1 ports are always present), so most files match real ports; whether any file hits missing ports is listed under Unverified.
+- Folders are added as a whole (`add_files -fileset constrs_1 <dir>`): **every** `.xdc` in `dynamic/impl` is read regardless of `EN_NET_0/1`, `EN_MEM`, etc. Exceptions: `dynamic/net` (VCK5000) is added only when `en_net`, since it constrains MRMAC cells, and `dynamic/ddr` (V80, VCK5000) only when `en_dcard` (Versal), in [link.tcl.in](../../../scripts/impl/link.tcl.in), because the Versal DDR ports exist only in DDR shells (static flow only; the PR and app flows cannot have DDR, see [memory.md](../services/memory.md) section 5.4). [`cyt_top`](../../../hw/templates/common/cyt_top_tmplt.txt) declares the board's QSFP/DDR/HBM ports unconditionally for a given `fdev` (U280/U250/U200 DDR0/1 ports are always present), so most files match real ports; whether any file hits missing ports is listed under Unverified.
 - `synth/` XDCs get `used_in_implementation false`; `impl/` XDCs are read only at `link_design`. Hence clock definitions exist twice (synth + impl copies, e.g. `create_clock` in both `u55c_static_synth.xdc` and `u55c_static_base.xdc`, the latter with `-name`).
 - Each synth project also gets an empty `local.xdc` as `target_constrs_file` for throw-away debug constraints (not committed).
 - Synthesised DCPs are bound to hierarchy with `SCOPED_TO_CELLS`: shell → `inst_shell`; vFPGA j → `inst_shell/inst_dynamic/inst_user_wrapper_<j>` ([link.tcl.in](../../../scripts/impl/link.tcl.in), `# Shell` / `# User` blocks). The floorplan cell paths must match these names.

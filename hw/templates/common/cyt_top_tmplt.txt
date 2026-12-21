@@ -38,7 +38,7 @@ import lynxTypes::*;
 // ================-----------------------------------------------------------------
 
 module cyt_top (
-{% if cnfg.fdev != 'v80' and (cnfg.fdev != 'vck5000' or cnfg.en_net) %}
+{% if cnfg.fdev != 'v80' %}
     // TODO (Versal): Add networking support
     // GT 0
     (* io_buffer_type = "none" *) input  wire[3:0]            gt0_rxp_in,
@@ -67,12 +67,12 @@ module cyt_top (
 {% endif %}
 {% endif %}
 {% endif %}    
-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fdev == 'v80' and cnfg.en_dcard) %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fpga_arch == 'versal' and cnfg.en_dcard) %}
     // DDR4 0
     (* io_buffer_type = "none" *) output wire                 c0_ddr4_act_n,
     (* io_buffer_type = "none" *) output wire[16:0]           c0_ddr4_adr,
     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_ba,
-    {% if cnfg.fdev == 'v80' %}
+    {% if cnfg.fpga_arch == 'versal' %}
     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_bg,
     {% else %}
     (* io_buffer_type = "none" *) output wire[1:0]            c0_ddr4_bg,
@@ -81,10 +81,17 @@ module cyt_top (
     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_ck_t,
     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_cke,
     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_cs_n,
+    {% if cnfg.fdev == 'vck5000' %}
+    (* io_buffer_type = "none" *) inout  wire[63:0]           c0_ddr4_dq,
+    {% else %}
     (* io_buffer_type = "none" *) inout  wire[71:0]           c0_ddr4_dq,
+    {% endif %}
     {% if cnfg.fdev == 'v80' %}
     (* io_buffer_type = "none" *) inout  wire[8:0]            c0_ddr4_dqs_c,
     (* io_buffer_type = "none" *) inout  wire[8:0]            c0_ddr4_dqs_t,
+    {% elif cnfg.fdev == 'vck5000' %}
+    (* io_buffer_type = "none" *) inout  wire[7:0]            c0_ddr4_dqs_c,
+    (* io_buffer_type = "none" *) inout  wire[7:0]            c0_ddr4_dqs_t,
     {% else %}
     (* io_buffer_type = "none" *) inout  wire[17:0]           c0_ddr4_dqs_c,
     (* io_buffer_type = "none" *) inout  wire[17:0]           c0_ddr4_dqs_t,
@@ -92,6 +99,8 @@ module cyt_top (
     (* io_buffer_type = "none" *) output wire[0:0]            c0_ddr4_odt,
     {% if cnfg.fdev == 'v80' %}
     (* io_buffer_type = "none" *) inout  wire[8:0]            c0_ddr4_dm_n,
+    {% elif cnfg.fdev == 'vck5000' %}
+    (* io_buffer_type = "none" *) inout  wire[7:0]            c0_ddr4_dm_n,
     {% else %}
     (* io_buffer_type = "none" *) output wire                 c0_ddr4_par,
     {% endif %}
@@ -155,7 +164,7 @@ module cyt_top (
     (* io_buffer_type = "none" *) input  wire                 c3_sys_clk_n,
     {% endif %}
     {% if cnfg.fdev == 'vck5000' and cnfg.en_dcard %}
-    {% for i in range(0, cnfg.n_ddr_chan) %}
+    {% for i in range(1, cnfg.n_ddr_chan) %}
     // DDR4 {{ i }}
     (* io_buffer_type = "none" *) output wire                 c{{ i }}_ddr4_act_n,
     (* io_buffer_type = "none" *) output wire[16:0]           c{{ i }}_ddr4_adr,
@@ -543,7 +552,7 @@ module cyt_top (
         .m_dma_wr_req_{{ i }}_rsp     (dma_wr_req_sh2st[{{ i }}].rsp),
 
     {% endfor %}
-    {% if cnfg.fdev != 'v80' and (cnfg.fdev != 'vck5000' or cnfg.en_net) %}  
+    {% if cnfg.fdev != 'v80' %}  
         // I/O
         .gt0_rxp_in(gt0_rxp_in),
         .gt0_rxn_in(gt0_rxn_in),
@@ -560,7 +569,7 @@ module cyt_top (
         .gt1_refclk_n(gt1_refclk_n),
     {% endif %}
     {% endif %}
-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fdev == 'v80' and cnfg.en_dcard) %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fpga_arch == 'versal' and cnfg.en_dcard) %}
         .c0_ddr4_act_n(c0_ddr4_act_n),
         .c0_ddr4_adr(c0_ddr4_adr),
         .c0_ddr4_ba(c0_ddr4_ba),
@@ -573,7 +582,7 @@ module cyt_top (
         .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
         .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
         .c0_ddr4_odt(c0_ddr4_odt),
-        {% if cnfg.fdev == 'v80' %}
+        {% if cnfg.fpga_arch == 'versal' %}
         .c0_ddr4_dm_n(c0_ddr4_dm_n),
         {% else %}
         .c0_ddr4_par(c0_ddr4_par),
@@ -637,7 +646,7 @@ module cyt_top (
         .c3_sys_clk_n(c3_sys_clk_n),
     {% endif %}
     {% if cnfg.fdev == 'vck5000' and cnfg.en_dcard %}
-    {% for i in range(0, cnfg.n_ddr_chan) %}
+    {% for i in range(1, cnfg.n_ddr_chan) %}
         .c{{ i }}_ddr4_act_n(c{{ i }}_ddr4_act_n),
         .c{{ i }}_ddr4_adr(c{{ i }}_ddr4_adr),
         .c{{ i }}_ddr4_ba(c{{ i }}_ddr4_ba),

@@ -1,7 +1,7 @@
 # Coyote
 
 ## Introduction & motivation
-Open-source FPGA shell/run-time for AMD Alveo U55C/U280/U250/U200 (UltraScale+) and V80 (Versal) FPGAs. It has three layers: static, dynamic (services) and application (vFPGAs), plus a Linux kernel driver and the C++ library libcoyote. 
+Open-source FPGA shell/run-time for AMD Alveo U55C/U280/U250/U200 (UltraScale+) and V80, VCK5000 (Versal) FPGAs. It has three layers: static, dynamic (services) and application (vFPGAs), plus a Linux kernel driver and the C++ library libcoyote. 
 
 Coyote simplifies the deployment of applications on FPGAs and the integration of FPGAs in complex computer systems by providing high-level abstractions: (1) a set of standard interfaces in so-called vFPGAs that can host arbitrary user applications; these interfaces allow user applications to interact with the host, memory and network, expose memory-mapped registers and raise interrupts, (2) a high-level, easy to use C++ runtime which allows host software to control user applications, (3) complete networking stacks in FPGA fabric (RoCEv2 RDMA, TCP/IP), which the apps can use to communicate with other nodes, (4) a memory virtualization layer that abstracts access to host, GPU and FPGA-side HBM memory, (5) the necessary functionality to reconfigure the FPGA on the fly and (6) low-level infrastructure plumbing (e.g, DMA logic).
 
@@ -46,7 +46,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 
 ## Gotchas
 - The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`.
-- Networking (`EN_RDMA`/`EN_TCP`/`EN_SNIFFER`) is a CMake fatal error on Versal. The sniffer needs `EN_RDMA`.
+- Networking (`EN_RDMA`/`EN_TCP`/`EN_SNIFFER`) is a CMake fatal error on the V80. The VCK5000 has no prebuilt static layer: static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`). The sniffer needs `EN_RDMA`.
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.
 - In the app flow (`BUILD_APP`), shell parameters from `export.cmake` override any `-D` you pass.
 - `N_REGIONS` ≤ 15: MSI-X vector 15 is reserved for reconfiguration.

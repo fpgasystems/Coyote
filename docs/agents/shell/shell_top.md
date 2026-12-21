@@ -138,7 +138,7 @@ The packed `axi_xbar_*` buses in the template concatenate masters as [lTlb | sTl
 
 ## 3. Shell-level registers: `shell_slave` (`axi_cnfg`)
 
-Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64-bit regs, byte offset = index*8; BAR2 + offset). Driver view: `struct cyt_shell_cnfg_regs` ([coyote_defs.h](../../../driver/include/coyote_defs.h)), mapped once in [pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma.c](../../../driver/src/platform/pci_qdma.c) as `bd_data->shell_cnfg` (`ioremap` of BAR2+0, 32 KB). Mostly read at probe; some written by driver.
+Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64-bit regs, byte offset = index*8; BAR2 + offset). Driver view: `struct cyt_shell_cnfg_regs` ([coyote_defs.h](../../../driver/include/coyote_defs.h)), mapped once in [pci_xdma.c](../../../driver/src/platform/pci_xdma.c) / [pci_qdma_core.c](../../../driver/src/platform/pci_qdma_core.c) as `bd_data->shell_cnfg` (`ioremap` of BAR2+0, 32 KB). Mostly read at probe; some written by driver.
 
 | Idx (byte) | RTL name | Dir | Contents | Driver field / accessor |
 |---|---|---|---|---|
@@ -146,7 +146,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 1 (0x08) | `N_CHAN_REG` | R | `N_CHAN` | `n_chan` -> `n_fpga_chan` |
 | 2 (0x10) | `N_REGIONS_REG` | R | `N_REGIONS` | `n_regions` -> `n_fpga_reg` |
 | 3 (0x18) | `CTRL_CNFG_REG` | R | [0] `AVX_FLOW`, [1] BPSS(=1), [2] TLBF(=0), [3] `WB_FLOW`, [7:4] `TLB_S_ORDER`, [11:8] `N_S_ASSOC`, [15:12] `TLB_L_ORDER`, [19:16] `N_L_ASSOC`, [25:20] `PG_S_BITS`, [31:26] `PG_L_BITS` | `ctrl_cnfg`; masks `EN_AVX_MASK`, `TLB_*_MASK` -> `stlb_meta/ltlb_meta`, `en_avx`, `en_wb`. Also forwarded to SW (`IOCTL_READ_SHELL_CONFIG` `tmp[1]`) |
-| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_STRM_AXI`, [14:9] `N_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_strm`, `en_mem` (bit 1 or 2), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
+| 4 (0x20) | `MEM_CNFG_REG` | R | [0] `STRM_FLOW`, [1] `HBM_FLOW`, [2] `DDR_FLOW` (card streams to HBM / DDR), [8:3] `N_STRM_AXI`, [14:9] `N_CARD_AXI`, [15] `BLOCK_MEM_IMPL_EN` (Versal HBM block impl), [39:32] `N_MEM_BLOCKS`, [45:40] `MEM_BLOCK_BITS` (log2 block size; card-memory layout for the driver allocator) | `mem_cnfg` -> `en_strm`, `en_hbm` (bit 1), `en_ddr` (bit 2), `en_card_mem` (either), `n_host_axi`, `n_card_axi`, `en_block_mem`, `n_mem_blocks`, `mem_block_size` |
 | 5 (0x28) | `PR_CNFG_REG` | R | `PR_FLOW` | `pr_cnfg` -> `en_pr` |
 | 6 (0x30) | `SHELL_PBLOCK_CNFG_REG` | R | `SHELL_PBLOCK_EN` | `shell_pblock_cnfg` -> `en_shell_pblock` |
 | 7 (0x38) | `RDMA_CNFG_REG` | R | [0] `RDMA_FLOW`, [1] `QSFP` | `rdma_cnfg` -> `en_rdma`, `qsfp` |

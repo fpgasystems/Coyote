@@ -291,7 +291,7 @@ package lynxTypes;
     localparam integer RDMA_N_WR_OUTSTANDING = 16;
     localparam integer RDMA_MAX_SINGLE_READ = 32 * 1024;
     localparam integer RDMA_WR_NET_THRS = 256; // beats
-    localparam integer RDMA_MEM_SHIFT = {% if cnfg.fdev == 'vck5000' %}0{% else %}27{% endif %};
+    localparam integer RDMA_MEM_SHIFT = {% if cnfg.fpga_arch == 'versal' %}0{% else %}27{% endif %};
 
     // Network TCP/IP
     localparam integer N_TCP_CHANNELS = 2;
