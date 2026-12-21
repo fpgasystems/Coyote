@@ -799,10 +799,11 @@ macro(validation_checks_hw)
         period_calc("1000.0 / ${SCLK_F}" SCLK_P)
 
         # Network HLS clock variables
+        # CLOCK_PERIOD is cached (FORCE): the HLS cores set a cached default, which would otherwise remove a normal variable (CMP0126)
         if (EN_NCLK)
-            set(CLOCK_PERIOD ${NCLK_P})
+            set(CLOCK_PERIOD ${NCLK_P} CACHE STRING "Network HLS clock period [ns]" FORCE)
         else()
-            set(CLOCK_PERIOD ${ACLK_P})
+            set(CLOCK_PERIOD ${ACLK_P} CACHE STRING "Network HLS clock period [ns]" FORCE)
         endif()
         set(CLOCK_UNCERTAINTY "${HLS_CLOCK_UNCERTAINTY}%")
         ##
