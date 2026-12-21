@@ -98,6 +98,11 @@ if {$cfg(fdev) eq "enzian"} {
     }
 }
 
+# RS-FEC (common to all UltraScale+ CMAC instantiations above)
+if {$cfg(en_rsfec) eq 1} {
+    set_property CONFIG.INCLUDE_RS_FEC {1} [get_ips cmac_usplus_axis_0]
+}
+
 ##
 ## Network module
 ##

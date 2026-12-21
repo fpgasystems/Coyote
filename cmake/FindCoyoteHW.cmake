@@ -170,6 +170,12 @@ set(EN_NET_0 1 CACHE STRING "QSFP port 0")
 # Use QSFP port 1
 set(EN_NET_1 0 CACHE STRING "QSFP port 1")
 
+# RS-FEC on the CMAC (UltraScale+ only); disabled by default, since it depends on the link partner/switch configuration
+set(EN_RSFEC 0 CACHE STRING "Enable RS-FEC on the CMAC")
+
+# CMAC GT TX swing of ~0.9-1 Vppd (can improve 100G DAC link stability; UltraScale+ only); if disabled, the TX swing is left at its minimum (default)
+set(DAC100G_TXDIFFCTL 0 CACHE STRING "Standard 100G TX swing on the CMAC GTs")
+
 ##
 ## RECONFIGURATION
 ##
@@ -734,6 +740,14 @@ macro(validation_checks_hw)
             if(EN_NET_1)
                 set(QSFP 1)
             endif()
+        endif()
+
+        # RS-FEC and TX swing settings on the CMAC, only on UltraScale+ devices
+        if(EN_RSFEC AND FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "EN_RSFEC is only supported on UltraScale+ devices.")
+        endif()
+        if(DAC100G_TXDIFFCTL AND FPGA_ARCH STREQUAL "versal")
+            message(FATAL_ERROR "DAC100G_TXDIFFCTL is only supported on UltraScale+ devices.")
         endif()
 
         ##
