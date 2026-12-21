@@ -9,7 +9,7 @@
 - Coyote provides OS-like abstractions on the FPGA, packaged as a reusable **shell**:
   - **Processes/threads →** vFPGAs (spatially partitioned app regions, optionally reconfigurable) + software `cThread`s (up to `N_CTID_MAX=64` SW threads per vFPGA, distinguished in HW by `ctid`).
   - **Virtual memory →** per-vFPGA MMU/TLBs, shared virtual address space with the host process (host memory, FPGA card memory, GPU memory via dmabuf); TLB misses are served by the driver.
-  - **Services →** host DMA, card memory (HBM/DDR, striping), 100G RoCEv2 RDMA, TCP/IP (RX DDR bypass only; not on the V80), packet sniffer (requires `EN_RDMA`).
+  - **Services →** host DMA, card memory (HBM/DDR, striping), RoCEv2 RDMA (100G; V80: 200G), TCP/IP (RX DDR bypass only), packet sniffer (requires `EN_RDMA`).
   - **Execution environment / ABI →** one *unified user logic interface* per vFPGA (AXI4-Lite CSRs, send/completion queues, AXI4-Stream data to host/card/network, interrupts).
   - **Reconfiguration →** run-time shell reconfiguration (swap services + apps) and app reconfiguration of single vFPGAs, without taking the device offline.
 - v2 vs v1 (OSDI'20 / thesis): services moved from the static layer into the reconfigurable shell (three layers), unified interface with multiple parallel streams, multithreading, FPGA-initiated DMA, generic interrupts, QDMA/Versal support, GPU P2P.
@@ -28,7 +28,7 @@ FPGA
   SHELL (reconfigurable) = DYNAMIC (SERVICE) LAYER + APPLICATION LAYER
     shell_ctrl_cc: clocks aclk/nclk/uclk + AXI xbar; shell_slave regs
     per region: cnfg_slave(_avx), user_wrapper, MMU (TLBs, credits, arbiters)
-    card memory: HBM/DDR, striping, CDMA | network: CMAC + RoCEv2/TCP, sniffer
+    card memory: HBM/DDR, striping, CDMA | network: CMAC/MRMAC/DCMAC + RoCEv2/TCP, sniffer
     vFPGA_0 .. vFPGA_{N_REGIONS-1} (N_REGIONS <= 15)
 ```
 - **Shell** = dynamic + application layer, built against a locked static checkpoint ([hw/checkpoints/](../../hw/checkpoints/)). PR nesting differs per architecture, see the [summary](#ultrascale-vs-versal-summary).
@@ -73,11 +73,11 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial); `PCIE_BIFURCATED`: vFPGA PR only, each shell with its own vFPGA partitions ([reconfig.md](static/reconfig.md#24-versal-with-pcie-bifurcation-two-pr-engines-one-keyhole)) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
 | Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only); `PCIE_BIFURCATED`: one HBM stack per shell; VCK5000: four DDR4 controllers, one block each ([memory.md](services/memory.md)) |
-| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | V80: **not supported** (CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set); VCK5000: MRMAC 100G on QSFP port 0 ([network.md](services/network.md#ultrascale-vs-versal)) |
+| Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | V80: DCMAC 200G on QSFP port 0, static flow only, no RDMA retransmission (NET-22); VCK5000: MRMAC 100G on QSFP port 0 ([network.md](services/network.md#ultrascale-vs-versal)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400; VCK5000: static on the 250 MHz user clock of the CPM4 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`); VCK5000: none, static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`, `PCIE_GEN=4`) |
 | Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma_core.c`; queue setup in `pci_qdma_cpm5_ext.c` or `pci_qdma_cpm4_ext.c`, selected at probe) |
-| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); VCK5000: 2022.2 to 2026.1 (static flow) |
+| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); V80 networking: 2025.1 or newer (DCMAC); VCK5000: 2022.2 to 2026.1 (static flow) |
 
 Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ultrascale_plus,versal}/`, `{% if cnfg.fpga_arch == ... %}` blocks in common templates, and `#ifdef PLATFORM_*` in the driver.
 
@@ -172,5 +172,5 @@ All known defects live in one table, [known_issues.md](known_issues.md) (ID, sev
 | Writeback (WB) | `EN_WB=1`: completion counters DMA'd to host memory for `checkCompleted`; otherwise read over MMIO. |
 | PR / EOS | Partial reconfiguration / end-of-startup (PR done, releases decoupling/reset). |
 | AVX path | `EN_AVX`: 256-bit command/register access via `axim_ctrl` for faster command posting. |
-| TCP | `EN_TCP` (UltraScale+): HLS TOE plus the shell's per-vFPGA RX queues and TX round robin ([services/network.md](services/network.md)); example 13. Connections are managed from SW (`cThread::listenTcp`, `openConnTcp`, `closeConnTcp`). |
+| TCP | `EN_TCP`: HLS TOE plus the shell's per-vFPGA RX queues and TX round robin ([services/network.md](services/network.md)); example 13. Connections are managed from SW (`cThread::listenTcp`, `openConnTcp`, `closeConnTcp`). |
 | US+ / Versal | `ultrascale_plus` (XDMA) vs `versal` (QDMA + NoC) architecture families. |

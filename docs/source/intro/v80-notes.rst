@@ -16,7 +16,7 @@ In short, the new features for the V80 are:
 .. note::  Coyote aims to provide a program once, run anywhere environment for supported devices. This means that applications developed and tested on one device (e.g., U55C) can also run on another device, such as the V80, without modifications.
 
 
-Networking support will be added shortly. By default, the V80 uses HBM as card memory; the on-board DDR4 can be used instead (see DDR configuration below).
+Networking uses the 200G DCMAC on QSFP port 0. It requires the static flow (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`) and Vivado 2025.1 or newer, and RDMA has no retransmission yet, so it needs a lossless link. By default, the V80 uses HBM as card memory; the on-board DDR4 can be used instead (see DDR configuration below).
 
 The following table summarises the examples/features supported on the V80:
 

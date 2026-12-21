@@ -46,7 +46,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 
 ## Gotchas
 - The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`. The VCK5000 has no prebuilt static layer: static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`).
-- Networking (`EN_RDMA`/`EN_TCP`/`EN_SNIFFER`) is a CMake fatal error on the V80. The sniffer needs `EN_RDMA`.
+- V80 networking (DCMAC, QSFP 0) needs the static flow and Vivado ≥ 2025.1, and has no RDMA retransmission (NET-22). `NET_DCMAC` is V80-only; the VCK5000 uses the MRMAC. The sniffer needs `EN_RDMA`.
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.
 - In the app flow (`BUILD_APP`), shell parameters from `export.cmake` override any `-D` you pass.
 - `N_REGIONS` ≤ 15: MSI-X vector 15 is reserved for reconfiguration.

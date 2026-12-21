@@ -169,15 +169,15 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
-| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not V80 (fatal) |
+| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | V80: no retransmission (NET-22) |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
-| `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | Not V80 (fatal) |
+| `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | V80: card memory one block smaller ([memory.md](../services/memory.md)) |
 | `N_TCP_AXI` | 1 | >=1 | TCP streams/vFPGA | |
 | `TCP_RX_QUEUE_BYTES` | 262080 | multiple of 64, 64..262080 | Per-vFPGA TCP RX queue and initial TOE RX credit; one vFPGA's RX is at most this per RTT ([network.md](../services/network.md#51-tcpip-toe-on-the-generic-interfaces)) | |
-| `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | 0/1, vFPGA id | Packet sniffer; turns on `EN_NET`. Needs `EN_RDMA` or `EN_TCP` too (example 11 sets `EN_RDMA=1`): the network HLS subdirs are gated on `EN_TCP OR EN_RDMA`, so a sniffer-only build has no `services` target and `make project` fails at `make services` | Not V80 (fatal) |
+| `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | 0/1, vFPGA id | Packet sniffer; turns on `EN_NET`. Needs `EN_RDMA` or `EN_TCP` too (example 11 sets `EN_RDMA=1`): the network HLS subdirs are gated on `EN_TCP OR EN_RDMA`, so a sniffer-only build has no `services` target and `make project` fails at `make services` | |
 | `EN_XTERM` | 1 | 0/1 | Colored (`tput`) Tcl console output via `color` proc in `base.tcl`; set 0 for plain logs | |
-| `EN_NET_0` / `EN_NET_1` | 1 / 0 | exactly one (both = fatal) | QSFP port (`QSFP` = 0/1) | U55C/U280/U250/U200; VCK5000: `EN_NET_0` only (fatal) |
-| `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC (VCK5000: MRMAC); fatal on the V80 | |
+| `EN_NET_0` / `EN_NET_1` | 1 / 0 | exactly one (both = fatal) | QSFP port (`QSFP` = 0/1) | U55C/U280/U250/U200; VCK5000 and V80: `EN_NET_0` only (fatal) |
+| `EN_NET` | *derived (reference)* | `EN_RDMA\|EN_TCP\|EN_SNIFFER` | Adds `hw/services/network` subdir, `network_infrastructure.tcl`, CMAC (VCK5000: MRMAC; V80: DCMAC); V80: static flow and Vivado >= 2025.1 (fatal) | |
 | `PMTU_BYTES` | 4096 | power of 2 up to 32768 effective (FIFO sizing in `common_infrastructure.tcl`) | Max packet size; splits transfers; sizes data FIFOs (`axis_data_fifo_512` depth = `N_OUTSTANDING*pmtu/64`); also HLS RoCE config | |
 | `N_OUTSTANDING` | 8 | | Outstanding transactions; scales FIFO depths | Versal/QDMA: driver `QDMA_N_ACTIVE_QUEUES` (64) must be >= `3*N_OUTSTANDING`, else rebuild driver |
 | `ACLK_F` | 250 | MHz | Shell/system clock; `ACLK_P=1000/ACLK_F` | |
@@ -227,8 +227,8 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
-- Versal: `PCIE_GEN` not 4/5; `EN_NET` (networking) on the V80; VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
-- `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80`, `PCIE_GEN=5` or `BUILD_STATIC=1`, or with `EN_SHELL_PBLOCK`, DDR card memory (`EN_DCARD`) or networking (`EN_NET`; also fatal on the V80). Checked for each shell.
+- Versal: `PCIE_GEN` not 4/5; V80 networking (`EN_NET`) with `EN_NET_1`, without `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no network ports in the prebuilt static layer or the shell pblock), or with Vivado older than 2025.1 (DCMAC BD; `vivado -version` is run at configure time); VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80`, `PCIE_GEN=5` or `BUILD_STATIC=1`, or with `EN_SHELL_PBLOCK`, DDR card memory (`EN_DCARD`) or networking (`EN_NET`). Checked for each shell.
 - Per-shell configuration (§2.1): `SHELL_IDX` not 0/1 or 1 without `PCIE_BIFURCATED=1` or before shell 0 is saved; apps loaded for another `N_REGIONS`; `SHELL_IDX` set but not saved; a per-shell value changed after the last save; a `SHELL_EQUAL_VARS` value differing between the shells; `save_shell_config()` or (with saved shells) `load_apps()` after `validation_checks_hw()`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
@@ -309,7 +309,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 |---|---|---|
 | `base.tcl` | all | dirs (`build/{checkpoints,reports,logs,bitstreams,iprepo}`), `cfg()`; `color` helper; warns if `iprepo` missing |
 | `cr_static.tcl` | `project` (static) | project `<prj>_static`; `write_hdl 0`; adds `hw/hdl/{pkg,static}`, constraints `hw/constraints/<dev>/static/synth`; sources `pci_infrastructure.tcl` + `hw/bd/<arch>/cr_pci.tcl` (`design_static` BD, hierarchical) |
-| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net (VCK5000: `mrmac` instead of `cmac`); IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_mrmac` (VCK5000 with `EN_NET`), `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
+| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net (VCK5000: `mrmac`, V80: `dcmac` instead of `cmac`); IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_mrmac` (VCK5000 with `EN_NET`), `cr_dcmac` (V80 with `EN_NET`), `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
 | `cr_user.tcl` | `project` | project per (cfg, region) `<prj>_config_<i>/user_c<i>_<j>`, top `design_user_wrapper_<j>`; `write_hdl 2`; with `load_apps`: copies `hdl/` (raw), creates `<kernel>_hls_ip` instances, adds Spinal Verilog, copies `vfpga_top.svh`, sources `init_ip.tcl`. Versal: synthesised **out-of-context** (ILA/DebugHub reasons) |
 | `cr_sim.tcl` | `sim` | single project `<build>/sim`, top `tb_user`, config 0 region 0 only |
 | `synth_*.tcl` | `synth` | `launch_runs -jobs COMP_CORES synth_1`, write `*_synthed.dcp` + utilization report. `synth_user` loops serially over configs/regions |
