@@ -116,8 +116,20 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                     return -EIO;
                 }
 
-                // Clean up current shell state
-                shell_pci_remove(bus_data);
+                // Check that the ICAP is available
+                #ifdef PLATFORM_ULTRASCALE_PLUS
+                if (!((bus_data->stat_cnfg->reconfig_stat >> RECONFIG_STAT_ICAP_AVAIL_BIT) & 0x1)) {
+                    pr_warn("ICAP not available, cannot reconfigure shell\n");
+                    mutex_unlock(&device->rcnfg_lock);
+                    reconfig_buff_put(buff);
+                    return -EBUSY;
+                }
+                #endif
+
+                // Clean up current shell state; a failed shell reconfiguration has already removed it
+                if (!device->shell_removed) {
+                    shell_pci_remove(bus_data);
+                }
                 
                 // Decouple
                 bus_data->stat_cnfg->reconfig_dcpl_set = 0x1;
@@ -140,6 +152,24 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                 dbg_info("shell reconfiguration hardware time %llu us\n", (ktime_get_ns() - hw_start_time) / 1000);
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
 
+                // Check that the bitstream was loaded (ret_val is 0 here); if not, the shell stays removed and decoupled
+                #ifdef PLATFORM_ULTRASCALE_PLUS
+                uint32_t icap_stat = bus_data->stat_cnfg->reconfig_stat;
+                if ((icap_stat >> RECONFIG_STAT_ICAP_PRERROR_BIT) & 0x1) {
+                    pr_warn("ICAP error in shell bitstream, shell stays removed\n");
+                    ret_val = -EBADMSG;
+                } else if (!((icap_stat >> RECONFIG_STAT_ICAP_PRDONE_BIT) & 0x1)) {
+                    pr_warn("shell bitstream not loaded by ICAP, shell stays removed\n");
+                    ret_val = -ENOEXEC;
+                }
+                #endif
+                if (ret_val) {
+                    device->shell_removed = true;
+                    mutex_unlock(&device->rcnfg_lock);
+                    reconfig_buff_put(buff);
+                    return ret_val;
+                }
+
                 // Reset end-of-start up time (active-low)
                 bus_data->stat_cnfg->reconfig_eost_reset = 0x0;
                 wmb();
@@ -153,6 +183,7 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                 dbg_info("shell reconfiguration complete, coupling the design and unlocking mutex\n");
                 bus_data->stat_cnfg->reconfig_dcpl_clr = 0x1;
                 shell_pci_init(bus_data);
+                device->shell_removed = false;
                 mutex_unlock(&device->rcnfg_lock);
                 reconfig_buff_put(buff);
 
@@ -204,6 +235,24 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                     return -EIO;
                 }
 
+                // A failed shell reconfiguration left no shell whose vFPGAs could be reconfigured
+                if (device->shell_removed) {
+                    pr_warn("no shell loaded, cannot reconfigure vFPGA %lu\n", tmp[4]);
+                    mutex_unlock(&device->rcnfg_lock);
+                    reconfig_buff_put(buff);
+                    return -ENODEV;
+                }
+
+                // Check that the ICAP is available
+                #ifdef PLATFORM_ULTRASCALE_PLUS
+                if (!((bus_data->stat_cnfg->reconfig_stat >> RECONFIG_STAT_ICAP_AVAIL_BIT) & 0x1)) {
+                    pr_warn("ICAP not available, cannot reconfigure vFPGA %lu\n", tmp[4]);
+                    mutex_unlock(&device->rcnfg_lock);
+                    reconfig_buff_put(buff);
+                    return -EBUSY;
+                }
+                #endif
+
                 // Decouple
                 bus_data->shell_cnfg->reconfig_dcpl_app_set = (1 << (uint32_t) tmp[4]);
 
@@ -223,6 +272,23 @@ long reconfig_dev_ioctl(struct file *file, unsigned int command, unsigned long a
                 }
                 dbg_info("app reconfiguration hardware time %llu us\n", (ktime_get_ns() - hw_start_time) / 1000);
                 atomic_set(&device->wait_rcnfg, FLAG_CLR);
+
+                // Check that the bitstream was loaded (ret_val is 0 here); if not, the vFPGA stays decoupled
+                #ifdef PLATFORM_ULTRASCALE_PLUS
+                uint32_t icap_stat = bus_data->stat_cnfg->reconfig_stat;
+                if ((icap_stat >> RECONFIG_STAT_ICAP_PRERROR_BIT) & 0x1) {
+                    pr_warn("ICAP error in app bitstream, vFPGA %lu stays decoupled\n", tmp[4]);
+                    ret_val = -EBADMSG;
+                } else if (!((icap_stat >> RECONFIG_STAT_ICAP_PRDONE_BIT) & 0x1)) {
+                    pr_warn("app bitstream not loaded by ICAP, vFPGA %lu stays decoupled\n", tmp[4]);
+                    ret_val = -ENOEXEC;
+                }
+                #endif
+                if (ret_val) {
+                    mutex_unlock(&device->rcnfg_lock);
+                    reconfig_buff_put(buff);
+                    return ret_val;
+                }
 
                 // Reset the vFPGA, still decoupled (bit 32 + vFPGA ID)
                 bus_data->shell_cnfg->reconfig_dcpl_app_set = (1ULL << (32 + (uint32_t) tmp[4]));

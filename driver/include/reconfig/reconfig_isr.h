@@ -32,7 +32,8 @@
 /**
  * @brief Handles incoming interrupts related to reconfiguration
  *
- * A reconfiguration interrupt issued by the FPGA corresponds to reconfiguration being completed successfuly 
+ * A reconfiguration interrupt issued by the FPGA marks the end of the reconfiguration (US+: eos_time cycles after the last ICAP beat);
+ * IOCTL_RECONFIGURE_(SHELL|APP) then checks whether the bitstream was loaded (US+: ICAP status in reconfig_stat)
  * Once picked up by this function, it sets the wait_rcnfg variable to SET, which is polled on during IOCTL_RECONFIGURE_(SHELL|APP)
  * Finally, it clears the memory-mapped interrupt register in the FPGA
  *

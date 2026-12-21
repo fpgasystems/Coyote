@@ -9,7 +9,7 @@
 | [static_slave.sv](../../../hw/hdl/static/static_slave.sv) | PR registers: descriptor FIFO, `PR_DONE`, `pr_irq`, `eos_resetn`, `decouple`, `eos_time` |
 | [static_top (US+)](../../../hw/templates/ultrascale_plus/static_top_tmplt.txt) | `pr_clock_converter` -> `pr_dwidth_converter` -> `pr_reg_slice` x`N_REG_PR` -> `ICAPE3`, `pr_cmplt` |
 | [static_top (Versal)](../../../hw/templates/versal/static_top_tmplt.txt) | `pr_ctrl_versal` + QDMA MM descriptor port `dsc_pr` |
-| [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+: asserts `eos` `eos_time` pclk cycles after last ICAP beat |
+| [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+: asserts `eos` `eos_time` pclk cycles after last ICAP beat; captures the ICAPE3 status (`icap_stat`) |
 | [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal: splits request into 32 KiB QDMA MM H2C descriptors to PMC keyhole; waits for `eos_pmc` |
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv), [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Static-side decoupling / reset selection |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | PR/WB channel counters |
@@ -64,9 +64,11 @@ host mem --XDMA H2C ch N_SCHAN (descriptor bypass)--> axis_dyn_out_int[N_SCHAN] 
   -> pr_cmplt: on (tvalid & tlast) wait eos_time pclk cycles -> eos -> CDC -> xclk -> static_slave
 ```
 
-- ICAP is write-only (`RDWRB=0`), `ICAP_AUTO_SWITCH="DISABLE"`. `PRDONE`, `PRERROR`, `AVAIL`, `O` are wired to internal nets (`icap_done`, ...) but unused. The timer replaces `PRDONE` because ICAP completions are not reliable on US+ (comment on the `eos_time` port in [static_slave.sv](../../../hw/hdl/static/static_slave.sv)); the `EOS_TIME` comment in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) attributes it to the done signal being lost across SLRs on the U55C.
+- ICAP is write-only (`RDWRB=0`), `ICAP_AUTO_SWITCH="DISABLE"`; `O` is unused.
 - `eos_time` = `PR_EOST_REG` (default `EOS_TIME`=1,000,000 pclk cycles = 5 ms at 200 MHz; driver module param `eost`). The timer starts at the last ICAP beat of the *whole* bitstream. For shell PR use the default; too small a value raises `pr_irq` before the region is live.
 - Throughput bound: 32-bit @ 200 MHz = 800 MB/s.
+- ICAP status (`pr_cmplt.icap_stat` -> `PR_STAT_REG` bits 2-4, [static_top.md](static_top.md#6-static_slave-register-map)): a window opens on the first ICAP beat, which clears the sticky bits, and closes with `eos`. In it, `ICAP_PRDONE` is set on a 0 -> 1 edge of `PRDONE` (a level left from the previous PR does not count) and `ICAP_PRERROR` on any high `PRERROR`; both hold until the next PR. `ICAP_AVAIL` is the live `AVAIL`. The driver checks them ([driver.md](../driver.md#reconfiguration)). Versal ties `icap_stat` to 0.
+- The IRQ stays on `eos`, not on `PRDONE`/`PRERROR`: `eos` follows the last beat of every image, so the PR stream is idle when the driver reads the status, and an image without a sync word raises neither signal.
 - `pr_stats`: counts request, completion (`rsp.done` = XDMA descriptor completed) and beats on channel `N_SCHAN`.
 - Decoupling uses `dcpl_static` (static <-> shell); PR data is not decoupled.
 
@@ -105,21 +107,21 @@ Registers: static `PR_DCPL_REG_SET/CLR` (0x24/0x28), `PR_EOST_RESET_REG` (0x20);
 
 **Shell reconfiguration (`IOCTL_RECONFIGURE_SHELL`, [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c)):**
 
-1. `mutex_lock(rcnfg_lock)`. Returns `-EIO` if an earlier reconfiguration timed out.
-2. `shell_pci_remove()`: disable vFPGA IRQs (US+), free vFPGA char devices, card memory, sysfs, HMM chunks.
+1. `mutex_lock(rcnfg_lock)`. Returns `-EIO` if an earlier reconfiguration timed out. US+: refused if the ICAP is not available.
+2. `shell_pci_remove()` (skipped if `reconfig_dev.shell_removed`): disable vFPGA IRQs (US+), free vFPGA char devices, card memory, sysfs, HMM chunks.
 3. `stat_cnfg->reconfig_dcpl_set = 1` (static decouple).
 4. `reconfigure_start()` pushes descriptors; PR data flows.
-5. `wait_event_timeout(waitqueue_rcnfg, wait_rcnfg == FLAG_SET, CYT_RCNFG_TIMEOUT_MS)` (woken by `reconfig_isr`); clear flag. On a timeout (or a stalled descriptor queue in step 4) the ioctl returns `-ETIMEDOUT` and skips steps 6-8: see [driver.md#reconfiguration](../driver.md#reconfiguration).
+5. `wait_event_timeout(waitqueue_rcnfg, wait_rcnfg == FLAG_SET, CYT_RCNFG_TIMEOUT_MS)` (woken by `reconfig_isr`); clear flag. On a timeout (or a stalled descriptor queue in step 4), or on US+ if the ICAP did not load the bitstream, the ioctl returns an error and skips steps 6-8: see [driver.md#reconfiguration](../driver.md#reconfiguration).
 6. `reconfig_eost_reset = 0; = 1` (resets `xresetn`: new shell comes out of reset).
 7. `reconfig_dcpl_clr = 1` (couple).
-8. `shell_pci_init()`: `read_shell_config()` (new `N_REGIONS`, features, TLB geometry), sysfs, card memory, new vFPGA devices, IRQs (`irq_setup(.., false)`; reconfig IRQ stays), US+ `vfpga_interrupts_enable`.
+8. `shell_pci_init()`: `read_shell_config()` (new `N_REGIONS`, features, TLB geometry), sysfs, card memory, new vFPGA devices, IRQs (`irq_setup(.., false)`; reconfig IRQ stays), US+ `vfpga_interrupts_enable`. Clears `shell_removed`.
 9. `mutex_unlock`.
 
 **App reconfiguration (`IOCTL_RECONFIGURE_APP`):**
 
-1. `mutex_lock`, then the same `-EIO` check.
+1. `mutex_lock`, then the same `-EIO` check; refused if a failed shell reconfiguration left no shell (`shell_removed`); then the US+ ICAP check.
 2. `shell_cnfg->reconfig_dcpl_app_set = 1 << vfid` (decouple that vFPGA).
-3. `reconfigure_start()`; wait for `reconfig_isr` as above. On a timeout the ioctl returns `-ETIMEDOUT` and skips steps 4-5, so the vFPGA stays decoupled.
+3. `reconfigure_start()`; wait for `reconfig_isr` as above. A timeout or, on US+, a bitstream not loaded skips steps 4-5, so the vFPGA stays decoupled.
 4. `shell_cnfg->reconfig_dcpl_app_set`, then `reconfig_dcpl_app_clr`, with `1ULL << (32 + vfid)` (`m_rst_pr`: resets the vFPGA while it is still decoupled).
 5. `shell_cnfg->reconfig_dcpl_app_clr = 1 << vfid`.
 6. `mutex_unlock`. No `shell_pci_*` and no `eos_resetn` pulse; the vFPGA device nodes remain.
@@ -181,7 +183,7 @@ VIO override (US+ only): `vio_static_decoupling.probe_out0 (pr_slct)=1` makes `d
 
 ### HW -> SW (reverse path)
 
-`eos` (US+: `pr_cmplt`; Versal: `eos_pmc`) -> `static_slave.PR_DONE` -> `pr_irq` = `usr_irq[15]` -> XDMA user IRQ 15 / QDMA `usr_irq_vec=15` -> MSI-X vector 15 (`FPGA_RECONFIG_IRQ_VECTOR`) -> [`reconfig_isr`](../../../driver/src/reconfig/reconfig_isr.c): `spin_lock_irqsave(irq_lock)`, `atomic_set(wait_rcnfg, FLAG_SET)`, `wake_up(waitqueue_rcnfg)`, write `reconfig_ctrl = RECONFIG_CTRL_IRQ_CLR_PENDING` -> the sleeping `reconfig_dev_ioctl` resumes (decouple release, shell re-init) -> `ioctl` returns -> `cRcnfg` returns. No eventfd / user callback is involved; the call is synchronous.
+`eos` (US+: `pr_cmplt`; Versal: `eos_pmc`) -> `static_slave.PR_DONE` -> `pr_irq` = `usr_irq[15]` -> XDMA user IRQ 15 / QDMA `usr_irq_vec=15` -> MSI-X vector 15 (`FPGA_RECONFIG_IRQ_VECTOR`) -> [`reconfig_isr`](../../../driver/src/reconfig/reconfig_isr.c): `spin_lock_irqsave(irq_lock)`, `atomic_set(wait_rcnfg, FLAG_SET)`, `wake_up(waitqueue_rcnfg)`, write `reconfig_ctrl = RECONFIG_CTRL_IRQ_CLR_PENDING` -> the sleeping `reconfig_dev_ioctl` resumes (US+: ICAP status check; decouple release, shell re-init) -> `ioctl` returns -> `cRcnfg` returns (or throws on a negative return). No eventfd / user callback is involved; the call is synchronous.
 
 IRQ registration: `irq_setup(bd_data, pdev, enable_reconfig_irq=true)` at probe (`request_irq(pci_irq_vector(15), reconfig_isr, ..., bd_data->reconfig_dev)`); US+ also `reconfig_interrupt_enable()` (`user_int_enable_w1s = 0x8000`) and `write_msix_vectors()`.
 
@@ -191,7 +193,7 @@ IRQ registration: `irq_setup(bd_data, pdev, enable_reconfig_irq=true)` at probe 
 |---|---|---|---|
 | `PR_ADDR_LOW/HIGH/LEN` (0x10/0x14/0x18) | `static_slave` -> FIFO `{paddr,len,last}` | `reconfigure_start` (`stat_cnfg->reconfig_addr_*`, `reconfig_len`) | via `IOCTL_RECONFIGURE_*` |
 | `PR_CTRL` (0x04): start/last/clear, read=FIFO count | `static_slave` | `reconfigure_start`, `reconfig_isr` | - |
-| `PR_STAT` (0x08): bit0 `PR_DONE`, bit1 `PR_READY` (descriptor FIFO `tready`); `PR_CNT` (0x0C) | `static_slave` | not read by the driver (`PR_READY` would be the natural flow-control signal for a throttle fix) | - |
+| `PR_STAT` (0x08): bit0 `PR_DONE`, bit1 `PR_READY` (descriptor FIFO `tready`), US+ bits 2-4 ICAP status; `PR_CNT` (0x0C) | `static_slave`, `pr_cmplt.icap_stat` | US+: ICAP bits in `reconfig_dev_ioctl`; `PR_DONE`/`PR_READY` not read (`PR_READY` would be the natural flow-control signal for a throttle fix) | errors of `reconfigureShell`/`reconfigureApp` |
 | `PR_EOST` (0x1C) | `pr_cmplt.eos_time` | `read_shell_config` (if `en_pr`), sysfs `cyt_attr_eost` | - |
 | `PR_EOST_RESET` (0x20) | `eos_resetn` -> `xresetn` | `pci_probe`, `IOCTL_RECONFIGURE_SHELL` | - |
 | `PR_DCPL_SET/CLR` (0x24/0x28) | `dcpl_static` | `IOCTL_RECONFIGURE_SHELL` | - |

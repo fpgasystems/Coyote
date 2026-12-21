@@ -36,7 +36,12 @@ module pr_cmplt (
     input  logic                pr_val,
     input  logic                pr_last,
     output logic                eos,
-    input  logic [31:0]         eos_time
+    input  logic [31:0]         eos_time,
+
+    input  logic                icap_avail,
+    input  logic                icap_done,
+    input  logic                icap_error,
+    output logic [2:0]          icap_stat
 );
 
 // -- FSM
@@ -46,6 +51,11 @@ logic [31:0] cnt_C, cnt_N;
 
 logic eos_p;
 logic [31:0] eos_time_p;
+
+logic win_C;
+logic icap_done_C;
+logic icap_done_prev;
+logic icap_error_C;
 
 // REG
 always_ff @( posedge pclk ) begin : PREG
@@ -94,6 +104,31 @@ end
 
 assign eos_p = (state_C == ST_DONE);
 
+// ICAP status window: opens on the first ICAP beat, which clears the sticky bits, and closes with eos_p
+// PRDONE counts only on a 0->1 change in the window (it stays high from the previous PR); PRERROR on any high
+always_ff @( posedge pclk ) begin : ICAP_STAT
+    if(presetn==1'b0) begin
+        win_C <= 1'b0;
+        icap_done_C <= 1'b0;
+        icap_done_prev <= 1'b0;
+        icap_error_C <= 1'b0;
+    end
+    else begin
+        icap_done_prev <= icap_done;
+
+        if(pr_val & ~win_C) begin
+            win_C <= 1'b1;
+            icap_done_C <= 1'b0;
+            icap_error_C <= 1'b0;
+        end
+        else if(win_C) begin
+            win_C <= ~eos_p;
+            icap_done_C <= icap_done_C | (icap_done & ~icap_done_prev);
+            icap_error_C <= icap_error_C | icap_error;
+        end
+    end
+end
+
 // Ccross
 // eos_p is a single pclk-cycle pulse; xpm_cdc_pulse yields one aclk-cycle pulse for any clock ratio
 xpm_cdc_pulse #(
@@ -129,6 +164,21 @@ xpm_cdc_array_single_inst (
                         // domain. It is assumed that each bit of the array is unrelated to the others. This
                         // is reflected in the constraints applied to this macro. To transfer a binary value
                         // losslessly across the two clock domains, use the XPM_CDC_GRAY macro instead.
+);
+
+// ICAP status: levels, each bit independent
+xpm_cdc_array_single #(
+   .DEST_SYNC_FF(4),   // DECIMAL; range: 2-10
+   .INIT_SYNC_FF(0),   // DECIMAL; 0=disable simulation init values, 1=enable simulation init values
+   .SIM_ASSERT_CHK(0), // DECIMAL; 0=disable simulation messages, 1=enable simulation messages
+   .SRC_INPUT_REG(1),  // DECIMAL; 0=do not register input, 1=register input
+   .WIDTH(3)           // DECIMAL; range: 1-1024
+)
+xpm_cdc_array_single_icap_stat (
+   .dest_out(icap_stat),
+   .dest_clk(aclk),
+   .src_clk(pclk),
+   .src_in({icap_error_C, icap_done_C, icap_avail})
 );
 
 endmodule

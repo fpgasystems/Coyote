@@ -374,6 +374,11 @@ extern bool en_hmm;
 #define RECONFIG_CTRL_START_LAST 0x7
 #define RECONFIG_CTRL_IRQ_CLR_PENDING 0x4
 
+// reconfig_stat bits, UltraScale+ only (ICAPE3); sticky from the first ICAP beat to EOS: PRDONE rose, PRERROR was high
+#define RECONFIG_STAT_ICAP_AVAIL_BIT 2
+#define RECONFIG_STAT_ICAP_PRDONE_BIT 3
+#define RECONFIG_STAT_ICAP_PRERROR_BIT 4
+
 #define MAX_RECONFIG_BUFF_NUM 128
 
 // Use 2 MB "hugepages" for reconfiguration buffers
@@ -1107,7 +1112,7 @@ struct reconfig_dev {
     /// File that allocated curr_buff. Its release frees the buffer if it was never mapped
     struct file *curr_buff_owner;
 
-    /// Set when a shell reconfiguration timed out: the shell is removed and its state is unknown
+    /// Set when a shell reconfiguration timed out or its bitstream was not loaded: the shell is removed and decoupled; cleared by a successful shell reconfiguration
     bool shell_removed;
 
     /// Set when a reconfiguration timed out: its bitstream may still be in the PR queue, so later reconfigurations are refused

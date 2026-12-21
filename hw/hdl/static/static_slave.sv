@@ -55,6 +55,9 @@ module static_slave (
   // Interrupt raised to the host after PR completion (i.e. once eos is asserted)
   output logic                    pr_irq,
 
+  // ICAPE3 status {PRERROR, PRDONE, AVAIL} from pr_cmplt (UltraScale+ only; tied to 0 on Versal)
+  input  logic [2:0]              icap_stat,
+
   // Host DMA statistics 
   input  hdma_stat_t              s_hdma_stats,
 
@@ -115,6 +118,9 @@ localparam integer PR_CTRL_REG        = 1;
 localparam integer PR_STAT_REG        = 2;
   localparam integer PR_DONE   = 0;     // PR completed
   localparam integer PR_READY  = 1;     // Descriptor queue ready signal
+  localparam integer ICAP_AVAIL   = 2;  // ICAPE3 AVAIL (live)
+  localparam integer ICAP_PRDONE  = 3;  // ICAPE3 PRDONE rose in the last PR (sticky, first ICAP beat to eos)
+  localparam integer ICAP_PRERROR = 4;  // ICAPE3 PRERROR seen high in the last PR (sticky, first ICAP beat to eos)
 // 3 (RO) : Total number of reconfigurations completed
 localparam integer PR_CNT_REG         = 3;
 // 4-5 (RW) : Physical address
@@ -248,7 +254,7 @@ always_ff @(posedge aclk) begin
         PR_CTRL_REG:
           axi_rdata <= pr_used;
         PR_STAT_REG:
-          axi_rdata[1:0] <= {pr_req.ready, slv_reg[PR_STAT_REG][PR_DONE]};
+          axi_rdata[4:0] <= {icap_stat, pr_req.ready, slv_reg[PR_STAT_REG][PR_DONE]};
         PR_CNT_REG:
           axi_rdata <= slv_reg[PR_CNT_REG];
         PR_ADDR_LOW_REG:

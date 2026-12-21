@@ -188,7 +188,7 @@ set(N_CONFIG 1 CACHE STRING "Number of PR configurations (for each vFPGA)")
 # Floorplan for PR; for more details on floorplans, Example 9: Partial Reconfiguration 
 set(FPLAN_PATH 0 CACHE STRING "Path to vFPGA floorplan; only applicable if EN_PR=1")
 
-# Number of clock cycles after which the loaded app is considered valid (due to the ICAP done signal being lost if crossing SLR regions on the U55C)
+# Number of clock cycles after the last ICAP beat after which the loaded app is considered valid and the PR IRQ is raised (US+)
 set(EOS_TIME 1000000 CACHE STRING "End of startup time.")
 
 # Enable explicit floor-planning & reconfiguration of the shell.

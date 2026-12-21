@@ -35,6 +35,7 @@ Status: `confirmed` = the defect was seen in the current code (brackets: what is
 | REC-09 | low | [coyote_sysfs.c](../../driver/src/coyote_sysfs.c) | `cyt_attr_eost_store` parses into `bus_data->eost` but writes the module param `eost` to the register. | Setting EOST via sysfs has no effect (old value written). Use `bus_data->eost`. | confirmed |
 | REC-10 | low | [coyote_setup.c](../../driver/src/coyote_setup.c) (`read_shell_config`), [coyote_sysfs.c](../../driver/src/coyote_sysfs.c) | `bus_data->eost` is only initialised when the shell has `EN_PR`; sysfs `cyt_attr_eost` shows 0/stale otherwise. | Cosmetic (HW keeps the `RECONFIG_EOS_TIME` default). | confirmed |
 | REC-11 | low | [reconfig_ops.c](../../driver/src/reconfig/reconfig_ops.c) | `IOCTL_PR_WB_STATS` copies `N_HDMA_STAT_CH_REGS` (4) of the 6 `N_PR_WB_STAT_REGS`; unused by SW. | Partial stats. Use `N_PR_WB_STAT_REGS`. | confirmed |
+| REC-12 | low | [pr_cmplt.sv](../../hw/hdl/static/common/pr/pr_cmplt.sv) | After a US+ `-EBADMSG` from a CRC error, `PRERROR` may stay high until the next image's sync word; `pr_cmplt` would then capture it and fail that image once (`-EBADMSG`) although it loaded. | One retry. Fix: ignore `PRERROR` in `pr_cmplt` until the image's first sync word. | unverified (needs a CRC error on hardware) |
 
 ## Shell registers (cnfg_slave / shell_slave)
 
