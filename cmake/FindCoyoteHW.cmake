@@ -634,6 +634,18 @@ macro(validation_checks_hw)
                 endif()
             endif()
 
+            # The TCP buffers start at MEM_OFFSET (TCP_MEM_OFFS in shell_slave.sv): the driver's card memory starts one block higher
+            # Not with HBM_IMPL=block, where the driver derives the HBM port of a card stream from N_MEM_BLOCKS (vfpga_gup.c)
+            if(EN_TCP)
+                if(CARD_MEM STREQUAL "ddr")
+                    MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
+                    set(MEM_BLOCK_BITS 31)
+                elseif(HBM_IMPL STREQUAL "unified")
+                    MATH(EXPR MEM_START "${MEM_OFFSET} + 536870912")
+                    set(N_MEM_BLOCKS 63)
+                endif()
+            endif()
+
             if (BUILD_SHELL OR BUILD_APP) 
                 message(" ** V80 with BUILD_SHELL=1 or BUILD_APP=1 selected, ignoring static layer clock frequency setting (SCLK_F) and defaulting to 333 MHz")
                 set(SCLK_F 333)
