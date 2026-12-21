@@ -121,6 +121,7 @@ module static_top (
     wire icap_avail;
     wire icap_error;
     wire icap_done;
+    wire [2:0] icap_stat;
     wire icap_csn;
     wire [31:0] icap_data;
     
@@ -275,6 +276,7 @@ module static_top (
         .eos(eos),
         .eos_time(eos_time),
         .pr_irq(usr_irq[15]),
+        .icap_stat(icap_stat),
         .s_hdma_stats(hdma_stats_stat),
         .s_axi_ctrl(axi_cnfg_int),
         .decouple(decouple_sw)
@@ -383,7 +385,11 @@ module static_top (
         .pr_val(axis_icap[N_REG_PR].tvalid),
         .pr_last(axis_icap[N_REG_PR].tlast),
         .eos(eos),
-        .eos_time(eos_time)
+        .eos_time(eos_time),
+        .icap_avail(icap_avail),
+        .icap_done(icap_done),
+        .icap_error(icap_error),
+        .icap_stat(icap_stat)
     );
     
     // Partial reconfiguration

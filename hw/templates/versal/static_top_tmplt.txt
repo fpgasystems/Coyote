@@ -695,6 +695,9 @@ module static_top (
         // Unlike UltraScale+, on Versal devices, the PMC issues an EOS signal after PR completion
         // Therefore, no need to wait for eos_time after PR
         .eos_time(),
+
+        // ICAP status, UltraScale+ only
+        .icap_stat(3'b0),
         
         // Decoupling
         .decouple({% if s == 0 %}decouple_sw{% else %}decouple_1{% endif %}),

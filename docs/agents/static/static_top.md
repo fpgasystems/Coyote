@@ -19,7 +19,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | [qdma_rd_wrapper.sv](../../../hw/hdl/static/qdma_rd_wrapper.sv), [qdma_wr_wrapper.sv](../../../hw/hdl/static/qdma_wr_wrapper.sv), [qdma_reg_slice.sv](../../../hw/hdl/static/qdma_reg_slice.sv), [qdma_interrupt_wrapper.sv](../../../hw/hdl/static/qdma_interrupt_wrapper.sv) | `dmaIntf` -> QDMA streaming bypass, IRQ serializer (Versal) |
 | [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) | Versal PR controller (QDMA MM descriptor to PMC SBI) |
 | [pr_arb_versal.sv](../../../hw/hdl/static/pr_arb_versal.sv) | Versal, `PCIE_BIFURCATED`: PMC keyhole arbiter between the two PR controllers |
-| [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+ PR completion (`eos`) after `eos_time` pclk cycles |
+| [pr_cmplt.sv](../../../hw/hdl/static/common/pr/pr_cmplt.sv) | US+ PR completion (`eos`) after `eos_time` pclk cycles; ICAPE3 status capture (`icap_stat`) |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | Counters on the PR/WB channel (`hdma_stat_t`) |
 | [common/decouplers/](../../../hw/hdl/static/common/decouplers/), [common/regs/](../../../hw/hdl/static/common/regs/) | `*_decoupler_static`, `*_reg_array_static` building blocks |
 | [lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt) | `lynxTypes` package: `N_HCHAN`, `N_SCHAN`, `STAT_PROBE`, `QDMA_*_QUEUE_*`, `dma_req_t`, `hdma_stat_t` |
@@ -114,7 +114,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | `eos_resetn` | Output of `dcpl_select_static` (SW register `PR_EOST_RESET_REG` bit 0, or VIO). Input port of `design_static`; low = reset shell domain. Default 1. |
 | `pclk`/`presetn` (US+) | 200 MHz PR/ICAP domain. `pr_clock_converter` (xclk->pclk), `pr_dwidth_converter`, `pr_reg_slice`, `pr_cmplt`, `ICAPE3` all run here. `presetn` from `proc_sys_reset_p` with `ext_reset_in=1`. |
 | `dclk`/`dresetn` (US+) | 100 MHz debug domain (`debug_hub_static`); also exported to shell for its ILA/VIO. |
-| `eos` (US+) | `pr_cmplt` -> 4-FF pulse CDC (`xpm_cdc_pulse`) -> xclk; one-cycle pulse `eos_time` pclk cycles after the **last** ICAP beat (`pr_val & pr_last`). `ICAPE3.PRDONE` is unused (wired to `icap_done`, not consumed): ICAP completions are not reliable on US+ (comment on the `eos_time` port in [static_slave.sv](../../../hw/hdl/static/static_slave.sv); `EOS_TIME` comment in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) cites the done signal being lost when crossing SLRs on the U55C). |
+| `eos` (US+) | `pr_cmplt` -> 4-FF pulse CDC (`xpm_cdc_pulse`) -> xclk; one-cycle pulse `eos_time` pclk cycles after the **last** ICAP beat (`pr_val & pr_last`). `ICAPE3.PRDONE` does not end the PR; it is captured (`icap_stat`) and checked by the driver after the IRQ ([reconfig.md](reconfig.md#21-ultrascale-xdma--icape3)). |
 | `eos_pmc`/`eos_ctrl` (Versal) | CIPS `eos` (PS_USE_STARTUP) -> `pr_ctrl_versal` synchronises it to `aclk` (`xpm_cdc_single`, `eos_pmc_s`) and pulses `eos_ctrl` in `ST_WAIT_EOS` once `eos_pmc_s` is high and the marker status of the last descriptor has been seen ([reconfig.md](reconfig.md#22-versal-cips-qdma-mm---pmc-sbi)). `PCIE_BIFURCATED`: `eos_pmc` also feeds `inst_pr_ctrl_1` (`eos_ctrl_1`). |
 | `eos_time` | `static_slave.PR_EOST_REG`, reset value `RECONFIG_EOS_TIME` (CMake `EOS_TIME`, default 1,000,000 = 5 ms @200 MHz). Driver module param `eost` overrides it **only** when the loaded shell has `EN_PR=1` (`read_shell_config`, [coyote_setup.c](../../../driver/src/coyote_setup.c), `if(data->en_pr)` block); US+ shell-only PR (`EN_PR=0`) therefore always uses the `RECONFIG_EOS_TIME` baked into the checkpoint's reset value. `shell_pci_init` re-runs `read_shell_config` after every shell swap. Unused on Versal. |
 | `sys_reset` (US+ template) | Constant 0, unused. `lckresetn` (clk_wiz locked) left open. |
@@ -142,7 +142,7 @@ AXI4-Lite, 32-bit, base = BAR0 (`bar_phys_addr[BAR_STAT_CONFIG]`). 32 word slots
 |---|---|---|---|---|
 | 0 | `0x00` | `PROBE_REG` (`probe`) | RO | `STAT_PROBE` (CMake `STATIC_PROBE`, default 1044942 = `0xFF1CE`); logged by the driver at probe (`dbg_info`); **not** exposed via sysfs (`cyt_attr_cnfg` prints only the shell probe) |
 | 1 | `0x04` | `PR_CTRL_REG` (`reconfig_ctrl`) | W (self-clearing) / R | W: bit0 `PR_START` (push descriptor into FIFO), bit1 `PR_CTL` (descriptor is last), bit2 `PR_CLR` (clear `PR_DONE`, deasserts `pr_irq`). Whole register cleared every cycle. R: FIFO write-data-count (`pr_used`), i.e. descriptors currently queued. Driver values: `RECONFIG_CTRL_START_MIDDLE=0x1`, `START_LAST=0x7`, `IRQ_CLR_PENDING=0x4`. Note `START_LAST` (0x7) also carries `PR_CLR`, so the last descriptor clears any stale `PR_DONE`/`pr_irq` before the new PR starts |
-| 2 | `0x08` | `PR_STAT_REG` (`reconfig_stat`) | RO | bit0 `PR_DONE` (set by `eos`, cleared by `PR_CLR`), bit1 `PR_READY` (= descriptor FIFO `s_axis_tready`) |
+| 2 | `0x08` | `PR_STAT_REG` (`reconfig_stat`) | RO | bit0 `PR_DONE` (set by `eos`, cleared by `PR_CLR`), bit1 `PR_READY` (= descriptor FIFO `s_axis_tready`); US+ only (0 on Versal): bit2 `ICAP_AVAIL` (live `AVAIL`), bit3 `ICAP_PRDONE`, bit4 `ICAP_PRERROR` (sticky, [reconfig.md](reconfig.md#21-ultrascale-xdma--icape3)) |
 | 3 | `0x0C` | `PR_CNT_REG` (`reconfig_cnt`) | RO | Number of `eos` events since reset |
 | 4 | `0x10` | `PR_ADDR_LOW_REG` (`reconfig_addr_low`) | RW | Host physical address [31:0] of bitstream chunk |
 | 5 | `0x14` | `PR_ADDR_HIGH_REG` (`reconfig_addr_high`) | RW | Address [43:32] (`PADDR_BITS=44`) |
@@ -231,7 +231,7 @@ Probe-time register use ([pci_xdma.c](../../../driver/src/platform/pci_xdma.c) /
 |---|---|---|---|
 | `PROBE` (0x00) | [static_slave.sv](../../../hw/hdl/static/static_slave.sv) | `read_shell_config()` -> `bd_data->probe_stat` | none (not exposed; `cyt_attr_cnfg` shows `probe_shell` only) |
 | `PR_CTRL/ADDR/LEN` (0x04,0x10-0x18) | `static_slave` PR FIFO | [`reconfigure_start`](../../../driver/src/reconfig/reconfig_hw.c) | `cRcnfg::reconfigureShell/App` -> `IOCTL_RECONFIGURE_{SHELL,APP}` |
-| `PR_STAT/CNT` (0x08,0x0C) | `static_slave` | not read by driver (only `reconfig_ctrl` readback for throttling) | none |
+| `PR_STAT/CNT` (0x08,0x0C) | `static_slave` | US+: `reconfig_stat` ICAP bits in `IOCTL_RECONFIGURE_{SHELL,APP}` ([reconfig.md](reconfig.md#3-decoupling-and-reset-sequencing)); `PR_CNT` not read | none |
 | `PR_EOST` (0x1C) | `static_slave` -> `pr_cmplt.eos_time` | `read_shell_config()` (only if shell has `EN_PR`); sysfs `cyt_attr_eost` show/store (user-visible; store ineffective, REC-09) | none directly (sysfs only) |
 | `PR_EOST_RESET` (0x20) | `static_slave.eos_resetn` -> `dcpl_select_static` -> BD `eos_resetn` | `pci_probe`, `IOCTL_RECONFIGURE_SHELL` | none |
 | `PR_DCPL_SET/CLR` (0x24,0x28) | `static_slave.decouple` | `IOCTL_RECONFIGURE_SHELL` (`reconfig_dcpl_set/clr`) | none |

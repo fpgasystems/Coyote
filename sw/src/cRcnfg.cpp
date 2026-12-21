@@ -26,6 +26,7 @@
 
 #include <coyote/cRcnfg.hpp>
 
+#include <cerrno>
 #include <cstring>
 
 namespace coyote {
@@ -159,12 +160,18 @@ void cRcnfg::reconfigureBase(bitstream_t bitstream, uint32_t vfid) {
 
 		DBG2("cRcnfg: Starting app reconfiguration");
 		if (ioctl(reconfig_dev_fd, IOCTL_RECONFIGURE_APP, &tmp)) {
+			if (errno == EBADMSG || errno == ENOEXEC) {
+				throw std::runtime_error("ERROR: App bitstream could not be loaded due to e.g., wrong or incomplete bitstream; the vFPGA is disabled until a successful reprogramming");
+			}
 			throw std::runtime_error(std::string("ERROR: IOCTL_RECONFIGURE_APP failed: ") + std::strerror(errno));
 		}
 		DBG2("cRcnfg: App reconfiguration completed");
 	} else {
 		DBG2("cRcnfg: Starting shell reconfiguration");
 		if (ioctl(reconfig_dev_fd, IOCTL_RECONFIGURE_SHELL, &tmp)) {
+			if (errno == EBADMSG || errno == ENOEXEC) {
+				throw std::runtime_error("ERROR: Shell bitstream could not be loaded due to e.g., wrong or incomplete bitstream; the shell is disabled until a successful reprogramming");
+			}
 			throw std::runtime_error(std::string("ERROR: IOCTL_RECONFIGURE_SHELL failed: ") + std::strerror(errno));
 		}
 		DBG2("cRcnfg: Shell reconfiguration completed");

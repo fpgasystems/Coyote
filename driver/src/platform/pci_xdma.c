@@ -764,7 +764,7 @@ end:
 void pci_remove(struct pci_dev *pdev) {
     struct bus_driver_data *bd_data = (struct bus_driver_data *) dev_get_drvdata(&pdev->dev);
 
-    // A shell reconfiguration that timed out has already removed the shell
+    // A shell reconfiguration that timed out or failed has already removed the shell
     if (!bd_data->reconfig_dev->shell_removed) {
         shell_pci_remove(bd_data);
     }
