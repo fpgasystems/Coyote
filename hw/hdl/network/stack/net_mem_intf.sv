@@ -157,8 +157,11 @@ axis_reg_array #(.N_STAGES(4)) inst_reg_array_mem_read_data (.aclk(aclk), .arese
 
 end
 else begin
+    // Disabled: accept and drop all commands and write data; never return read data or status
+    assign axis_to_dm_mem_write_cmd.ready = 1'b1;
+    assign axis_to_dm_mem_read_cmd.ready = 1'b1;
     assign s_axis_wr_data.tready = 1'b1;
-    assign m_axis_rd_data.tvalid = 1'b0;
+    always_comb m_axis_rd_data.tie_off_m();
 end
 
 endgenerate
@@ -324,13 +327,9 @@ axi_datamover_mem datamover_mem (
         end
     end
 else begin
-    assign s_mem_rd_cmd.ready = 1'b1;
-    //assign axis_mem_dm_to_cc_read_tvalid = 1'b0;
-    assign m_mem_rd_sts.valid = 1'b0;
-    assign s_mem_wr_cmd.ready = 1'b1;
-    assign m_mem_wr_sts.valid = 1'b0;
+    always_comb m_mem_rd_sts.tie_off_m();
+    always_comb m_mem_wr_sts.tie_off_m();
     always_comb m_axi_mem.tie_off_m();
-    //assign axis_mem_cc_to_dm_write_tready = 1'b1;
 end
 
 endgenerate
