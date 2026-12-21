@@ -206,6 +206,13 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
                 tlb_map_gup(device, &pf_desc, user_pg, hpid);
             }
         } else if(stream == CARD_ACCESS) {
+            // DDR shells with several blocks: a card stream only reaches its own block (get_card_target_block), so the fault is dropped
+            if (mem_block != -1 && user_pg->mem_block != -1 && (mem_block - user_pg->mem_block) % device->bd_data->n_mem_blocks != 0) {
+                pr_warn("card stream %d cannot access a buffer in the DDR block of card stream %d, vFPGA %d\n", mem_block, user_pg->mem_block, device->id);
+                ret_val = -EINVAL;
+                goto out;
+            }
+
             if(user_pg->host == HOST_ACCESS) {
                 dbg_info("host access, map present, migration\n");
                 // A buffer without a memory block takes the one of the card stream that faulted (vfpga_pfault_handler)

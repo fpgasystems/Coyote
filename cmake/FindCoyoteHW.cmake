@@ -594,6 +594,16 @@ macro(validation_checks_hw)
                 set(MEM_BLOCK_BITS 31)
             endif()
 
+            # Two card streams per DDR controller; with networking, one, since the network channels take the second on controller 0 (cr_ddr.tcl)
+            MATH(EXPR VCK5000_MAX_STRM "2 * ${N_DDR_CHAN}")
+            if(EN_RDMA OR EN_TCP)
+                set(VCK5000_MAX_STRM ${N_DDR_CHAN})
+            endif()
+            MATH(EXPR VCK5000_N_STRM "${N_REGIONS} * ${N_CARD_AXI}")
+            if(EN_MEM AND VCK5000_N_STRM GREATER VCK5000_MAX_STRM)
+                message(FATAL_ERROR "The VCK5000 supports up to ${VCK5000_MAX_STRM} card streams (N_REGIONS * N_CARD_AXI) here, requested ${VCK5000_N_STRM}.")
+            endif()
+
         # Fail on unsupported device
         else()
             message(FATAL_ERROR "Target device not supported.")

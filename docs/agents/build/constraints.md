@@ -7,7 +7,7 @@ Code is the source of truth: everything below was derived from `hw/constraints/*
 
 | Path | Role |
 |---|---|
-| [hw/constraints/](../../../hw/constraints) | Root; one folder per board (`u200`, `u250`, `u280`, `u55c`, `v80`) + `LEGACY/` |
+| [hw/constraints/](../../../hw/constraints) | Root; one folder per board (`u200`, `u250`, `u280`, `u55c`, `v80`, `vck5000`) + `LEGACY/` |
 | [u55c/fplan/u55c_static_floorplan.xdc](../../../hw/constraints/u55c/fplan/u55c_static_floorplan.xdc) | Shell pblock `pblock_inst_shell` (U55C). Byte-identical to the U280 file |
 | [u280/fplan/u280_static_floorplan.xdc](../../../hw/constraints/u280/fplan/u280_static_floorplan.xdc) | Shell pblock (U280) |
 | [u250/fplan/u250_static_floorplan.xdc](../../../hw/constraints/u250/fplan/u250_static_floorplan.xdc), [u200/fplan/u200_static_floorplan.xdc](../../../hw/constraints/u200/fplan/u200_static_floorplan.xdc) | Shell pblock (U250, U200); the only ones with `CONTAIN_ROUTING`/`EXCLUDE_PLACEMENT` |
@@ -113,6 +113,7 @@ All timing XDC is minimal and lives in the `*_base`/`*_synth` files:
 | `u200` | `xcu200-fsgd2104-2-e` | US+ | 3 (device fact; clock-region rows Y0-14) | none | clock regions `X0Y11:X5Y14 X0Y4:X2Y10 X0Y0:X5Y3`, `IOB_X1Y208:X1Y519`, LAGUNA; + `CONTAIN_ROUTING 1`, `EXCLUDE_PLACEMENT 1` | DDR4, up to 4 channels (`ddr_0..3`), default `N_DDR_CHAN=1`, 16 GiB each; no HBM | 2x QSFP28 | Same file layout and DDR/QSFP pins structure as U250 |
 | `u250` | `xcu250-figd2104-2L-e` | US+ | 4 (rows Y0-15) | none | clock regions `X0Y9:X7Y15 X0Y3:X3Y8 X0Y0:X7Y2`, `IOB_X0Y156:X0Y415`, LAGUNA; + `CONTAIN_ROUTING 1`, `EXCLUDE_PLACEMENT 1` | DDR4, up to 4 channels (`ddr_0..3`), default `N_DDR_CHAN=1`, 16 GiB each; no HBM | 2x QSFP28 | Outside-shell (static) region `X4-7,Y3-8` spans SLR0-2 |
 | `v80` | `xcv80-lsva4737-2MHP-e-S` | Versal | not determined from repo (no SLR-specific constraints in the XDC) | none | clock regions `X1Y11:X7Y11 X1Y7:X8Y10 X1Y5:X9Y6 X5Y3:X9Y4 X4Y1:X8Y2 X5Y0:X10Y0` + NoC NMU/NSU/NPS, HBM_MC/PHY, `DCMAC_X0Y2`, `MRMAC_X0Y2:X0Y4`, `GTM_QUAD`, DPLL, BUFG_FABRIC/GT | HBM2e 32 GiB via NoC (`HBM_SIZE=35`, `HCLK_F=400`, `HBM_IMPL` unified/block); on-board DDR4 4 GiB with `CARD_MEM=ddr` (needs `BUILD_STATIC=1`, `EN_SHELL_PBLOCK=0`, `EN_PR=0`: the prebuilt static has no DDR pins, the pblock no DDRMC) | none yet (`EN_NET` fatal on Versal) | QDMA, PCIe Gen4x16 or Gen5x8 (`PCIE_GEN`); `SCLK_F` forced to 333 MHz for shell/app flows |
+| `vck5000` | `xcvc1902-vsvd1760-2MP-e-S` | Versal | 1 (device fact) | none | none (static flow only: `BUILD_STATIC=1`, `EN_SHELL_PBLOCK=0`, `EN_PR=0`) | DDR4, 4 controllers x 4 GiB (`N_DDR_CHAN=4`), one memory block per controller; no HBM | QSFP 0 only (MRMAC, 100G; `EN_NET_1` fatal) | CPM4 QDMA, PCIe Gen4x8 only; `SCLK_F=250`; no prebuilt checkpoint |
 
 SLR counts are device facts, not read from XDC; the SLR split above is inferred from the clock-region rows used in each pblock. Part, memory and network numbers are from [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) (per-`FDEV_NAME` device blocks).
 

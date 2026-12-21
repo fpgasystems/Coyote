@@ -234,7 +234,7 @@ extern bool en_hmm;
 #define QDMA_CPM5_GLBL_BRIDGE_HOST_PROFILE_REG 0x308
 #define QDMA_CPM5_DEFAULT_HOST_PROFILE_ID 0x0
 
-// CPM4 only: the function map is a register instead of a context; queue range of physical function 0: first queue in bits 10:0, last queue in bits 22:11
+// CPM4 only: the function map is a register instead of a context; queues of physical function 0: first queue in bits 10:0, number of queues in bits 22:11
 #define QDMA_CPM4_FMAP_REG 0x400
 #define QDMA_CPM4_FMAP_QID_MAX_SHIFT 11
 

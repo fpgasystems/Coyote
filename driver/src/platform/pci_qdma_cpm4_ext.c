@@ -105,7 +105,7 @@ int cpm4_enable_queues(struct bus_driver_data *bd_data) {
     for (int i = 0; i < QDMA_CPM4_CTX_N_DATA_REGS; i++) {
         iowrite32(QDMA_CXT_MASK_DEF_VAL, bd_data->dma_cnfg + QDMA_CPM4_CTX_MASK_REG_START + i * 4);
     }
-    iowrite32((QDMA_N_QUEUES - 1) << QDMA_CPM4_FMAP_QID_MAX_SHIFT, bd_data->dma_cnfg + QDMA_CPM4_FMAP_REG);
+    iowrite32(QDMA_N_QUEUES << QDMA_CPM4_FMAP_QID_MAX_SHIFT, bd_data->dma_cnfg + QDMA_CPM4_FMAP_REG);
     iowrite32(QDMA_CPM4_CMPT_RING_SIZE, bd_data->dma_cnfg + QDMA_CPM4_RING_SIZE_REG);
     iowrite32(PAGE_SIZE, bd_data->dma_cnfg + QDMA_C2H_BUF_SIZE_REG);
 
