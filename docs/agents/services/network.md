@@ -148,7 +148,7 @@ Both are posted by writing the last of three 64-bit registers (`RDMA_CTX_REG_2`,
   - READ request -> `m_axis_mem_read_cmd` -> `rdma_rd_req` -> `rdma_mux_retrans` -> `rq_rd` to the vFPGA (the vFPGA must answer with payload on `axis_rrsp_send`);
   - READ RESPONSE payload -> as WRITE (`rq_wr`, to the *requester* vFPGA, `axis_rreq_recv`).
 - ACK generation/NAK is inside the IB core; incoming ACKs/READ-response completions are reported as `ackMeta` -> `rdma_ack` -> `rdma_flow` -> `m_rdma_ack`.
-- [rdma_mux_cmd_rd.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_rd.sv), [rdma_mux_cmd_wr.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_wr.sv): route `rq_rd`/`rq_wr` + payload to the vFPGA given by `req.vfid` (decoded from QPN); [rdma_meta_rx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_rx_arbiter.sv) routes ACKs by `ack.vfid`, plus a copy to the host completion path (`m_rdma_host_cq_user`).
+- [rdma_mux_cmd_rd.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_rd.sv), [rdma_mux_cmd_wr.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_wr.sv): route `rq_rd`/`rq_wr` + payload to the vFPGA given by `req.vfid` (decoded from QPN); [rdma_meta_rx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_rx_arbiter.sv) routes ACKs by `ack.vfid`, plus a copy to the host completion path (`m_rdma_host_cq_user`), which reaches the `cnfg_slave` of every vFPGA; each counts only the completions whose `vfid` is its own (`ID_REG`).
 
 ### 4.6 PMTU, flow control, retransmission summary
 | Topic | Mechanism | Where |
@@ -385,7 +385,7 @@ See also [v80-notes.rst](../../../docs/source/intro/v80-notes.rst) ("Networking 
 - SW handshake: `usleep` after `writeQpContext`/`doArpLookup` is the only synchronisation (`ready` bits are not polled); the server must start first and accepts one connection per `initRDMA` (a server can call `initRDMA` again on the same port, `SO_REUSEADDR`). Server `closeConn` blocks in `read()` until the client sends `DEF_OP_CLOSE_CONN` or disconnects (NET-14).
 - Change HLS sources by committing in the `hw/services/network` submodule and bumping the pointer in the parent repo.
 
-Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MMU-16`, `MEM-12`, `REG-05`, `DOC-03`).
+Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MEM-12`, `REG-05`, `DOC-03`).
 
 ## How to modify / extend
 

@@ -69,7 +69,6 @@ Status: `confirmed` = the defect was seen in the current code (brackets: what is
 | MMU-13 | low | [coyote_defs.h](../../driver/include/coyote_defs.h) | `TLB_VADDR_RANGE 48` hardcoded (used in `read_shell_config`) while `VADDR_BITS` is a cmake knob ([FindCoyoteHW.cmake](../../cmake/FindCoyoteHW.cmake)). Driver `IRQ_DMA_OFFL/SYNC` vs RTL `IRQ_OFFL/SYNC` are a naming difference only. | Mismatch if `VADDR_BITS` changed. | confirmed |
 | MMU-14 | low | [vfpga_gup.c](../../driver/src/vfpga/vfpga_gup.c) `tlb_unmap_gup` | One `invalidate_tlb_entry` (4 MMIO writes + HW scan) and one sTLB removal (2 MMIO writes) per 4 KiB page for non-huge buffers (per huge page otherwise). | Slow unmap/migration. | confirmed |
 | MMU-15 | low | [mmu_arbiter_isr.sv](../../hw/hdl/mmu/mmu_arbiter_isr.sv) | Forwards `request_src.last` instead of forcing `last=1` like `mmu_arbiter` / `mmu_assign`. | Design difference relying on driver `DMA_CTRL_START_LAST`; not a demonstrated defect. | confirmed |
-| MMU-16 | med | [mmu_top.sv](../../hw/hdl/mmu/mmu_top.sv), [dynamic_top_tmplt.txt](../../hw/templates/common/dynamic_top_tmplt.txt) | Scalar `rdma_host_cq_s1` (a plain broadcast from `rdma_meta_rx_arbiter.sv`) is passed to the scalar `s_rdma_cq` port, which `mmu_top` indexes by `[i]` (`.s_rdma_done(s_rdma_cq[i])`). | With `N_REGIONS>1` every region sees the same host completion stream. | confirmed |
 
 ## Card memory
 

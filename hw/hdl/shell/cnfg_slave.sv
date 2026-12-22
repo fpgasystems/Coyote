@@ -1432,7 +1432,7 @@ axis_data_fifo_req_128_used inst_sync_req_q (
 queue_stream #(.QTYPE(ack_t), .QDEPTH(8)) inst_cmplt_rdma_q (
     .aclk(aclk), 
     .aresetn(aresetn), 
-    .val_snk (s_rdma_done.valid),
+    .val_snk (s_rdma_done.valid && (s_rdma_done.data.vfid == ID_REG)), // every vFPGA sees every completion
     .rdy_snk (),
     .data_snk(s_rdma_done.data),
     .val_src (rdma_done.valid),
