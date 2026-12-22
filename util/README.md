@@ -13,9 +13,9 @@ Programs a **local FPGA** on the current server with a Coyote bitstream and inse
 This script:
 
 - Checks that Vivado is available
-- Removes any existing Coyote driver (for safe DMA reset)
-- Programs the FPGA via `hdev program vivado`
 - Extracts FPGA IP/MAC and converts them automatically for driver parameters
+- Removes any loaded Coyote driver (for safe DMA reset), AMI driver (V80 with AVED/SLASH) and XRT drivers (`xocl`, `xclmgmt`)
+- Programs the FPGA via `hdev program vivado`
 - Inserts the Coyote driver with proper configuration
 
 ### **Usage**
@@ -34,6 +34,7 @@ If `<device_id>` is omitted, the default is `1`.
 
 - Must be executed **on the node where the FPGA is physically located**.
 - Ensures a clean PCIe state before reprogramming.
+- Removing the XRT drivers unbinds XRT from all FPGAs of the node; restore it with `sudo modprobe xclmgmt; sudo modprobe xocl`.
 
 ---
 
