@@ -13,7 +13,7 @@ Welcome to Coyote - the open-source FPGA shell! Coyote provides typical OS abstr
 [Per-device example overview](#per-device-example-overview)
 
 ## Examples overview
-Coyote currently includes 15 examples, covering the following concepts:
+Coyote currently includes 16 examples, covering the following concepts:
 - **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 - **Example 2: HLS vector addition:** How to deploy high-level synthesis (HLS) kernels with Coyote and enable multiple data streams at once.
 - **Example 3: Multiple, parallel AES encryption blocks:** How to set control registers on the FPGA from C++ and deploy multiple, parallel and indendent applications (vFPGAs) on hardware.
@@ -29,6 +29,7 @@ Coyote currently includes 15 examples, covering the following concepts:
 - **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
 - **Example 14: DENIM network impairment [ADVANCED]:** Shows an in-path service that drops, delays or ECN-marks incoming RoCEv2 packets matching rules set from host software, for testing congestion control and loss recovery.
 - **Example 15: Multi-vFPGA dual-stream processing [ADVANCED]:** How to deploy an asynchronous, multi-accelerator HLS processing pipeline across multiple vFPGAs using dual host AXI streams, 64-to-32-bit CSR width conversion, and double-buffered micro-batching.
+- **Example 16: GPU control of a vFPGA:** How a GPU kernel can write and read the registers of a vFPGA directly, to start FPGA data movement and wait for its completion without involving the CPU.
 
 ## Building the examples
 #### Hardware synthesis
@@ -104,6 +105,7 @@ Before deploying Coyote on an independent set-up, ensure the following system re
 - CMake >= 3.16 supporting C++17 standard
 - Vivado suite, including Vitis HLS, 2022.2 to 2026.1 (2022.1 is deprecated, but should still work). If running Examples 9, 11 or 13 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
 - For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0, as well as NVIDIA GPUs with CUDA >= 12.2 and the open-source driver (build with `-DEN_CUDA=1`)
+- For Example 16, GPU control of a vFPGA, AMD Instinct GPUs need a Linux kernel with `CONFIG_PCI_P2PDMA=y`; tested with ROCm 7.2 on an MI210 and with CUDA 13.1 on an NVIDIA L4, both on Linux 6.8
 - Hugepages enabled; while Coyote works just fine with regular pages, most of the examples assume available hugepages and, in general, hugepages significantly improve performance. Coyote works with standard Linux 2MB hugepages out of the box, and we are also working on adding support for 1GB hugepages.
 
 The steps to follow when deploying Coyote on an independent set-up are:
@@ -157,7 +159,7 @@ COYOTE_SIM_DIR=../../hw/build_sim/ ./test
 If you need verbose output for debugging purposes, put a `#define VERBOSE` into `sim/sw/include/coyote/Common.hpp`. More details on simulation can be found in the corresponding README, `Coyote/sim/README.md`
 
 ## Per-device example overview
-The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs, GPU memory or more than one `cThread` per process.
+The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs, GPUs or more than one `cThread` per process.
 
 | Example                  	| v80 	| u55c 	| u280 	| u250 	| u200 	| Simulation 	|
 |--------------------------	|:---:	|:----:	|:----:	|:----:	|:----:	|------------	|
@@ -175,3 +177,4 @@ The following table shows the status of each example on Coyote-supported platfor
 | 12 Spinal HDL       	    |  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
 | 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 15 Multi-vFPGA GA-CVRP   	|  ✅  	|   ✅  	|   -  	|   -  	|   -  	| ❌          	|
+| 16 GPU control of a vFPGA	|  ✅  	|   ✅  	|   -  	|   -  	|   -  	| ❌          	|
