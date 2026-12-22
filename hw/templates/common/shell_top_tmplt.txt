@@ -268,6 +268,22 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              c{{ i }}_sys_clk_n,
     {% endfor %}
     {% endif %}
+    {% if cnfg.en_aie %}
+    // AI Engine streams, to (m_axis_aie) and from (s_axis_aie) the array in the static layer (cr_aie.tcl), at aie_aclk
+    (* io_buffer_type = "none" *) output logic                              aie_aclk,
+    {% for k in range(0, cnfg.n_reg * cnfg.n_aie_axi) %}
+    (* io_buffer_type = "none" *) output logic[AXI_AIE_BITS-1:0]            m_axis_aie_{{ k }}_tdata,
+    (* io_buffer_type = "none" *) output logic[AXI_AIE_BITS/8-1:0]          m_axis_aie_{{ k }}_tkeep,
+    (* io_buffer_type = "none" *) output logic                              m_axis_aie_{{ k }}_tlast,
+    (* io_buffer_type = "none" *) input  logic                              m_axis_aie_{{ k }}_tready,
+    (* io_buffer_type = "none" *) output logic                              m_axis_aie_{{ k }}_tvalid,
+    (* io_buffer_type = "none" *) input  logic[AXI_AIE_BITS-1:0]            s_axis_aie_{{ k }}_tdata,
+    (* io_buffer_type = "none" *) input  logic[AXI_AIE_BITS/8-1:0]          s_axis_aie_{{ k }}_tkeep,
+    (* io_buffer_type = "none" *) input  logic                              s_axis_aie_{{ k }}_tlast,
+    (* io_buffer_type = "none" *) output logic                              s_axis_aie_{{ k }}_tready,
+    (* io_buffer_type = "none" *) input  logic                              s_axis_aie_{{ k }}_tvalid,
+    {% endfor %}
+    {% endif %}
     {% if cnfg.fdev == 'vcu118' %}
     // DDR4 0
     (* io_buffer_type = "none" *) output wire        			            c0_ddr4_act_n,
@@ -1626,6 +1642,21 @@ module shell_top (
 {% endif %}
 
 {% endif %}
+{% if cnfg.en_aie %}
+    // ================-----------------------------------------------------------------
+    // AI ENGINE (array in the static layer, cr_aie.tcl)
+    // ================-----------------------------------------------------------------
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_in [N_AIE_CHAN] ();
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_out [N_AIE_CHAN] ();
+
+    // The streams run on the shell clock
+    assign aie_aclk = aclk;
+{% for k in range(0, cnfg.n_reg * cnfg.n_aie_axi) %}
+    `AXIS_ASSIGN_S2I(s_axis_aie_{{ k }}, axis_aie_in[{{ k }}])
+    `AXIS_ASSIGN_I2S(axis_aie_out[{{ k }}], m_axis_aie_{{ k }})
+{% endfor %}
+
+{% endif %}
     // ================-----------------------------------------------------------------
     // DYNAMIC WRAPPER
     // ================-----------------------------------------------------------------
@@ -1649,6 +1680,10 @@ module shell_top (
         .m_card_dma_wr_req(dma_wr_req[{{ cnfg.card_chan }}]),
         .s_axis_card(axis_dyn_in[{{ cnfg.card_chan }}]),
         .m_axis_card(axis_dyn_out[{{ cnfg.card_chan }}]),
+{% endif %}
+{% if cnfg.en_aie %}
+        .s_axis_aie(axis_aie_in),
+        .m_axis_aie(axis_aie_out),
 {% endif %}
 {% if cnfg.en_net %}
         .m_arp_lookup_request(arp_lookup_request),
