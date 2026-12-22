@@ -80,6 +80,7 @@ GPU integration
 Recognising the importance of heteregenous computing in the era of big data and AI, Coyote aims simplify the integration of FPGAs with other accelerators and NICs. As stated above, Coyote's RDMA stack is fully RoCEv2-compliant, meaning it can interface directly with off-the-shelf commodity NICs.
 Additionally, Coyote includes support for DMA with AMD Instinct GPUs (ROCm) and NVIDIA GPUs (CUDA), by exporting GPU memory as a DMABuf. By doing so, data transfers between the GPU and FPGA can completely bypass CPU memory, minimising latency and reducing CPU utilization.
 For more details on how to use Coyote with GPU support, check out *Example 6: GPU P2P* Below is a figure showcasing the throughput of data movement between a GPU and an FPGA.
+GPU kernels can also control vFPGAs directly: ``cThread::mapCSRToGpu()`` maps the registers of a vFPGA into a GPU, so that a GPU kernel can start FPGA operations and wait for their completion without involving the CPU (*Example 16: GPU control of a vFPGA*).
 
 .. figure:: img/gpu_bw.png
     :scale: 75%
