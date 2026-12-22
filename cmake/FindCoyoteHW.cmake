@@ -1397,6 +1397,9 @@ macro(gen_scripts)
     # HLS & SpinalHDL scripts
     configure_file(${CYT_DIR}/scripts/apps/comp_hls.tcl.in ${CMAKE_BINARY_DIR}/comp_hls.tcl)
     configure_file(${CYT_DIR}/scripts/apps/comp_spinal.tcl.in ${CMAKE_BINARY_DIR}/comp_spinal.tcl)
+    if(EN_AIE)
+        configure_file(${CYT_DIR}/scripts/apps/comp_aie.tcl.in ${CMAKE_BINARY_DIR}/comp_aie.tcl)
+    endif()
 
     # Python sim (unit-testing framework)
     configure_file(${CYT_DIR}/scripts/unit_test/__init__.in.py ${CMAKE_BINARY_DIR}/coyote_test/__init__.py)
@@ -1557,6 +1560,10 @@ macro(gen_targets)
         endif()
         set(SPINAL_HDL_GEN_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/comp_spinal.tcl -notrace)
     endif()
+    # AI Engine graph of the apps
+    if(EN_AIE)
+        set(AIE_COMP_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/comp_aie.tcl -notrace)
+    endif()
 
     # Shell flow
     set(STATIC_PRJCT_CMD COMMAND ${VIVADO_BINARY} -mode tcl -source ${CMAKE_BINARY_DIR}/cr_static.tcl -notrace)
@@ -1617,6 +1624,7 @@ macro(gen_targets)
             ${SPINAL_HDL_GEN_CMD}
             ${HLS_SYNTH_CMD_1}
             ${SPINAL_HDL_GEN_CMD_1}
+            ${AIE_COMP_CMD}
             ${STATIC_PRJCT_CMD}
             ${SHELL_PRJCT_CMD}
             ${APP_PRJCT_CMD}

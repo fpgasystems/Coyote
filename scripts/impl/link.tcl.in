@@ -77,6 +77,10 @@ if {$cfg(en_dcard) eq 1 && $cfg(fpga_arch) eq "versal"} {
 if {$cfg(en_net) eq 1 && $cfg(fpga_arch) eq "versal"} {
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/net"
 }
+if {$cfg(en_aie) eq 1} {
+    # PLIO placement of the AI Engine streams (comp_aie.tcl)
+    add_files -fileset [get_filesets constrs_1] "$build_dir/aie/aie_pins.xdc"
+}
 
 # Shell
 add_files "$dcp_dir/shell/shell_synthed.dcp"
