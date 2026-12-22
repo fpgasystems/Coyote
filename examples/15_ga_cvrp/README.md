@@ -1,6 +1,6 @@
-# Coyote Example 13: Multi-vFPGA Dual-Stream Processing Pipeline
+# Coyote Example 15: Multi-vFPGA Dual-Stream Processing Pipeline
 
-Welcome to the thirteenth Coyote example! In this example, we cover how to deploy an asynchronous, multi-accelerator processing pipeline across multiple vFPGAs using dual host AXI streams. The application workload is a Genetic Algorithm for the Capacitated Vehicle Routing Problem (for more see [here](https://github.com/schreadr/ga-cvrp-heterogeneous-hardware])). How to synthesize hardware, compile software, and load the bitstream/driver is explained in the top-level [Coyote Examples README](../README.md).
+Welcome to the fifteenth Coyote example! In this example, we cover how to deploy an asynchronous, multi-accelerator processing pipeline across multiple vFPGAs using dual host AXI streams. The application workload is a Genetic Algorithm for the Capacitated Vehicle Routing Problem (for more see [here](https://github.com/schreadr/ga-cvrp-heterogeneous-hardware)). How to synthesize hardware, compile software, and load the bitstream/driver is explained in the top-level [Coyote Examples README](../README.md).
 
 ## Table of contents
 [Example Overview](#example-overview)
