@@ -252,6 +252,43 @@ This can be done by opening the generated ``shell_subdivided.dcp`` checkpoint.
 Check out the following link for a detailed `floor-planning guide <https://docs.amd.com/r/en-US/ug903-vivado-using-constraints/Floorplanning>`_.
 Alternatively, users can provide pre-existing vFPGA floor-plan via the ``FPLAN_PATH`` variable during configuration.
 
+Independently of partial reconfiguration, additional Tcl scripts (e.g., floor-plans for timing closure) can be passed via the ``POST_LINK_TCL`` variable.
+It is a CMake list of paths, set before ``validation_checks_hw()``; relative paths are resolved against ``CMAKE_SOURCE_DIR``:
+
+.. code-block:: cmake
+
+    set(POST_LINK_TCL "${CMAKE_SOURCE_DIR}/fplan/my_floorplan.tcl")
+
+These scripts are sourced right after every ``link_design`` in the implementation flows, with the linked design open.
+Each script can read the build configuration (e.g., ``$cfg(n_reg)``), the flow stage it runs in (``$cyt_hook_stage``) and the configuration index (``$cyt_hook_config``).
+The stages and their ``make`` targets (which ``make shell`` and ``make bitgen`` also run when needed) are:
+
+============== ======== ======================================== ==========================================================
+Stage          ``make`` Runs in                                  Shell when the script runs
+============== ======== ======================================== ==========================================================
+``shell_link`` ``link`` Shell and static builds, except Versal   Linked, not yet placed
+                        and static builds with ``EN_PR = 1``
+``dyn_link``   ``app``  Shell and static builds with             Config 0: placed and routed in UltraScale+ shell
+                        ``EN_PR = 1``, once per configuration    builds, linked otherwise; other configs: routed and locked
+``app_link``   ``app``  App builds (``BUILD_APP = 1``), once per Routed and locked
+                        configuration
+============== ======== ======================================== ==========================================================
+
+Once the shell is routed and locked, only the vFPGA logic (``inst_shell/inst_dynamic/inst_user_wrapper_<i>``) can still be constrained.
+With the shell pblock (``EN_SHELL_PBLOCK = 1``), user pblocks have to lie inside ``pblock_inst_shell``.
+As a script can run in several stages of the same build, it should create objects only once, for example:
+
+.. code-block:: tcl
+
+    # Create the pblock only if an earlier stage has not done so yet
+    if {[get_pblocks -quiet pblock_my_logic] eq ""} {
+        create_pblock pblock_my_logic
+        add_cells_to_pblock pblock_my_logic [get_cells inst_shell/inst_dynamic/inst_my_logic]
+        resize_pblock pblock_my_logic -add {CLOCKREGION_X0Y4:CLOCKREGION_X3Y7}
+    }
+
+App builds do not inherit ``POST_LINK_TCL`` from the shell build, so they set their own scripts.
+
 Once the (typically quite lengthy) compilation is done, the bitstreams will be generated for each application and configuration.
 The shell bitstream (*the dynamic layer bitstream*) with the initial (config 0) configuration will also be generated. 
 This one can be used to load the shell dynamically and swap out other shells during runtime.
