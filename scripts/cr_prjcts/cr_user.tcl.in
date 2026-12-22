@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -35,7 +35,7 @@ if {[catch {
 unset ::env(PYTHONPATH)
 unset ::env(PYTHONHOME)
 
-source "${CMAKE_BINARY_DIR}/base.tcl"
+source "${CMAKE_BINARY_DIR}/base${SHELL_SFX}.tcl"
 
 puts "[color $clr_flow "** Creating user projects ..."]"
 puts "[color $clr_flow "**"]"
@@ -48,7 +48,7 @@ for {set i 0}  {$i < $cfg(n_config)} {incr i} {
         ########################################################################################################
         # CREATE PROJECT
         ########################################################################################################
-        set proj_dir "$build_dir/$project\_config_$i/user\_c$i\_$j"
+        set proj_dir "$build_dir/$project\_config_$i/user\_c$i\_$j$shell_sfx"
 
         create_project $project $proj_dir -part $part -force
         set proj [current_project]
@@ -81,7 +81,7 @@ for {set i 0}  {$i < $cfg(n_config)} {incr i} {
 
         # Call write HDL scripts
         proc call_write_hdl {r_path op c_cnfg c_reg} {
-            set output [exec /usr/bin/python3 "$r_path/write_hdl.py" $op $c_cnfg $c_reg]
+            set output [exec /usr/bin/python3 "$r_path/write_hdl${SHELL_SFX}.py" $op $c_cnfg $c_reg]
             puts $output
         }
         call_write_hdl $build_dir 2 $i $j

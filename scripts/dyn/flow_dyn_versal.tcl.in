@@ -37,6 +37,13 @@ if {[catch {
 # Config
 source "${CMAKE_BINARY_DIR}/base.tcl"
 
+# The control set optimisation of the Vivado 2025.1 placer can corrupt register resets (see docs/agents/known_issues.md, BLD-13)
+# Hence, all the placer physical synthesis (PSIP) optimisations are enabled explicitly, except control_set_opt
+set place_args {}
+if {[string match "2025.1*" [version -short]]} {
+    set place_args [list -psip_options {critical_cell_opt fanout_opt very_high_fanout_opt equ_drivers_opt dsp_register_opt bram_register_opt uram_register_opt shift_register_opt retime per_slr_replication_opt shift_register_to_pipeline auto_pipeline_insertion}]
+}
+
 ########################################################################################################
 # LINK, PLACE & ROUTE, CONFIG #0
 ########################################################################################################
@@ -47,11 +54,6 @@ puts "[color $clr_flow "**"]"
 create_project -in_memory -part $part
 
 # Quick sanity check; CMake validation checks should prevent this case from ever happening
-if {$cfg(build_static) eq 1} {
-    puts "ERROR: Static build flow is not compatible with partial reconfiguration (EN_PR = 1)."
-    exit 1
-}
-
 if {$cfg(en_shell_pblock) eq 1} {
     puts "ERROR: Nested reconfiguration not supported on Versal devices; shell reconfiguration should be explicitly disabled when application-level PR is enabled (EN_PR = 1 => EN_SHELL_RECONFIGURATION = 0)."
     exit 1
@@ -59,7 +61,14 @@ if {$cfg(en_shell_pblock) eq 1} {
 
 # Static checkpoint & constraints
 set vivado_ver [version -short]
-if {[package vcompare $vivado_ver "2024.2"] >= 0} {
+if {$cfg(build_static) eq 1} {
+    # Top-level (cyt_top) checkpoint from the static synthesis of this build
+    add_files "$dcp_dir/static/static_synthed.dcp"
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/impl"
+    if {$cfg(pcie_bifurcated) eq 1} {
+        add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/bifurcated"
+    }
+} elseif {[package vcompare $vivado_ver "2024.2"] >= 0} {
     add_files "$cfg(static_path)/static_synthed_$cfg(fdev)_gen$cfg(pcie_gen).dcp"   
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/impl"
     set_property SCOPED_TO_CELLS {inst_static} [get_files "$cfg(static_path)/static_synthed_$cfg(fdev)_gen$cfg(pcie_gen).dcp" ]
@@ -73,12 +82,22 @@ add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/shel
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
 add_files "$dcp_dir/shell/shell_synthed.dcp"
 set_property SCOPED_TO_CELLS {inst_shell} [get_files "$dcp_dir/shell/shell_synthed.dcp"]
+if {$cfg(pcie_bifurcated) eq 1} {
+    # PCIe bifurcation: the second shell's netlist
+    add_files "$dcp_dir/shell/shell_synthed_1.dcp"
+    set_property SCOPED_TO_CELLS {inst_shell_1} [get_files "$dcp_dir/shell/shell_synthed_1.dcp"]
+}
 
 # User checkpoints
 for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
     add_files "$dcp_dir/config_0/user_synthed_c0_$j.dcp"
     set cmd "set_property SCOPED_TO_CELLS { inst_shell/inst_dynamic/inst_user_wrapper_$j } \[get_files \"$dcp_dir/config_0/user_synthed_c0_$j.dcp\"]"
     eval $cmd
+}
+# PCIe bifurcation: the second shell's vFPGAs, synthesised for its own debug hub; n_reg_1 is 0 without bifurcation
+for {set j 0}  {$j < $cfg(n_reg_1)} {incr j} {
+    add_files "$dcp_dir/config_0/user_synthed_c0_$j\_1.dcp"
+    set_property SCOPED_TO_CELLS "inst_shell_1/inst_dynamic/inst_user_wrapper_$j" [get_files "$dcp_dir/config_0/user_synthed_c0_$j\_1.dcp"]
 }
 
 # vFPGA floorplan (provided by user)
@@ -95,8 +114,12 @@ set cmd "link_design -mode default -reconfig_partitions { "
 for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
     append cmd " inst_shell/inst_dynamic/inst_user_wrapper_$j "
 }
+for {set j 0}  {$j < $cfg(n_reg_1)} {incr j} {
+    append cmd " inst_shell_1/inst_dynamic/inst_user_wrapper_$j "
+}
 append cmd " } -part $part -top cyt_top"
 eval $cmd
+run_post_link_hooks dyn_link 0
 
 # Weird workaround to ensure consistency with rest of Coyote;
 # config 0 acts as the default config, so also save it as shell_linked.dcp
@@ -105,7 +128,9 @@ write_checkpoint -force "$dcp_dir/config_0/shell_linked_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_linked.dcp"
 
 # Compilation
-if {$cfg(build_opt) eq 1} {
+if {$cfg(opt_directive) ne ""} {
+    opt_design -directive $cfg(opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     opt_design -directive Explore
 } else {
     opt_design
@@ -113,16 +138,27 @@ if {$cfg(build_opt) eq 1} {
 write_checkpoint -force "$dcp_dir/config_0/shell_opted_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_opted.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_directive) ne "" && $cfg(place_subdirective) ne ""} {
+    place_design {*}$place_args -directive $cfg(place_directive) -subdirective $cfg(place_subdirective)
+} elseif {$cfg(place_directive) ne ""} {
+    place_design {*}$place_args -directive $cfg(place_directive)
+} elseif {$cfg(build_opt) eq 1} {
     # From Vivado 2024.2, Auto_1 doesn't exist on Versal devices; instead Coyote defaults to AggressiveExplore
-    place_design -directive AggressiveExplore
+    # AggressiveExplore can fail with an internal placer error (Place 30-8497, e.g. Example 1 on V80, Vivado 2025.1); retry with Explore
+    if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
+        puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+        place_design -unplace
+        place_design {*}$place_args -directive Explore
+    }
 } else {
-    place_design
+    place_design {*}$place_args
 }
 write_checkpoint -force "$dcp_dir/config_0/shell_placed_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_placed.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(place_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 } else {
     phys_opt_design
@@ -130,13 +166,17 @@ if {$cfg(build_opt) eq 1} {
 write_checkpoint -force "$dcp_dir/config_0/shell_phys_opted_c0.dcp"
 write_checkpoint -force "$dcp_dir/shell_phys_opted.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_directive) ne ""} {
+    route_design -directive $cfg(route_directive)
+} elseif {$cfg(build_opt) eq 1} {
     route_design -directive AggressiveExplore
 } else {
     route_design
 }
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(route_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 }
 
@@ -162,6 +202,9 @@ puts "[color $clr_flow "**"]"
 for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
     update_design -black_box -cell inst_shell/inst_dynamic/inst_user_wrapper_$j
 }
+for {set j 0}  {$j < $cfg(n_reg_1)} {incr j} {
+    update_design -black_box -cell inst_shell_1/inst_dynamic/inst_user_wrapper_$j
+}
 lock_design -level routing
 write_checkpoint -force $dcp_dir/shell_routed_locked.dcp
 close_project
@@ -182,6 +225,10 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
         set cmd "set_property SCOPED_TO_CELLS { inst_shell/inst_dynamic/inst_user_wrapper_$j } \[get_files \"$dcp_dir/config_$i/user_synthed_c$i\_$j.dcp\"]"
         eval $cmd
     }
+    for {set j 0}  {$j < $cfg(n_reg_1)} {incr j} {
+        add_files "$dcp_dir/config_$i/user_synthed_c$i\_$j\_1.dcp"
+        set_property SCOPED_TO_CELLS "inst_shell_1/inst_dynamic/inst_user_wrapper_$j" [get_files "$dcp_dir/config_$i/user_synthed_c$i\_$j\_1.dcp"]
+    }
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
 
     # Link design
@@ -189,39 +236,59 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
         append cmd " inst_shell/inst_dynamic/inst_user_wrapper_$j "
     }
+    for {set j 0}  {$j < $cfg(n_reg_1)} {incr j} {
+        append cmd " inst_shell_1/inst_dynamic/inst_user_wrapper_$j "
+    }
     append cmd " } -part $part -top cyt_top"
     eval $cmd
+    run_post_link_hooks dyn_link $i
     write_checkpoint -force "$dcp_dir/config_$i/shell_linked_c$i.dcp"
 
     # Compilation
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(opt_directive) ne ""} {
+        opt_design -directive $cfg(opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         opt_design -directive Explore
     } else {
         opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
-        place_design -directive AggressiveExplore
+    if {$cfg(place_directive) ne "" && $cfg(place_subdirective) ne ""} {
+        place_design {*}$place_args -directive $cfg(place_directive) -subdirective $cfg(place_subdirective)
+    } elseif {$cfg(place_directive) ne ""} {
+        place_design {*}$place_args -directive $cfg(place_directive)
+    } elseif {$cfg(build_opt) eq 1} {
+        if {[catch {place_design {*}$place_args -directive AggressiveExplore} err]} {
+            puts "[color $clr_flow "** place_design -directive AggressiveExplore failed, retrying with Explore"]"
+            place_design -unplace
+            place_design {*}$place_args -directive Explore
+        }
     } else {
-        place_design
+        place_design {*}$place_args
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_placed_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(place_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(place_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     } else {
         phys_opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_phys_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_directive) ne ""} {
+        route_design -directive $cfg(route_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         route_design -directive AggressiveExplore
     } else {
         route_design
     }
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(route_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     }
 

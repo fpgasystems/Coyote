@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -25,11 +25,15 @@
  */
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <malloc.h>
 #include <atomic>
 #include <iostream>
 #include <iomanip>
+#include <map>
+#include <unordered_set>
+#include <vector>
 
 #include <sys/mman.h>
 
@@ -38,6 +42,7 @@
 #include <coyote/BinaryInputWriter.hpp>
 #include <coyote/BinaryOutputReader.hpp>
 #include <coyote/VivadoRunner.hpp>
+#include <coyote/BinaryRunner.hpp>
 #include <coyote/Broadcast.hpp>
 
 namespace coyote {
@@ -46,10 +51,14 @@ class cThread::AdditionalState {
 public:
     BinaryInputWriter input_writer;
     BinaryOutputReader output_reader;
-    VivadoRunner vivado_runner;
-    std::unordered_map<void *, uint32_t> tlb_pages;
+    std::unique_ptr<VivadoRunner> vivado_runner; // Set when the simulation runs in Vivado (default)
+    std::unique_ptr<BinaryRunner> binary_runner; // Set when COYOTE_SIM_BIN names a prebuilt simulation binary
+    std::map<uint64_t, uint64_t> tlb_pages; // vaddr -> size of all mappings, also read by the output reader thread
+    std::unordered_set<uint64_t> page_fault_mappings; // vaddrs of mappings created by handlePageFaults(...)
+    std::mutex tlb_mtx; // Protects tlb_pages against concurrent reads by the output reader thread
+    std::mutex map_mtx; // Serializes all mapping changes and their transfer to the simulation
 
-    std::thread sim_thread; // Thread starting and then interacting with the Vivado process
+    std::thread sim_thread; // Thread starting and then interacting with the simulator process
     std::thread out_thread; // Thread running the BinaryOutputReader
     std::thread irq_thread; // Thread handling interrupts
 
@@ -90,6 +99,84 @@ public:
         other_thread.join();
         return result.status;
     }
+
+    // Caller has to hold map_mtx
+    void map(uint64_t vaddr, uint64_t len) {
+        {
+            std::lock_guard<std::mutex> lock(tlb_mtx);
+            tlb_pages.emplace(vaddr, len);
+        }
+        executeUnlessCrash([&] { 
+            input_writer.userMap(vaddr, len);
+        });
+    }
+
+    // Caller has to hold map_mtx
+    void unmap(uint64_t vaddr) {
+        {
+            std::lock_guard<std::mutex> lock(tlb_mtx);
+            auto status = tlb_pages.erase(vaddr);
+            if (status < 1) {
+                ERROR("Tried to userUnmap non-existent page at vaddr " << vaddr)
+            }
+        }
+        page_fault_mappings.erase(vaddr);
+        executeUnlessCrash([&] { 
+            input_writer.userUnmap(vaddr);
+        });
+    }
+
+    /**
+     * Emulates the page fault handling of the driver for memory that was not mapped with getMem(...) 
+     * or userMap(...) before using it. Like the driver, it maps the page-aligned range around 
+     * [vaddr, vaddr + len). Already mapped parts are left untouched, i.e., only the unmapped gaps are 
+     * mapped. The simulation supports requests that span multiple adjacent mappings.
+     */
+    void handlePageFaults(const void *vaddr, uint64_t len) {
+        if (len == 0) return;
+        std::lock_guard<std::mutex> lock(map_mtx);
+
+        uint64_t req_start = reinterpret_cast<uint64_t>(vaddr);
+        uint64_t req_end = req_start + len;
+        uint64_t start = req_start & ~(PAGE_SIZE - 1);
+        uint64_t end = (req_end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+
+        // Find the gaps between the existing mappings in [start, end) that overlap with the request
+        std::vector<std::pair<uint64_t, uint64_t>> gaps;
+        auto add_gap = [&](uint64_t gap_start, uint64_t gap_end) {
+            if (gap_start < req_end && gap_end > req_start) gaps.emplace_back(gap_start, gap_end - gap_start);
+        };
+        uint64_t curr = start;
+        auto mapping = tlb_pages.upper_bound(start);
+        if (mapping != tlb_pages.begin()) mapping--;
+        for (; mapping != tlb_pages.end() && mapping->first < end; mapping++) {
+            if (mapping->first > curr) add_gap(curr, mapping->first);
+            curr = std::max(curr, mapping->first + mapping->second);
+        }
+        if (curr < end) add_gap(curr, end);
+
+        for (auto &gap : gaps) {
+            DEBUG("Page fault: Mapping vaddr " << gap.first << " with size " << gap.second)
+            map(gap.first, gap.second);
+            page_fault_mappings.insert(gap.first);
+        }
+    }
+
+    /**
+     * Removes all mappings created by handlePageFaults(...) that overlap with [vaddr, vaddr + len) 
+     * so that they can be replaced by an explicit mapping. Caller has to hold map_mtx.
+     */
+    void unmapPageFaults(uint64_t vaddr, uint64_t len) {
+        std::vector<uint64_t> overlapping;
+        for (auto mapping_vaddr : page_fault_mappings) {
+            if (mapping_vaddr < vaddr + len && mapping_vaddr + tlb_pages.at(mapping_vaddr) > vaddr) {
+                overlapping.push_back(mapping_vaddr);
+            }
+        }
+        for (auto mapping_vaddr : overlapping) {
+            unmap(mapping_vaddr);
+        }
+    }
 };
 
 cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(int)> uisr):
@@ -124,23 +211,41 @@ cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(i
     auto &input_writer = additional_state->input_writer;
     auto &output_reader = additional_state->output_reader;
     auto &vivado_runner = additional_state->vivado_runner;
+    auto &binary_runner = additional_state->binary_runner;
     auto &return_broadcast = additional_state->return_broadcast;
 
-    status = vivado_runner.openProject(sim_path.c_str());
-    if (status == 0) status = vivado_runner.compileProject();
+    // What the simulator thread runs until the simulation ends
+    std::function<int()> run_simulation;
+    auto raw_sim_bin = std::getenv("COYOTE_SIM_BIN");
+    if (raw_sim_bin != nullptr) {
+        // Prebuilt simulation binary (e.g. the Verilator build from sim/vl/build.sh) instead of Vivado
+        binary_runner = std::make_unique<BinaryRunner>();
+        status = binary_runner->start(raw_sim_bin, sim_path);
+        if (status < 0) {
+            FATAL("Could not start the simulation binary " << raw_sim_bin)
+            std::terminate();
+        }
+        run_simulation = [&binary_runner] { return binary_runner->wait(); };
+    } else {
+        vivado_runner = std::make_unique<VivadoRunner>();
+        status = vivado_runner->openProject(sim_path.c_str());
+        if (status == 0) status = vivado_runner->compileProject();
 
-    if (status < 0) {
-        FATAL("Could not open or compile Vivado project")
-        std::terminate();
+        if (status < 0) {
+            FATAL("Could not open or compile Vivado project")
+            std::terminate();
+        }
+
+        run_simulation = [&vivado_runner] { return vivado_runner->runSimulation(); };
     }
 
-    // Run Vivado simulation in its own thread
-    additional_state->sim_thread = std::thread([&vivado_runner, &return_broadcast] { 
-        auto status = vivado_runner.runSimulation();
+    // Run the simulator in its own thread
+    additional_state->sim_thread = std::thread([run_simulation, &return_broadcast] {
+        auto status = run_simulation();
         return_broadcast.broadcast({SIM_THREAD_ID, status});
     });
 
-    output_reader.setTLBPages(&additional_state->tlb_pages);
+    output_reader.setTLBPages(&additional_state->tlb_pages, &additional_state->tlb_mtx);
     additional_state->out_thread = std::thread([&output_file_name, &output_reader, &return_broadcast] {
         auto status = output_reader.open(output_file_name.c_str());
         if (status < 0) {
@@ -204,28 +309,23 @@ void cThread::mmapFpga() {
     // Do nothing because protected function
 }
 
-void cThread::munmapFpga() {
+void cThread::munmapFpga() noexcept {
     // Do nothing because protected function
 }
 
-void cThread::userMap(void *vaddr, uint64_t len, int32_t mem_block) {
+void cThread::userMap(void *vaddr, uint64_t len, int32_t mem_block, bool lazy_card_alloc) {
     if (mem_block != -1) {
         WARNING("Non-default values for mem_block " << mem_block << "are currently ignored");
     }
-    additional_state->tlb_pages.emplace(vaddr, len);
-    additional_state->executeUnlessCrash([&] { 
-        additional_state->input_writer.userMap(reinterpret_cast<uint64_t>(vaddr), len);
-    });
+    std::lock_guard<std::mutex> lock(additional_state->map_mtx);
+    // The memory might have been used before without mapping it, which caused page faults
+    additional_state->unmapPageFaults(reinterpret_cast<uint64_t>(vaddr), len);
+    additional_state->map(reinterpret_cast<uint64_t>(vaddr), len);
 }
 
 void cThread::userUnmap(void *vaddr) {
-    auto status = additional_state->tlb_pages.erase(vaddr);
-    if (status < 1) {
-        ERROR("Tried to userUnmap non-existent page at vaddr " << vaddr)
-    }
-    additional_state->executeUnlessCrash([&] { 
-        additional_state->input_writer.userUnmap(reinterpret_cast<uint64_t>(vaddr));
-    });
+    std::lock_guard<std::mutex> lock(additional_state->map_mtx);
+    additional_state->unmap(reinterpret_cast<uint64_t>(vaddr));
 }
 
 void* cThread::getMem(CoyoteAlloc&& alloc) {
@@ -333,6 +433,8 @@ void cThread::invoke(CoyoteOper oper, syncSg sg) {
         throw std::runtime_error("ERROR: cThread::invoke() - transfers over 128MB are currently not supported in Coyote, exiting...");
     }
 
+    additional_state->handlePageFaults(sg.addr, sg.len);
+
     auto prevCompleted = checkCompleted(oper);
 
     // Trigger the operation
@@ -379,6 +481,8 @@ void cThread::invoke(CoyoteOper oper, localSg sg, bool last) {
     if (sg.len > MAX_TRANSFER_SIZE) {
         throw std::runtime_error("ERROR: cThread::invoke() - transfers over 128MB are currently not supported in Coyote, exiting...");
     }
+
+    additional_state->handlePageFaults(sg.addr, sg.len);
 
     // Trigger the operation
     if (isLocalRead(oper)) {
@@ -429,6 +533,9 @@ void cThread::invoke(CoyoteOper oper, localSg src_sg, localSg dst_sg, bool last)
         throw std::runtime_error("ERROR: cThread::invoke() - transfers over 128MB are currently not supported in Coyote, exiting...");
     }
 
+    additional_state->handlePageFaults(src_sg.addr, src_sg.len);
+    additional_state->handlePageFaults(dst_sg.addr, dst_sg.len);
+
     // Trigger the operation
     additional_state->executeUnlessCrash([&] {
         additional_state->input_writer.writeMem(
@@ -461,13 +568,8 @@ void cThread::invoke(CoyoteOper oper, rdmaSg sg, bool last) {
     ASSERT("Networking not implemented in simulation target!")
 }
 
-void cThread::invoke(CoyoteOper oper, tcpSg sg, bool last) {
-    ASSERT("Networking not implemented in simulation target!")
-}
-
 uint32_t cThread::checkCompleted(CoyoteOper oper) const {
     if (isRemoteRdma(oper)) {ASSERT("Networking not implemented in simulation target!")}
-    if (isRemoteTcp(oper)) {ASSERT("Networking not implemented in simulation target!")}
 
     // Based on the type of operation, check completion via a read access to the configuration registers 
     uint32_t result;
@@ -518,6 +620,23 @@ void* cThread::initRDMA(uint64_t buffer_size, uint16_t port, const char* server_
 
 void cThread::closeConn() {
     ASSERT("Networking not implemented in simulation target")
+}
+
+void cThread::listenTcp(uint16_t, uint32_t) {
+    ASSERT("Networking not implemented in simulation target!")
+}
+
+void cThread::stopListenTcp(uint16_t, uint32_t) {
+    ASSERT("Networking not implemented in simulation target!")
+}
+
+int32_t cThread::openConnTcp(uint32_t, uint16_t, uint32_t) {
+    ASSERT("Networking not implemented in simulation target!")
+    return -1;
+}
+
+void cThread::closeConnTcp(uint16_t) {
+    ASSERT("Networking not implemented in simulation target!")
 }
 
 void cThread::lock() {

@@ -5,7 +5,7 @@ V80 notes
 
 Introduction
 ------------------------------------------
-`PR #193 <https://github.com/fpgasystems/Coyote/pull/193>`_ introduces support for the V80 in Coyote, while maintaining full compatibilty with supported UltraScale+ devices (U55C, U250, U280). 
+`PR #193 <https://github.com/fpgasystems/Coyote/pull/193>`_ introduces support for the V80 in Coyote, while maintaining full compatibilty with supported UltraScale+ devices (U55C, U250, U280, U200). 
 In short, the new features for the V80 are:
 
 - Data movement via the hardended QDMA, with support for both PCIe Gen 4x16 and PCIe Gen 5x8 configurations. The QDMA is configured in streaming and bypass mode, similar to the XDMA on UltraScale+ devices.
@@ -16,7 +16,7 @@ In short, the new features for the V80 are:
 .. note::  Coyote aims to provide a program once, run anywhere environment for supported devices. This means that applications developed and tested on one device (e.g., U55C) can also run on another device, such as the V80, without modifications.
 
 
-Networking support will be added shortly. Additionally, as needed, a future pull request can also include support for DDR memory (currently, the V80 is only configured to use HBM). 
+Networking support will be added shortly. By default, the V80 uses HBM as card memory; the on-board DDR4 can be used instead (see DDR configuration below).
 
 The following table summarises the examples/features supported on the V80:
 
@@ -34,6 +34,8 @@ Example                      Status
 9 RDMA                       ❌
 10 vFPGA reconfiguration     ✅
 11 Traffic sniffer           ❌
+12 SpinalHDL                 ✅
+13 TCP/IP                    ❌
 ============================ ======
 
 
@@ -57,7 +59,7 @@ Additionally, with the introduction of the V80, when compiling the driver, the t
 .. code-block:: bash
 
     make TARGET_PLATFORM=versal             # For Versal devices, i.e. the V80
-    make TARGET_PLATFORM=ultrascale_plus    # For UltraScale+ devices, i.e. U55C, U250, U280
+    make TARGET_PLATFORM=ultrascale_plus    # For UltraScale+ devices, i.e. U55C, U250, U280, U200
 
 Finally, it is important to note the difference in bitstream / programmable image extensions between UltraScale+ and Versal devices:
     - On UltraScale+ devices, full bitstreams have the extension `.bit`, while partial bitstreams for vFPGAs have the extension `.bin`.
@@ -124,7 +126,37 @@ The configuration can be changed by setting the `PCIE_GEN` variable in CMake for
     set(PCIE_GEN 5) # for PCIe Gen 5x8
 
 
-.. note::  The V80 can be configured to include two QDMAs, with a theoretical bandwidth of 64 GBps. While tested, this feature is not fully supported in Coyote yet. It will be added in a future pull request.
+.. note::  The V80 can also split its PCIe slot into two Gen 5x8 links (theoretical 64 GBps), each with its own QDMA and its own shell. Set `PCIE_BIFURCATED=1` together with `PCIE_GEN=5`; networking is not supported in this mode.
+    With card memory (`EN_MEM`), each shell gets one HBM stack; the driver reads its location from the shell. The host BIOS must configure the slot for x8x8 bifurcation. The driver then exposes two devices, one per link.
+
+    Bifurcated builds use the static flow (`BUILD_STATIC=1`, `BUILD_SHELL=0`); shell reconfiguration (`EN_SHELL_PBLOCK=1`) is not supported. The vFPGAs of both shells can be reconfigured (`EN_PR=1`, `EN_SHELL_PBLOCK=0`), with one floorplan (`FPLAN_PATH`) holding the vFPGA pblocks of both shells
+    (``examples/10_app_reconfiguration/hw/floorplans/example_fplan_v80_bifurcated.xdc``), and the build writes ``config_<i>/vfpga_c<i>_<j>.pdi`` for the first shell and ``config_<i>/vfpga_c<i>_<j>_1.pdi`` for the second.
+    Load each image only through its own shell's device: the first shell belongs to the link of CPM PCIE1, the second to the link of CPM PCIE0. This is not checked; an image loaded through the other device overwrites one of the other shell's vFPGAs while it is running.
+    Both links load partial images through the same configuration port, so the hardware runs one reconfiguration at a time and a second request waits.
+
+.. note::  By default, both bifurcated shells have the same configuration. To configure them differently, set the values both shells share first, then configure and save each shell in turn;
+    the second shell starts from the first shell's values and only sets what differs:
+
+    .. code-block:: cmake
+
+        set(PCIE_BIFURCATED 1)
+        set(PCIE_GEN 5)
+        set(HBM_IMPL block)
+        set(SHELL_IDX 0)
+        set(EN_MEM 1)
+        set(N_REGIONS 2)
+        load_apps(VFPGA_C0_0 "app_a" VFPGA_C0_1 "app_a")
+        save_shell_config()
+        set(SHELL_IDX 1)
+        set(N_REGIONS 1)
+        set(EN_MEM 0)
+        load_apps(VFPGA_C0_0 "app_b")
+        save_shell_config()
+        validation_checks_hw()
+        create_hw()
+
+    Values used by the static layer or the build flow (e.g. `SCLK_F`, `N_OUTSTANDING`, `EN_PR`, `FPLAN_PATH`, `BUILD_OPT`) must be the same for both shells; the full list is in ``docs/agents/build/build_top.md``.
+    The second shell's projects, netlists and scripts are in the same build directory, named as the first shell's with ``_1`` appended (e.g. ``<project>_shell_1``).
 
 The plot below shows the measured throughput for host-to-device transfers using the QDMA on the V80, configured in PCIe Gen 5x8 mode, compared to the XDMA on the U55C, configured in PCIe Gen 3x16 mode.
 
@@ -138,7 +170,7 @@ In case of stalling host-to-device transfers, it is recommended to query the QDM
 
 .. code-block:: bash
 
-   cat /sys/kernel/coyte_sysfs_0/cyt_attr_qdma_debug_regs
+   cat /sys/kernel/coyote_sysfs_0/cyt_attr_qdma_debug_regs
 
 
 
@@ -175,6 +207,8 @@ identfied by the `mem_block` paramter, which can take a value between 0 and N_CA
     // NOTE: In "block" mode, the .dest MUST match the mem_block where the buffer is allocated. If it does not match, the transfer will stall.
     coyote::localSg sg = { .addr = mem, .len = 4096, .stream = coyote::STRM_CARD, .dest = 2 };
 
+Independently of the HBM implementation (which sets how HBM_NMUs connect to the HBM channels through the NoC), `HBM_ADDR_MAP` sets the address map of the HBM memory controller, i.e. how an address within a pseudo-channel is split into row, bank, stack ID (SID) and column. By default (`auto`), "unified" uses Vivado's predefined `ROW_BANK_COLUMN_BGO` map and "block" uses Coyote's user-defined map (`1BG-15RA-1SID-2BA-5CA-1BG`). `-DHBM_ADDR_MAP=row_bank_column_bgo` or `-DHBM_ADDR_MAP=coyote_block` selects one of the two maps for either implementation; this changes the stride at which small strided accesses conflict.
+
 .. tip:: The "unified" implementation matches the `Uniform Random` and the block implementation matches the `Point-to-Point` memory mapping. More details can be found in `AMD docs on NoC tuning. <https://docs.amd.com/r/en-US/pg313-network-on-chip/Routing-Use-Cases-and-HBM-Subsystems>`_
 
 
@@ -190,8 +224,19 @@ to automatically spread out the HBM_NMUs accross the FPGA fabric. However, Coyot
 data is delivered to the vFPGA at the correct clock frequency, increasing design complexity. 
 
 On the V80, Coyote has been tested up to 32 HBM_NMUs. More channels can be used by reducing the 
-clock frequencies (`SCLK_F`, `ACLK_F`, `HCLK_F`), tuning number of outstanding transaction (`N_OUTSANDING`) and packetization size (`PMTU_BYTES`), which affect data FIFO depths, 
+clock frequencies (`SCLK_F`, `ACLK_F`, `HCLK_F`), tuning number of outstanding transaction (`N_OUTSTANDING`) and packetization size (`PMTU_CARD`), which affect data FIFO depths, 
 and/or disabling the shell floorplan (see section on tuning clock frequency and timing closure below).
+Designs with many HBM_NMUs can also try other implementation directives per step (see the note on `BUILD_OPT` below).
+
+DDR configuration
+------------------------------------------
+Instead of HBM, a shell can use the V80's on-board 4 GB DDR4 memory (the DIMM slot is not supported). The card memory type is set with `CARD_MEM` (`auto`, the default, selects HBM on the V80):
+
+.. code-block:: bash
+
+    cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0
+
+The prebuilt static layer has no DDR pins and the DDR memory controller is outside the shell floorplan, so DDR shells are built with the static layer, without the shell pblock and without `EN_PR` (no shell or vFPGA reconfiguration).
 
 Dynamic reconfiguration
 ------------------------------------------
@@ -239,10 +284,10 @@ Specifically, on the V80, one can configure:
 
     # An example of setting the static and shell clock frequency to 350 MHz
     # Place-route-is done with optimisation directives for better timing closure (BUILD_OPT=1)
-    cmake -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DSCLK_F=350 -ACLK_F=350 -DBUILD_OPT=1 ../
+    cmake -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DSCLK_F=350 -DACLK_F=350 -DBUILD_OPT=1 ../
     make project && make bitgen
 
-.. attention::  When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. `Auto_*` directives) are no longer supported. Instead Coyote defaults to `AggressiveExplore` for placement. In case of timing closure issues, please refer to Vivado documentation for other placement directives to try and modify `scripts/impl/pnr_shell.tcl` accordingly.
+.. attention::  When BUILD_OPT is set to 1, Coyote will use advanced Vivado directives for better timing closure. However, starting with Vivado 2024.2 on Versal devices, ML-based placer directives (i.e. `Auto_*` directives) are no longer supported. Instead Coyote defaults to `AggressiveExplore` for placement. If `AggressiveExplore` fails with an internal placer error (Place 30-8497, seen on Vivado 2025.1), the flow automatically retries with `Explore`. In case of timing closure issues, other directives can be set per step without editing the scripts, e.g. `-DPLACE_DIRECTIVE=Explore` (also `OPT_DIRECTIVE`, `PLACE_PHYS_OPT_DIRECTIVE`, `ROUTE_DIRECTIVE`, `ROUTE_PHYS_OPT_DIRECTIVE`); see the Vivado documentation for valid directives. Placer subdirectives (e.g. `GPlace.ForceSpreading.high` to spread logic) can be passed as a `;`-separated list with `PLACE_SUBDIRECTIVE`, which requires `PLACE_DIRECTIVE`. For example, the placement used for congested many-NMU designs: `-DBUILD_OPT=1 -DPLACE_DIRECTIVE=AggressiveExplore -DPLACE_SUBDIRECTIVE="Floorplan.ExtraTimingUpdate;GPlace.ForceSpreading.high;GPlace.ExtraTimingUpdate;DPlace.ReducePinDensity.high;DPlace.ExtraTimingOpt.high;DPlace.ExtraTimingUpdate"`.
     
 .. tip:: In most cases, the shell and static layers should use the same clock frequency, as the bottleneck is typically on the lowest frequency path (unless there is data compression). As such, there is rarely advantages in setting one clock frequency higher than the other; in fact, it can lead to timing closure issues. 
 

@@ -73,3 +73,18 @@ pci_xdma.h
 ------------------------------------
 .. doxygenfile:: pci_xdma.h 
    :project: docs-driver
+
+pci_qdma_core.h
+------------------------------------
+.. doxygenfile:: pci_qdma_core.h 
+   :project: docs-driver
+
+pci_qdma_cpm5_ext.h
+------------------------------------
+.. doxygenfile:: pci_qdma_cpm5_ext.h 
+   :project: docs-driver
+
+pci_qdma_cpm4_ext.h
+------------------------------------
+.. doxygenfile:: pci_qdma_cpm4_ext.h 
+   :project: docs-driver

@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -139,7 +139,7 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_p,
     (* io_buffer_type = "none" *) input  logic                              gt0_refclk_n,
     
-    {% if cnfg.fdev != 'u50d' %}  
+    {% if cnfg.fdev != 'u50d' and cnfg.fdev != 'vck5000' %}  
     // GT 1     
     (* io_buffer_type = "none" *) input  logic[3:0]                         gt1_rxp_in,
     (* io_buffer_type = "none" *) input  logic[3:0]                         gt1_rxn_in,
@@ -150,24 +150,48 @@ module shell_top (
     {% endif %}
     {% endif %}
 
-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fpga_arch == 'versal' and cnfg.en_dcard) %}
     // DDR4 0
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_act_n,
     (* io_buffer_type = "none" *) output logic[16:0]                        c0_ddr4_adr,
     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_ba,
+    {% if cnfg.fpga_arch == 'versal' %}
+    (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_bg,
+    {% else %}
     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_bg,
+    {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_c,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_t,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cke,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cs_n,
+    {% if cnfg.fdev == 'vck5000' %}
+    (* io_buffer_type = "none" *) inout  logic[63:0]                        c0_ddr4_dq,
+    {% else %}
     (* io_buffer_type = "none" *) inout  logic[71:0]                        c0_ddr4_dq,
+    {% endif %}
+    {% if cnfg.fdev == 'v80' %}
+    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dqs_c,
+    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dqs_t,
+    {% elif cnfg.fdev == 'vck5000' %}
+    (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dqs_c,
+    (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dqs_t,
+    {% else %}
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_c,
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_t,
+    {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_odt,
+    {% if cnfg.fdev == 'v80' %}
+    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dm_n,
+    {% elif cnfg.fdev == 'vck5000' %}
+    (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dm_n,
+    {% else %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_par,
+    {% endif %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_reset_n,
     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_p,
     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_n,
+    {% endif %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
     
     // DDR4 1
     (* io_buffer_type = "none" *) output logic                              c1_ddr4_act_n,
@@ -222,6 +246,27 @@ module shell_top (
     (* io_buffer_type = "none" *) output logic                              c3_ddr4_reset_n,
     (* io_buffer_type = "none" *) input  logic                              c3_sys_clk_p,
     (* io_buffer_type = "none" *) input  logic                              c3_sys_clk_n,
+    {% endif %}
+    {% if cnfg.fdev == 'vck5000' and cnfg.en_dcard %}
+    {% for i in range(1, cnfg.n_ddr_chan) %}
+    // DDR4 {{ i }}
+    (* io_buffer_type = "none" *) output logic                              c{{ i }}_ddr4_act_n,
+    (* io_buffer_type = "none" *) output logic[16:0]                        c{{ i }}_ddr4_adr,
+    (* io_buffer_type = "none" *) output logic[1:0]                         c{{ i }}_ddr4_ba,
+    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_bg,
+    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_ck_c,
+    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_ck_t,
+    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_cke,
+    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_cs_n,
+    (* io_buffer_type = "none" *) inout  logic[7:0]                         c{{ i }}_ddr4_dm_n,
+    (* io_buffer_type = "none" *) inout  logic[63:0]                        c{{ i }}_ddr4_dq,
+    (* io_buffer_type = "none" *) inout  logic[7:0]                         c{{ i }}_ddr4_dqs_c,
+    (* io_buffer_type = "none" *) inout  logic[7:0]                         c{{ i }}_ddr4_dqs_t,
+    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_odt,
+    (* io_buffer_type = "none" *) output logic                              c{{ i }}_ddr4_reset_n,
+    (* io_buffer_type = "none" *) input  logic                              c{{ i }}_sys_clk_p,
+    (* io_buffer_type = "none" *) input  logic                              c{{ i }}_sys_clk_n,
+    {% endfor %}
     {% endif %}
     {% if cnfg.fdev == 'vcu118' %}
     // DDR4 0
@@ -414,6 +459,10 @@ module shell_top (
     logic hclk;
     logic hresetn;
     logic lckresetn;
+
+    // Not asserted: shell reset does not reach MMCM, CMAC or MIG
+    wire sys_reset;
+    assign sys_reset = 1'b0;
     
     AXI4 s_axi_main();
     `AXI_ASSIGN_S2I(s_axi_main, s_axi_main)    
@@ -436,7 +485,7 @@ module shell_top (
         .nclk(nclk),
         .nresetn(nresetn),
         .lckresetn(lckresetn),
-        .sys_reset(1'b0),
+        .sys_reset(sys_reset),
 
         {% if cnfg.fpga_arch == 'versal' and not cnfg.en_pr %}
         .axi_debug_hub(s_axi_debug_hub),
@@ -687,8 +736,9 @@ module shell_top (
 {% endif %}
 {% endif %}  
 
-    // Decopuling
+    // Decoupling and per-vFPGA reset
     logic [N_REGIONS-1:0] decouple;
+    logic [N_REGIONS-1:0] rst_pr;
 
 {% if cnfg.en_stats %}    
     // DMA Stats
@@ -711,7 +761,7 @@ module shell_top (
         .m_ddr_offset_addr_rdma(ddr_offset_addr_rdma),
 {% endif %}
 {% if cnfg.en_tcp %}
-        .m_ddr_offset_addr(ddr_offset_addr_tcp),
+        .m_ddr_offset_addr_tcp(ddr_offset_addr_tcp),
 {% endif %}
 {% if cnfg.en_stats %}
   {% if cnfg.en_xch_0 %}
@@ -725,6 +775,7 @@ module shell_top (
   {% endif %}
 {% endif %}
         .m_decouple(decouple),
+        .m_rst_pr(rst_pr),
         .s_axi_ctrl(axi_cnfg)
     );
 
@@ -765,6 +816,7 @@ module shell_top (
     metaIntf #(.STYPE(tcp_rx_meta_t)) tcp_rx_meta  ();
     metaIntf #(.STYPE(tcp_tx_meta_t)) tcp_tx_meta  ();
     metaIntf #(.STYPE(tcp_tx_stat_t)) tcp_tx_stat  ();
+    metaIntf #(.STYPE(tcp_rx_credit_t)) tcp_rx_credit  ();
     AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tcp_rx  ();
     AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tcp_tx  ();
 
@@ -777,6 +829,10 @@ module shell_top (
     AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) tx_sniffer ();
     metaIntf #(.STYPE(logic[64-1:0])) filter_config ();
 {% endif %}
+{% if cnfg.en_denim %}
+    metaIntf #(.STYPE(logic[72-1:0])) denim_cnfg ();
+    metaIntf #(.STYPE(logic[72-1:0])) denim_stat ();
+{% endif %}
     
     network_top #(
 {% if cnfg.en_nclk %}
@@ -787,7 +843,7 @@ module shell_top (
         .CROSS_LATE(1)
     ) inst_network_top (
         .sys_reset(sys_reset),
-        .init_clk(dclk),
+        .init_clk({% if cnfg.fdev == 'vck5000' %}xclk{% else %}dclk{% endif %}),
 {% if cnfg.en_net_0 %}
         .gt_refclk_p(gt0_refclk_p),
         .gt_refclk_n(gt0_refclk_n),
@@ -834,6 +890,7 @@ module shell_top (
         .m_tcp_rx_meta(tcp_rx_meta),
         .s_tcp_tx_meta(tcp_tx_meta),
         .m_tcp_tx_stat(tcp_tx_stat),
+        .s_tcp_rx_credit(tcp_rx_credit),
         .s_axis_tcp_tx(axis_tcp_tx),
         .m_axis_tcp_rx(axis_tcp_rx),   
         .s_ddr_offset_addr_tcp(ddr_offset_addr_tcp), 
@@ -843,6 +900,10 @@ module shell_top (
         .m_rx_sniffer(rx_sniffer),
         .m_tx_sniffer(tx_sniffer),
         .s_filter_config(filter_config),
+{% endif %}
+{% if cnfg.en_denim %}
+        .s_denim_cnfg(denim_cnfg),
+        .m_denim_stat(denim_stat),
 {% endif %}
         .aclk(aclk),
         .aresetn(aresetn),
@@ -891,7 +952,7 @@ module shell_top (
     axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_rdma), .m_axi(axi_mem[0]));
 
 {% endif %}
-{% if cnfg.en_dcard %}
+{% if cnfg.en_dcard and cnfg.fpga_arch == 'ultrascale_plus' %}
     // ================-----------------------------------------------------------------
     // DDR
     // ================-----------------------------------------------------------------
@@ -1263,6 +1324,98 @@ module shell_top (
         .aresetn(aresetn)
 	);
 {% endif %}	
+{% if cnfg.en_dcard and cnfg.fpga_arch == 'versal' %}
+    // ================-----------------------------------------------------------------
+    // DDR
+    // ================-----------------------------------------------------------------
+
+    // Each channel has its own NoC port (cr_ddr.tcl)
+    design_ddr inst_int_ddr (
+    {% for i in range(0, cnfg.n_mem_chan ) %}
+        .axi_ddr_in_{{ i }}_araddr(axi_mem[{{ i }}].araddr),
+        .axi_ddr_in_{{ i }}_arburst(axi_mem[{{ i }}].arburst),
+        .axi_ddr_in_{{ i }}_arcache(axi_mem[{{ i }}].arcache),
+        .axi_ddr_in_{{ i }}_arid(axi_mem[{{ i }}].arid),
+        .axi_ddr_in_{{ i }}_arlen(axi_mem[{{ i }}].arlen),
+        .axi_ddr_in_{{ i }}_arlock(axi_mem[{{ i }}].arlock),
+        .axi_ddr_in_{{ i }}_arprot(axi_mem[{{ i }}].arprot),
+        .axi_ddr_in_{{ i }}_arqos(axi_mem[{{ i }}].arqos),
+        .axi_ddr_in_{{ i }}_arready(axi_mem[{{ i }}].arready),
+        .axi_ddr_in_{{ i }}_arregion(axi_mem[{{ i }}].arregion),
+        .axi_ddr_in_{{ i }}_arsize(axi_mem[{{ i }}].arsize),
+        .axi_ddr_in_{{ i }}_arvalid(axi_mem[{{ i }}].arvalid),
+        .axi_ddr_in_{{ i }}_awaddr(axi_mem[{{ i }}].awaddr),
+        .axi_ddr_in_{{ i }}_awburst(axi_mem[{{ i }}].awburst),
+        .axi_ddr_in_{{ i }}_awcache(axi_mem[{{ i }}].awcache),
+        .axi_ddr_in_{{ i }}_awid(axi_mem[{{ i }}].awid),
+        .axi_ddr_in_{{ i }}_awlen(axi_mem[{{ i }}].awlen),
+        .axi_ddr_in_{{ i }}_awlock(axi_mem[{{ i }}].awlock),
+        .axi_ddr_in_{{ i }}_awprot(axi_mem[{{ i }}].awprot),
+        .axi_ddr_in_{{ i }}_awqos(axi_mem[{{ i }}].awqos),
+        .axi_ddr_in_{{ i }}_awready(axi_mem[{{ i }}].awready),
+        .axi_ddr_in_{{ i }}_awregion(axi_mem[{{ i }}].awregion),
+        .axi_ddr_in_{{ i }}_awsize(axi_mem[{{ i }}].awsize),
+        .axi_ddr_in_{{ i }}_awvalid(axi_mem[{{ i }}].awvalid),
+        .axi_ddr_in_{{ i }}_bid(axi_mem[{{ i }}].bid),
+        .axi_ddr_in_{{ i }}_bready(axi_mem[{{ i }}].bready),
+        .axi_ddr_in_{{ i }}_bresp(axi_mem[{{ i }}].bresp),
+        .axi_ddr_in_{{ i }}_bvalid(axi_mem[{{ i }}].bvalid),
+        .axi_ddr_in_{{ i }}_rdata(axi_mem[{{ i }}].rdata),
+        .axi_ddr_in_{{ i }}_rid(axi_mem[{{ i }}].rid),
+        .axi_ddr_in_{{ i }}_rlast(axi_mem[{{ i }}].rlast),
+        .axi_ddr_in_{{ i }}_rready(axi_mem[{{ i }}].rready),
+        .axi_ddr_in_{{ i }}_rresp(axi_mem[{{ i }}].rresp),
+        .axi_ddr_in_{{ i }}_rvalid(axi_mem[{{ i }}].rvalid),
+        .axi_ddr_in_{{ i }}_wdata(axi_mem[{{ i }}].wdata),
+        .axi_ddr_in_{{ i }}_wlast(axi_mem[{{ i }}].wlast),
+        .axi_ddr_in_{{ i }}_wready(axi_mem[{{ i }}].wready),
+        .axi_ddr_in_{{ i }}_wstrb(axi_mem[{{ i }}].wstrb),
+        .axi_ddr_in_{{ i }}_wvalid(axi_mem[{{ i }}].wvalid),
+    {% endfor %}
+
+        .c0_ddr4_act_n(c0_ddr4_act_n),
+        .c0_ddr4_adr(c0_ddr4_adr),
+        .c0_ddr4_ba(c0_ddr4_ba),
+        .c0_ddr4_bg(c0_ddr4_bg),
+        .c0_ddr4_ck_c(c0_ddr4_ck_c),
+        .c0_ddr4_ck_t(c0_ddr4_ck_t),
+        .c0_ddr4_cke(c0_ddr4_cke),
+        .c0_ddr4_cs_n(c0_ddr4_cs_n),
+        .c0_ddr4_dm_n(c0_ddr4_dm_n),
+        .c0_ddr4_dq(c0_ddr4_dq),
+        .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
+        .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+        .c0_ddr4_odt(c0_ddr4_odt),
+        .c0_ddr4_reset_n(c0_ddr4_reset_n),
+        .c0_sys_clk_0_clk_n(c0_sys_clk_n),
+        .c0_sys_clk_0_clk_p(c0_sys_clk_p),
+    {% for i in range(1, cnfg.n_ddr_chan) %}
+
+        .c{{ i }}_ddr4_act_n(c{{ i }}_ddr4_act_n),
+        .c{{ i }}_ddr4_adr(c{{ i }}_ddr4_adr),
+        .c{{ i }}_ddr4_ba(c{{ i }}_ddr4_ba),
+        .c{{ i }}_ddr4_bg(c{{ i }}_ddr4_bg),
+        .c{{ i }}_ddr4_ck_c(c{{ i }}_ddr4_ck_c),
+        .c{{ i }}_ddr4_ck_t(c{{ i }}_ddr4_ck_t),
+        .c{{ i }}_ddr4_cke(c{{ i }}_ddr4_cke),
+        .c{{ i }}_ddr4_cs_n(c{{ i }}_ddr4_cs_n),
+        .c{{ i }}_ddr4_dm_n(c{{ i }}_ddr4_dm_n),
+        .c{{ i }}_ddr4_dq(c{{ i }}_ddr4_dq),
+        .c{{ i }}_ddr4_dqs_c(c{{ i }}_ddr4_dqs_c),
+        .c{{ i }}_ddr4_dqs_t(c{{ i }}_ddr4_dqs_t),
+        .c{{ i }}_ddr4_odt(c{{ i }}_ddr4_odt),
+        .c{{ i }}_ddr4_reset_n(c{{ i }}_ddr4_reset_n),
+        .c{{ i }}_sys_clk_0_clk_p(c{{ i }}_sys_clk_p),
+        .c{{ i }}_sys_clk_0_clk_n(c{{ i }}_sys_clk_n),
+    {% endfor %}
+    {% if cnfg.fdev == 'vck5000' %}
+
+        .aresetn(aresetn),
+    {% endif %}
+
+        .aclk(aclk)
+    );
+{% endif %}
 {% if cnfg.en_hcard and cnfg.fpga_arch == 'ultrascale_plus' %}
     // ================-----------------------------------------------------------------
     // HBM
@@ -1522,6 +1675,7 @@ module shell_top (
         .s_tcp_rx_meta(tcp_rx_meta),
         .m_tcp_tx_meta(tcp_tx_meta),
         .s_tcp_tx_stat(tcp_tx_stat),
+        .m_tcp_rx_credit(tcp_rx_credit),
         .s_axis_tcp(axis_tcp_rx),
         .m_axis_tcp(axis_tcp_tx),
 {% endif %}
@@ -1530,10 +1684,15 @@ module shell_top (
         .s_tx_sniffer(tx_sniffer),
         .m_filter_config(filter_config),
 {% endif %}
+{% if cnfg.en_denim %}
+        .m_denim_cnfg(denim_cnfg),
+        .s_denim_stat(denim_stat),
+{% endif %}
 {% if cnfg.en_wb %}
         .m_wback(wback),
 {% endif %}
         .s_decouple_sw(decouple[0+:{{ cnfg.n_reg }}]),
+        .s_reset_sw(rst_pr[0+:{{ cnfg.n_reg }}]),
         .m_usr_irq(usr_irq[0+:{{ cnfg.n_reg }}]),
 {% if cnfg.fpga_arch == 'ultrascale_plus' %}
         .S_BSCAN_drck(m_bscan_drck),

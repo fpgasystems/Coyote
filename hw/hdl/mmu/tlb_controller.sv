@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -47,7 +47,10 @@ module tlb_controller #(
   input  logic              aresetn,
 
   AXI4S.s                   s_axis,
-  tlbIntf.s                 TLB
+  tlbIntf.s                 TLB,
+
+  // Pulses when an entry is inserted or removed
+  output logic              upd
 );
 
 // -- Decl ----------------------------------------------------------
@@ -173,7 +176,7 @@ always_ff @( posedge aclk ) begin : PROC_LUP
     if(aresetn == 1'b0) begin
         state_C <= ST_IDLE;
 
-        data_C = 0;
+        data_C <= 'X;
 
 `ifdef EN_NRU
         addr_C <= 0;
@@ -188,7 +191,7 @@ always_ff @( posedge aclk ) begin : PROC_LUP
     else begin
         state_C <= state_N;
 
-        data_C  = data_N;
+        data_C <= data_N;
 
 `ifdef EN_NRU
         addr_C <= addr_N;
@@ -305,6 +308,8 @@ always_comb begin
     endcase
 end
 
+assign upd = (state_C == ST_COMP);
+
 // Find first order
 always_comb begin   
     filled = 1'b1;
@@ -344,6 +349,7 @@ always_ff @( posedge aclk ) begin : TLB_CLR
 
         // External updates
         addr_ext <= 'X;
+        tag_ext <= 'X;
         pid_ext <= 'X;
         strm_ext <= 'X;
         wr_ext <= 'X;
@@ -400,10 +406,8 @@ always_comb begin
         tag_cmp[i] = 
         (tlb_data_lup[i][0+:TAG_BITS] == tag_ext[1]) && //TLB.addr[PG_BITS+TLB_ORDER+:TAG_BITS]) && // tag hit
         (tlb_data_lup[i][TAG_BITS+:PID_BITS] == pid_ext[1]) && //TLB.pid) && // pid hit
-`ifdef EN_STRM
-`ifdef EN_MEM        
+`ifdef EN_MEM // host entries exist even without EN_STRM
         (tlb_data_lup[i][TAG_BITS+PID_BITS+:STRM_BITS] == strm_ext[1]) && //TLB.strm) && // strm hit
-`endif
 `endif
         tlb_data_lup[i][TLB_VAL_BIT_OFFS];
 
@@ -417,7 +421,7 @@ end
 // Output
 always_ff @( posedge aclk ) begin
     if(~aresetn) begin
-        TLB.data <= 0;
+        TLB.data <= 'X;
         TLB.hit <= 1'b0;
     end
     else begin

@@ -33,7 +33,12 @@ if {$cfg(fpga_arch) eq "ultrascale_plus"} {
         connect_bd_net [get_bd_ports dclk] [get_bd_pins axi_dbg_hub_0/aclk]
         connect_bd_net [get_bd_ports dresetn] [get_bd_pins axi_dbg_hub_0/aresetn]
 
-        assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+        # PCIe bifurcation: the debug hub of the second shell is at its own address (axi_debug_hub_1 in cr_pci.tcl); cfg(shell_idx) is 1 in its user projects (base_1.tcl)
+        if {$cnfg(shell_idx) eq 1} {
+            assign_bd_address -offset 0x020280000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+        } else {
+            assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+        }
 
         validate_bd_design
         save_bd_design

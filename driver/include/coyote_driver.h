@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -28,7 +28,7 @@
 #define _COYOTE_DRIVER_H_
 
 #ifdef PLATFORM_VERSAL
-#include "pci_qdma.h"
+#include "pci_qdma_core.h"
 #endif
 
 #ifdef PLATFORM_ULTRASCALE_PLUS

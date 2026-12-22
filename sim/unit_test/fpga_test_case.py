@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -36,7 +36,7 @@ import fcntl
 import termios
 import time
 
-from .process_runner import ProcessRunner, VivadoRunner
+from .process_runner import ProcessRunner, VivadoRunner, VerilatorRunner
 from .simulation_time import SimulationTime, SimulationTimeUnit, FixedSimulationTime
 from .fpga_stream import Stream, StreamType
 from .constants import (
@@ -48,13 +48,17 @@ from .constants import (
     SRC_V_FPGA_TOP_FILE,
     TEST_BENCH_FOLDER,
     CLOCK_PERIOD,
-    VIVADO_BINARY_PATH,
 )
 from .fpga_register import vFPGARegister
 from .io_writer import SimulationIOWriter, CoyoteOperator, CoyoteStreamType
 from .utils.exception_group import ExceptionGroup
 from .utils.thread_handler import SafeThread
 from .output_comparison import OutputComparator
+
+
+def runner_class():
+    """COYOTE_SIM_VERILATOR=1 runs the tests with the Verilator binary of sim/vl/build.sh instead of Vivado xsim."""
+    return VerilatorRunner if os.environ.get("COYOTE_SIM_VERILATOR") == "1" else VivadoRunner
 
 
 class ExpectedOutput:
@@ -117,6 +121,8 @@ class FPGATestCase(unittest.TestCase):
     # In favor of getting exact performance measurements (latency & cycles)
     # This property is mainly used by the FGPAPerformanceTestCase.
     disable_input_timing_randomization = False
+    # Whether to write a dump of the simulation signals to sim_dump.vcd in the unit test folder.
+    dump_vcd = True
     # A specific module to filter the sim vcd dump by.
     # Without specifying this value, the dump will contain all signals in tb_user.
     # With this value, the signals can be further restricted.
@@ -179,9 +185,15 @@ class FPGATestCase(unittest.TestCase):
         """
         # Note: The stop_event is ignored since simulation always needs to run to the end
         logging.getLogger().info("STARTING SIMULATION")
-        success = VivadoRunner().run_simulation(
+        if self.test_sim_dump_module and not self.dump_vcd:
+            logging.getLogger().warning(
+                "test_sim_dump_module is set but dump_vcd is False, so no VCD dump will be "
+                "written. Set dump_vcd = True to enable it."
+            )
+        runner = runner_class()()
+        success = runner.run_simulation(
             self._get_vfpga_top_file_path(),
-            self.test_sim_dump_module,
+            self.test_sim_dump_module if self.dump_vcd else None,
             self._simulation_time,
             self.disable_input_timing_randomization,
             self._custom_defines,
@@ -201,15 +213,13 @@ class FPGATestCase(unittest.TestCase):
             return True
 
         while not is_fifo_drained():
-            # retry in 1 second
-            time.sleep(1.0)
-            pass
+            time.sleep(0.01)
 
         if not success:
             output = self.get_simulation_output()
             print(output)
             self._try_to_open_vivado_log_file_on_sim_failure(output)
-            raise AssertionError("Failed to run simulation with Vivado.")
+            raise AssertionError(f"Failed to run simulation with {runner.NAME}.")
 
     def _convert_data_to_bytearray(
         self, data: Union[Stream, bytearray], stream: int, stream_type: str
@@ -237,9 +247,7 @@ class FPGATestCase(unittest.TestCase):
         assert os.path.isdir(VFPGA_SOURCE_FOLDER), (
             f"Could not find source folder for VGPA 0 at {VFPGA_SOURCE_FOLDER}"
         )
-        assert os.path.isfile(VIVADO_BINARY_PATH), (
-            f"Could not find Vivado at path {VIVADO_BINARY_PATH}. Do you need to rebuilt the sim target?"
-        )
+        runner_class().check_prerequisites()
         assert os.path.isfile(SRC_V_FPGA_TOP_FILE), (
             f"Unexpected error: Could not find the vfpga_top.svh file at {SRC_V_FPGA_TOP_FILE}"
         )

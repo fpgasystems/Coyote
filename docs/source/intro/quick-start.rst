@@ -13,22 +13,28 @@ Coyote system requirements:
     * **Linux**: For the basic Coyote functionality, Linux >= 5 is sufficient. We have extensively tested Coyote with Linux 5.4, Linux 5.15, Linux 6.2 and Linux 6.8. 
         
     * **CMake**: *CMake* >= 3.16 with support for *C++17*
+
     
-    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS >= 2022.1. On the V80, we recommend using Vivado 2024.2 or newer.
+    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). On the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``).
       All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
 
     * **Hugepages enabled**
 
-    * **Additional information**: For GPU peer-to-peer (P2P) support, Linux >= 6.2 is required with AMD ROCm >= 6.0. If using Coyote's Python run-time, pyCoyote, Python >= 3.8 is required with pip installed.
+
+    * **Additional information**: For GPU peer-to-peer (P2P) support, Linux >= 6.2 is required with AMD ROCm >= 6.0 or NVIDIA CUDA >= 12.2 (open-source driver, built with ``-DEN_CUDA=1``). If using Coyote's Python run-time, pyCoyote, Python >= 3.8 is required with pip installed.
 
 * Hardware:
 
-    * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80 (though currently without networking).
+    * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80 (though currently without networking). The AMD VCK5000 is supported in a preliminary version, see below.
     
-    * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards. We extensively tested P2P functionality on AMD Instinct MI100 and MI210.
+    * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards and NVIDIA GPUs. We extensively tested P2P functionality on AMD Instinct MI100 and MI210 and NVIDIA L4 GPUs, but other similar GPUs will also work.
 
 
 .. note:: V80-specific details can be found on the page :ref:`v80-notes`.
+
+.. note:: The VCK5000 is a Versal card with a CPM4 QDMA (PCIe Gen4x8) and four DDR4 channels (4 GB each). It has no prebuilt static layer and no floorplan, so the design is always built with the static layer and without reconfiguration (``cmake ../ -DFDEV_NAME=vck5000 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0``); the driver is the Versal one (``make TARGET_PLATFORM=versal``).
+    Each DDR channel is one memory block, and card stream ``t = vfid * N_CARD_AXI + dest`` can only access block ``t % 4``: buffers for card stream ``dest`` should be mapped with ``mem_block = dest``. Up to 8 card streams are supported (4 with networking).
+    Networking uses QSFP port 0 at 100G with RS-FEC and without auto-negotiation, so the switch or NIC port must be set to the same.
 
 Download
 -----------------------
@@ -41,7 +47,7 @@ To get started with Coyote, cloning the repository making sure to check out all 
 Getting started examples
 ------------------------
 
-Coyote currently includes ten examples, covering the following concepts:
+Coyote currently includes thirteen examples, covering the following concepts:
 
 **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 
@@ -64,6 +70,12 @@ Coyote currently includes ten examples, covering the following concepts:
 **Example 10: Application reconfiguration and background services [ADVANCED]:** How to dynamically load Coyote applications to a system-wide service, which automatically schedules tasks and reconfigures the FPGA with the corrects bitstream, based on client requests. 
 
 **Example 11: Packet sniffer [ADVANCED]:** Shows a custom-built Coyote service and user application which can capture all incoming traffic in real-time, filter it based on header rules and export it to a .pcap file for analysis with Wireshark.
+
+**Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
+
+**Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
+
+**Example 14: DENIM network impairment [ADVANCED]:** Shows an in-path service that drops, delays or ECN-marks incoming RoCEv2 packets matching rules set from host software, for testing congestion control and loss recovery.
 
 Be sure to check out the accompanying README.md, in **Coyote/examples**, to get started with these examples and deploy them on your FPGA set-up.
 
@@ -240,6 +252,43 @@ This can be done by opening the generated ``shell_subdivided.dcp`` checkpoint.
 Check out the following link for a detailed `floor-planning guide <https://docs.amd.com/r/en-US/ug903-vivado-using-constraints/Floorplanning>`_.
 Alternatively, users can provide pre-existing vFPGA floor-plan via the ``FPLAN_PATH`` variable during configuration.
 
+Independently of partial reconfiguration, additional Tcl scripts (e.g., floor-plans for timing closure) can be passed via the ``POST_LINK_TCL`` variable.
+It is a CMake list of paths, set before ``validation_checks_hw()``; relative paths are resolved against ``CMAKE_SOURCE_DIR``:
+
+.. code-block:: cmake
+
+    set(POST_LINK_TCL "${CMAKE_SOURCE_DIR}/fplan/my_floorplan.tcl")
+
+These scripts are sourced right after every ``link_design`` in the implementation flows, with the linked design open.
+Each script can read the build configuration (e.g., ``$cfg(n_reg)``), the flow stage it runs in (``$cyt_hook_stage``) and the configuration index (``$cyt_hook_config``).
+The stages and their ``make`` targets (which ``make shell`` and ``make bitgen`` also run when needed) are:
+
+============== ======== ======================================== ==========================================================
+Stage          ``make`` Runs in                                  Shell when the script runs
+============== ======== ======================================== ==========================================================
+``shell_link`` ``link`` Shell and static builds, except Versal   Linked, not yet placed
+                        and static builds with ``EN_PR = 1``
+``dyn_link``   ``app``  Shell and static builds with             Config 0: placed and routed in UltraScale+ shell
+                        ``EN_PR = 1``, once per configuration    builds, linked otherwise; other configs: routed and locked
+``app_link``   ``app``  App builds (``BUILD_APP = 1``), once per Routed and locked
+                        configuration
+============== ======== ======================================== ==========================================================
+
+Once the shell is routed and locked, only the vFPGA logic (``inst_shell/inst_dynamic/inst_user_wrapper_<i>``) can still be constrained.
+With the shell pblock (``EN_SHELL_PBLOCK = 1``), user pblocks have to lie inside ``pblock_inst_shell``.
+As a script can run in several stages of the same build, it should create objects only once, for example:
+
+.. code-block:: tcl
+
+    # Create the pblock only if an earlier stage has not done so yet
+    if {[get_pblocks -quiet pblock_my_logic] eq ""} {
+        create_pblock pblock_my_logic
+        add_cells_to_pblock pblock_my_logic [get_cells inst_shell/inst_dynamic/inst_my_logic]
+        resize_pblock pblock_my_logic -add {CLOCKREGION_X0Y4:CLOCKREGION_X3Y7}
+    }
+
+App builds do not inherit ``POST_LINK_TCL`` from the shell build, so they set their own scripts.
+
 Once the (typically quite lengthy) compilation is done, the bitstreams will be generated for each application and configuration.
 The shell bitstream (*the dynamic layer bitstream*) with the initial (config 0) configuration will also be generated. 
 This one can be used to load the shell dynamically and swap out other shells during runtime.
@@ -302,7 +351,7 @@ For this purpose, the script ``util/program_hacc_local.sh`` has been created:
 
     bash util/program_hacc_local.sh <path-to-bitstream> <path-to-driver-ko>
 
-.. note:: Bitstreams with ``.bin`` extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with ``.bit`` extension.
+.. note:: Bitstreams with ``.bin`` (UltraScale+) or ``.pdi`` (Versal) extensions should be used when loading the designs dynamically through Coyote. If bitstreams are being programmed through Vivado programmer, use the ones with ``.bit`` extension.
 
 A successful completion of the FPGA programming and driver insertion can be checked via a call to:
 
@@ -331,7 +380,9 @@ The steps to follow when deploying Coyote on an independent set-up are:
 
 .. code-block:: bash
     
-    sudo insmod Coyote/driver/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac
+    sudo insmod driver/build/coyote_driver.ko ip_addr=$qsfp_ip mac_addr=$qsfp_mac
+
+``ip_addr`` and ``mac_addr`` are hex strings without separators, e.g., ``ip_addr=0B01D4D1`` for 11.1.212.209.
 
 A successful completion of the FPGA programming and driver insertion can be checked via a call to:
 
@@ -370,4 +421,4 @@ For example, if our project builds a ``test`` executable, you should run it as:
 
 It will automatically start Vivado in the background and start the testbench environment to simulate the vFPGA.
 
-Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in ``sim/unit-test/README.md``.
+Besides this simulation target for the Coyote C++ library, a Python unit test framework is available that is documented in detail in ``sim/unit_test/README.md``.

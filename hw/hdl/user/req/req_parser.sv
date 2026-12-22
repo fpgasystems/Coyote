@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -33,7 +33,9 @@ import lynxTypes::*;
  *
  * Parses the requests to the provided PARSE_SIZE.
  */
-module req_parser (
+module req_parser #(
+    parameter integer PARSE_SIZE = PMTU_HOST
+) (
     input  logic            aclk,
     input  logic            aresetn,
     
@@ -41,17 +43,12 @@ module req_parser (
     metaIntf.m              m_req
 );
 
-localparam integer PARSE_SIZE = PMTU_BYTES; // probably best to keep at PMTU size
-
 // -- FSM
 typedef enum logic[1:0]  {ST_IDLE, ST_PARSE, ST_SEND} state_t;
 logic [1:0] state_C, state_N;
 
 // Request
 logic [OPCODE_BITS-1:0] opcode_C, opcode_N;
-logic mode_C, mode_N;
-logic rdma_C, rdma_N;
-logic remote_C, remote_N;
 logic [PID_BITS-1:0] pid_C, pid_N;
 logic [N_REGIONS_BITS-1:0] vfid_C, vfid_N;
 logic [DEST_BITS-1:0] dest_C, dest_N;
@@ -72,9 +69,6 @@ if (aresetn == 1'b0) begin
 	state_C <= ST_IDLE;
 
     opcode_C <= 'X;
-    mode_C <= 'X;
-    rdma_C <= 'X;
-    remote_C <= 'X;
     pid_C <= 'X;
     vfid_C <= 'X;
     dest_C <= 'X;
@@ -89,13 +83,10 @@ if (aresetn == 1'b0) begin
     pvaddr_C <= 'X;
     plast_C <= 'X;
 end
-else
+else begin
 	state_C <= state_N;
 
     opcode_C <= opcode_N;
-    mode_C <= mode_N;
-    rdma_C <= rdma_N;
-    remote_C <= remote_N;
     pid_C <= pid_N;
     vfid_C <= vfid_N;
     dest_C <= dest_N;
@@ -109,6 +100,7 @@ else
     plen_C <= plen_N;
     pvaddr_C <= pvaddr_N;
     plast_C <= plast_N;
+end
 end
 
 // NSL
@@ -134,9 +126,6 @@ end
 // DP
 always_comb begin: DP
     opcode_N = opcode_C;
-    mode_N = mode_C;
-    rdma_N = rdma_C;
-    remote_N = remote_C;
     pid_N = pid_C;
     vfid_N = vfid_C;
     dest_N = dest_C;
@@ -157,9 +146,6 @@ always_comb begin: DP
 
     // Data
     m_req.data.opcode = opcode_C;
-    m_req.data.mode = mode_C;
-    m_req.data.rdma = rdma_C;
-    m_req.data.remote = remote_C;
     m_req.data.pid = pid_C;
     m_req.data.vfid = vfid_C;
     m_req.data.dest = dest_C;
@@ -168,6 +154,7 @@ always_comb begin: DP
     m_req.data.actv = actv_C;
     m_req.data.host = host_C;
     m_req.data.offs = 0;
+    m_req.data.sid = 0;
     m_req.data.vaddr = pvaddr_C;
     m_req.data.len = plen_C;
     m_req.data.rsrvd = 0;
@@ -177,9 +164,6 @@ always_comb begin: DP
             s_req.ready = 1'b1;
             if(s_req.valid) begin
                 opcode_N = s_req.data.opcode;
-                mode_N = s_req.data.mode;
-                rdma_N = s_req.data.rdma;
-                remote_N = s_req.data.remote;
                 pid_N = s_req.data.pid;
                 vfid_N = s_req.data.vfid;
                 dest_N = s_req.data.dest;

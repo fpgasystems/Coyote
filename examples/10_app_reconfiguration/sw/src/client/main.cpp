@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <random>
+#include <cstdlib>
 
 #include <boost/program_options.hpp>
 
@@ -57,6 +58,13 @@ int main(int argc, char *argv[]) {
     float *a = (float *) aligned_alloc(coyote::PAGE_SIZE, size * (uint) sizeof(float));
     float *b = (float *) aligned_alloc(coyote::PAGE_SIZE, size * (uint) sizeof(float));
     float *c = (float *) aligned_alloc(coyote::PAGE_SIZE, sizeof(float));
+    if (!a || !b || !c) {
+        std::cerr << "Could not allocate memory, exiting..." << std::endl;
+        free(a);
+        free(b);
+        free(c);
+        return EXIT_FAILURE;
+    }
 
     // Set vectors to random values and result to 0
     std::random_device rd;

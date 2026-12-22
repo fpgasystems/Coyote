@@ -198,8 +198,7 @@ assign m_axi_awcache = 4'b0011;
 assign m_axi_awvalid = m_axi_awvalid_reg;
 assign m_axi_bready = m_axi_bready_reg;
 
-logic [AXI_ADDR_WIDTH-1:0] addr_plus_max_burst = addr_reg + AXI_MAX_BURST_SIZE;
-logic [AXI_ADDR_WIDTH-1:0] addr_plus_count = addr_reg + op_word_count_reg;
+wire [AXI_ADDR_WIDTH-1:0] addr_plus_max_burst = addr_reg + AXI_MAX_BURST_SIZE;
 
 always_comb begin
     shift_axis_tdata = {s_axis_write_data_tdata, save_axis_tdata_reg} >> ((AXIS_KEEP_WIDTH_INT-offset_reg)*AXIS_WORD_SIZE);
@@ -282,7 +281,7 @@ always_comb begin
             // start state - initiate new AXI transfer
             if (op_word_count_reg <= AXI_MAX_BURST_SIZE - (addr_reg & OFFSET_MASK) || AXI_MAX_BURST_SIZE >= 4096) begin
                 // packet smaller than max burst size
-                if (addr_reg[12] != addr_plus_count[12]) begin
+                if (op_word_count_reg[LEN_WIDTH-1:13] != 0 || addr_reg[11:0] + op_word_count_reg[12:0] > 14'h1000) begin
                     // crosses 4k boundary
                     tr_word_count_next = 13'h1000 - addr_reg[11:0];
                 end else begin
@@ -520,7 +519,6 @@ always_ff @(posedge aclk) begin
 
     if (status_fifo_we) begin
         status_fifo_last[status_fifo_wr_ptr_reg[STATUS_FIFO_ADDR_WIDTH-1:0]] <= status_fifo_wr_last;
-        status_fifo_wr_ptr_reg <= status_fifo_wr_ptr_reg + 1;
     end
 end
 

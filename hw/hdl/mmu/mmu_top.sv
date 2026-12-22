@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -58,7 +58,16 @@ module mmu_top #(
     metaIntf.s                          s_notify [N_REGIONS],
 
 	// Requests user
-    metaIntf.m                          m_host_sq [N_REGIONS],
+    // Host requests, one command queue per stream
+`ifdef EN_STRM
+    metaIntf.m                          m_host_sq_host [N_REGIONS],
+`endif
+`ifdef EN_MEM
+    metaIntf.m                          m_host_sq_card [N_REGIONS],
+`endif
+`ifdef EN_NET
+    metaIntf.m                          m_host_sq_remote [N_REGIONS],
+`endif
 
     // Bypass
 	metaIntf.s 						    s_bpss_rd_sq [N_REGIONS],
@@ -75,11 +84,6 @@ module mmu_top #(
     metaIntf.m  					    m_mux_host_rd,
     metaIntf.m   				        m_mux_host_wr,
 
-`ifndef EN_CRED_LOCAL
-    // Credits
-    input  logic [N_REGIONS-1:0]        rxfer_host,
-    input  logic [N_REGIONS-1:0]        wxfer_host,
-`endif 
 `endif
 
 `ifdef EN_MEM
@@ -93,10 +97,6 @@ module mmu_top #(
 
     metaIntf.m                          m_rd_fwd_last_card [N_REGIONS * N_CARD_AXI],
 
-`ifndef EN_CRED_LOCAL
-    input  logic                        rxfer_card [N_REGIONS*N_CARD_AXI],
-    input  logic                        wxfer_card [N_REGIONS*N_CARD_AXI],
-`endif 
 `endif
 
 `ifdef EN_NET
@@ -112,11 +112,11 @@ module mmu_top #(
 `endif
 
 `ifdef EN_TCP
-    // TCP
-    metaIntf.m                          m_open_port_cmd,
-    metaIntf.s                          m_open_port_sts,
-    metaIntf.m                          m_open_conn_cmd,
-    metaIntf.s                          m_open_conn_sts,
+    metaIntf.m                          m_tcp_listen_req [N_REGIONS],
+    metaIntf.s                          s_tcp_listen_rsp [N_REGIONS],
+    metaIntf.m                          m_tcp_open_req   [N_REGIONS],
+    metaIntf.s                          s_tcp_open_rsp   [N_REGIONS],
+    metaIntf.m                          m_tcp_close_req  [N_REGIONS],
 `endif
 
 `ifdef EN_WB
@@ -178,20 +178,12 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
         .m_wr_HDMA(wr_HDMA_arb[i]), // 
         .m_rd_host_done(rd_host_done[i]),
         .m_wr_host_done(wr_host_done[i]),
-    `ifndef EN_CRED_LOCAL
-        .rxfer_host(rxfer_host[i]), // 
-        .wxfer_host(wxfer_host[i]), //
-    `endif
     `endif
     `ifdef EN_MEM
         .m_rd_DDMA(rd_DDMA_assign[i*N_CARD_AXI+:N_CARD_AXI]), // 
         .m_wr_DDMA(wr_DDMA_assign[i*N_CARD_AXI+:N_CARD_AXI]), // 
         .m_rd_card_done(rd_card_done[i]), 
         .m_wr_card_done(wr_card_done[i]),
-    `ifndef EN_CRED_LOCAL
-        .rxfer_card(rxfer_card[i*N_CARD_AXI+:N_CARD_AXI]), // 
-        .wxfer_card(wxfer_card[i*N_CARD_AXI+:N_CARD_AXI]), // 
-    `endif 
     `endif  
         .m_rd_pfault_irq(rd_pfault_irq[i]),
         .m_rd_pfault_rng(rd_pfault_rng[i]),
@@ -241,13 +233,6 @@ end
     metaIntf #(.STYPE(rdma_qp_conn_t)) rdma_conn_interface [N_REGIONS] (.*);
 `endif
 
-`ifdef EN_TCP
-    metaIntf #(.STYPE(tcp_listen_req_r_t)) open_port_cmd [N_REGIONS] (.*);
-    metaIntf #(.STYPE(tcp_listen_rsp_r_t)) open_port_sts [N_REGIONS] (.*);
-    metaIntf #(.STYPE(tcp_open_req_r_t)) open_conn_cmd [N_REGIONS] (.*);
-    metaIntf #(.STYPE(tcp_open_rsp_r_t)) open_conn_sts [N_REGIONS] (.*);
-`endif
-
 `ifdef EN_WB
     metaIntf #(.STYPE(wback_t)) wback [N_REGIONS] (.*);
 `endif 
@@ -267,7 +252,15 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
     `else
             .s_axi_ctrl(s_axi_ctrl_cnfg[i]),
     `endif
-            .m_host_sq(m_host_sq[i]),
+    `ifdef EN_STRM
+            .m_host_sq_host(m_host_sq_host[i]),
+    `endif
+    `ifdef EN_MEM
+            .m_host_sq_card(m_host_sq_card[i]),
+    `endif
+    `ifdef EN_NET
+            .m_host_sq_remote(m_host_sq_remote[i]),
+    `endif
             .m_bpss_done_rd(m_bpss_rd_cq[i]),
             .m_bpss_done_wr(m_bpss_wr_cq[i]),
     `ifdef EN_STRM
@@ -286,13 +279,14 @@ for(genvar i = 0; i < N_REGIONS; i++) begin
     `ifdef EN_RDMA
             .m_rdma_qp_interface(rdma_qp_interface[i]), //
             .m_rdma_conn_interface(rdma_conn_interface[i]), //
-            .s_rdma_done(s_rdma_cq[i]), // 
+            .s_rdma_done(s_rdma_cq[i]), //
     `endif
     `ifdef EN_TCP
-            .m_open_port_cmd(open_port_cmd[i]), //
-            .s_open_port_sts(open_port_sts[i]), //
-            .m_open_conn_cmd(open_conn_cmd[i]), //
-            .s_open_conn_sts(open_conn_sts[i]), //
+            .m_tcp_listen_req(m_tcp_listen_req[i]),
+            .s_tcp_listen_rsp(s_tcp_listen_rsp[i]),
+            .m_tcp_open_req  (m_tcp_open_req[i]),
+            .s_tcp_open_rsp  (s_tcp_open_rsp[i]),
+            .m_tcp_close_req (m_tcp_close_req[i]),
     `endif
     `ifdef EN_WB
             .m_wback(wback[i]),
@@ -329,13 +323,6 @@ end
 `ifdef EN_RDMA
     meta_arbiter #(.DATA_BITS($bits(rdma_qp_ctx_t)))  inst_rdma_qp_arb   (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_qp_interface), .m_meta(m_rdma_qp_interface));
     meta_arbiter #(.DATA_BITS($bits(rdma_qp_conn_t))) inst_rdma_conn_arb (.aclk(aclk), .aresetn(aresetn), .s_meta(rdma_conn_interface), .m_meta(m_rdma_conn_interface));
-`endif
-
-`ifdef EN_TCP
-    meta_arbiter #(.DATA_BITS($bits(tcp_listen_req_r_t))) inst_tcp_listen_req (.aclk(aclk), .aresetn(aresetn), .s_meta(open_port_cmd), .m_meta(m_open_port_cmd));
-    meta_dest_mux #(.DATA_BITS($bits(tcp_listen_rsp_r_t))) inst_tcp_listen_req (.aclk(aclk), .aresetn(aresetn), .s_meta(s_open_port_sts), .m_meta(open_port_sts));
-    meta_arbiter #(.DATA_BITS($bits(tcp_open_req_r_t)))   inst_tcp_listen_req (.aclk(aclk), .aresetn(aresetn), .s_meta(open_conn_cmd), .m_meta(m_open_conn_cmd));
-    meta_dest_mux #(.DATA_BITS($bits(tcp_open_rsp_r_t)))  inst_tcp_listen_req (.aclk(aclk), .aresetn(aresetn), .s_meta(s_open_conn_sts), .m_meta(open_conn_sts));
 `endif
 
 `ifdef EN_WB

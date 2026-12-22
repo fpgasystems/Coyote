@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -38,7 +38,8 @@ set build_dir       "${CMAKE_BINARY_DIR}"
 set scripts_dir     "$root_dir/scripts"
 set hw_dir          "$root_dir/hw"
 set ip_dir          "$root_dir/hw/ip"
-set iprepo_dir      "$build_dir/iprepo" 
+set shell_sfx       "${SHELL_SFX}"
+set iprepo_dir      "$build_dir/iprepo$shell_sfx"
 set dcp_dir         "$build_dir/checkpoints"
 set rprt_dir        "$build_dir/reports"
 set log_dir         "$build_dir/logs"
@@ -59,6 +60,7 @@ set cfg(build_dir)              ${CMAKE_BINARY_DIR}
 set cfg(static_path)            ${STATIC_PATH}
 set cfg(shell_path)             ${SHELL_PATH}
 set cfg(fplan_path)             ${FPLAN_PATH}
+set cfg(post_link_tcl)          [list${POST_LINK_TCL_TCL}]
 set cfg(aclk_p)                 ${ACLK_P}
 set cfg(nclk_p)                 ${NCLK_P}
 set cfg(uclk_p)                 ${UCLK_P}
@@ -72,18 +74,20 @@ set cfg(load_apps)              ${LOAD_APPS}
 set cfg(n_hchan)                ${N_HCHAN}
 set cfg(n_schan)                ${N_SCHAN}
 set cfg(n_chan)                 ${N_CHAN}
-set cfg(en_cred_local)          ${EN_CRED_LOCAL}
-set cfg(en_cred_remote)         ${EN_CRED_REMOTE}
 set cfg(n_reg)                  ${N_REGIONS}
 set cfg(en_strm)                ${EN_STRM}
 set cfg(en_mem)                 ${EN_MEM}
 set cfg(mem_offset)             ${MEM_OFFSET}
+set cfg(mem_start)              ${MEM_START}
+set cfg(n_mem_blocks)           ${N_MEM_BLOCKS}
+set cfg(mem_block_bits)         ${MEM_BLOCK_BITS}
 set cfg(ddr_size)               ${DDR_SIZE}
 set cfg(hbm_size)               ${HBM_SIZE}
 set cfg(mc_size)                ${MC_SIZE}
 set cfg(n_mem_chan)             ${N_MEM_CHAN}
 set cfg(hbm_split)              ${HBM_SPLIT}
 set cfg(hbm_impl)               ${HBM_IMPL}
+set cfg(hbm_addr_map)           ${HBM_ADDR_MAP}
 set cfg(en_mem_stripe)          ${EN_MEM_STRIPE}
 set cfg(n_ddr_chan)             ${N_DDR_CHAN}
 set cfg(n_stripe_chan)          ${N_STRIPE_CHAN}
@@ -102,13 +106,25 @@ set cfg(en_rdma)                ${EN_RDMA}
 set cfg(en_tcp)                 ${EN_TCP}   
 set cfg(en_sniffer)             ${EN_SNIFFER}
 set cfg(sniffer_vfpga_id)       ${SNIFFER_VFPGA_ID}
+set cfg(en_denim)               ${EN_DENIM}
+set cfg(denim_vfpga_id)         ${DENIM_VFPGA_ID}
 set cfg(en_net_0)               ${EN_NET_0}
 set cfg(en_net_1)               ${EN_NET_1}
 set cfg(en_net)                 ${EN_NET}   
 set cfg(qsfp)                   ${QSFP}
-set cfg(pmtu)                   ${PMTU_BYTES}
+set cfg(pmtu_host)              ${PMTU_HOST}
+set cfg(pmtu_card)              ${PMTU_CARD}
+set cfg(pmtu_rdma)              ${PMTU_RDMA}
+set cfg(pmtu_tcp)               ${PMTU_TCP}
+set cfg(tcp_rx_queue_bytes)     ${TCP_RX_QUEUE_BYTES}
 set cfg(cores)                  ${COMP_CORES}
 set cfg(build_opt)              ${BUILD_OPT}
+set cfg(opt_directive)          "${OPT_DIRECTIVE}"
+set cfg(place_directive)        "${PLACE_DIRECTIVE}"
+set cfg(place_subdirective)     "${PLACE_SUBDIRECTIVE_TCL}"
+set cfg(place_phys_opt_directive) "${PLACE_PHYS_OPT_DIRECTIVE}"
+set cfg(route_directive)        "${ROUTE_DIRECTIVE}"
+set cfg(route_phys_opt_directive) "${ROUTE_PHYS_OPT_DIRECTIVE}"
 set cfg(stat_probe)             ${STATIC_PROBE}
 set cfg(shell_probe)            ${SHELL_PROBE}
 set cfg(en_nclk)                ${EN_NCLK}
@@ -119,8 +135,13 @@ set cfg(uclk_f)                 ${UCLK_F}
 set cfg(hclk_f)                 ${HCLK_F}
 set cfg(sclk_f)                 ${SCLK_F}
 set cfg(pcie_gen)               ${PCIE_GEN}
+set cfg(pcie_bifurcated)        ${PCIE_BIFURCATED}
+set cfg(shell_idx)              ${SHELL_BUILD_IDX}
+set cfg(n_reg_1)                ${N_REGIONS_1}
 set cfg(pcie_gt_bits)           ${PCIE_GT_BITS}
 set cfg(pol_inv)                ${POL_INV}
+set cfg(en_rsfec)               ${EN_RSFEC}
+set cfg(dac100g_txdiffctl)      ${DAC100G_TXDIFFCTL}
 set cfg(ddr_0)                  ${DDR_0}
 set cfg(ddr_1)                  ${DDR_1}
 set cfg(ddr_2)                  ${DDR_2}
@@ -161,6 +182,8 @@ set cfg(nr_pr)                  ${NR_PR}
 set cfg(nr_nst)                 ${NR_NST}
 set cfg(nr_hst)                 ${NR_HST}
 set cfg(eos_time)               ${EOS_TIME}
+set cfg(compressed_bitstream)   ${COMPRESSED_BITSTREAM}
+set cfg(uncompressed_bitstream) ${UNCOMPRESSED_BITSTREAM}
 set cfg(n_wbs)                  ${N_WBS}
 set cfg(n_strm_axi)             ${N_STRM_AXI}
 set cfg(mult_strm_axi)          ${MULT_STRM_AXI}
@@ -194,6 +217,15 @@ set clr_flow 6
 set clr_cmplt 214
 set clr_error 9
 set clr_rest 3
+
+# Sourced inside a proc, so that the scripts cannot overwrite the variables of the flow (e.g., loop indices)
+proc run_post_link_hooks {cyt_hook_stage cyt_hook_config} {
+    global cfg clr_flow
+    foreach cyt_hook_path $cfg(post_link_tcl) {
+        puts "[color $clr_flow "** Sourcing $cyt_hook_path ($cyt_hook_stage, config $cyt_hook_config)"]"
+        source $cyt_hook_path
+    }
+}
 
 ########################################################################################################
 # CHECK IP REPO EXISTS

@@ -7,7 +7,7 @@ are explain in the README of Example 2 (HLS Vector Addition). In fact, this exam
 but instead of using HLS, it is using SpinalHDL.
 
 Like HLS, Coyote will automatically pick up and synthesise all SpinalHDL modules, as long as the following steps are followed:
-1. The scala files should be stored in the vFPGA source directory, in the sub-directory `scala`
+1. The scala files should be stored in the vFPGA source directory, in the sub-directory `spinal`
 2. Each module should be stored in a sub-directory which matches the Verilog generator defined in the scala file, e.g.,
 the code for this module is stored in `hw/src/spinal/VectorAdder` and the generator config looks like:
 ```

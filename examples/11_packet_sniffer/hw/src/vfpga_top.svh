@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -213,9 +213,6 @@ always_comb begin
     sq_rd.data = 0;
     sq_rd.data.opcode = LOCAL_READ;
     sq_rd.data.strm = STRM_CARD;
-    sq_rd.data.mode = 0;
-    sq_rd.data.rdma = 0;
-    sq_rd.data.remote = 0;
     sq_rd.data.pid = sniffer_ctid;
     sq_rd.data.dest = sniffer_host_dest;
     sq_rd.data.last = 1'b1;
@@ -226,9 +223,6 @@ always_comb begin
     sq_wr.data = 0;
     sq_wr.data.opcode = LOCAL_WRITE;
     sq_wr.data.strm = STRM_CARD;
-    sq_wr.data.mode = 0;
-    sq_wr.data.rdma = 0;
-    sq_wr.data.remote = 0;
     sq_wr.data.pid = sniffer_ctid;
     sq_wr.data.dest = sniffer_host_dest;
     sq_wr.data.last = 1'b1;
