@@ -52,9 +52,25 @@ def insert_boot_device(path):
     with open(path, 'w') as f:
         f.writelines(out)
 
+# EN_AIE: adds the AI Engine graph (CDOs from aiecompiler, comp_aie.tcl) as the last image, so the PLM loads and starts it after the PL
+def add_aie_image(path, cdo_dir):
+    with open(path, 'r') as f:
+        bif = f.read().rstrip()
+
+    # The last } closes the BIF
+    image = ' image\n {\n  name = aie_image\n  id = 0x1c000000\n'
+    for cdo in ['reset', 'clock_gating', 'error_handling', 'elfs', 'init', 'enable']:
+        image += '  partition\n  {\n   type = cdo\n   file = ' + cdo_dir + '/aie_cdo_' + cdo + '.bin\n  }\n'
+    image += ' }\n'
+
+    with open(path, 'w') as f:
+        f.write(bif[:-1] + image + '}\n')
+
 if __name__ == '__main__':
-    if len(sys.argv) != 2:
-        print('Usage: python add_boot_device.py <file>')
+    if len(sys.argv) != 2 and len(sys.argv) != 3:
+        print('Usage: python fix_bif.py <file> [<AI Engine CDO directory>]')
         sys.exit(1)
 
     insert_boot_device(sys.argv[1])
+    if len(sys.argv) == 3:
+        add_aie_image(sys.argv[1], sys.argv[2])
