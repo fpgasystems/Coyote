@@ -177,6 +177,19 @@ set(EN_RSFEC 0 CACHE STRING "Enable RS-FEC on the CMAC")
 set(DAC100G_TXDIFFCTL 0 CACHE STRING "Standard 100G TX swing on the CMAC GTs")
 
 ##
+## AI ENGINE (VCK5000)
+##
+# AI Engine array as an offload target of the vFPGAs: each vFPGA has N_AIE_AXI streams of 128 bits to (axis_aie_send) and from
+# (axis_aie_recv) the PLIOs of the AIE graph, compiled from the aie/ folders of the apps (comp_aie.tcl) and loaded with the device image
+set(EN_AIE 0 CACHE STRING "Enable the AI Engine (VCK5000)")
+
+# AI Engine streams per vFPGA and direction; at most 8 in all vFPGAs (N_REGIONS * N_AIE_AXI)
+set(N_AIE_AXI 1 CACHE STRING "Number of AI Engine streams per vFPGA")
+
+# Clock of the AI Engine array
+set(AIE_F 1000 CACHE STRING "AI Engine clock frequency [MHz]")
+
+##
 ## RECONFIGURATION
 ##
 # Enable application (vFPGA) reconfiguration
@@ -320,6 +333,7 @@ set(NR_DD 3 CACHE STRING "Dynamic decouple reg")
 set(NR_PR 4 CACHE STRING "PR reg")
 set(NR_NST 4 CACHE STRING "Network stats")
 set(NR_HST 4 CACHE STRING "Host DMA stats")
+set(NR_AIE 6 CACHE STRING "Dynamic AI Engine stages")
 
 ##
 ## LEGACY VARIABLES
@@ -738,6 +752,24 @@ macro(validation_checks_hw)
         endif()
         if(N_REGIONS GREATER 15)
             message(FATAL_ERROR "Max 15 vFPGAs supported.")
+        endif()
+
+        # AI Engine (VCK5000 only): comp_aie.tcl places the PLIOs of up to 8 streams per direction, in one band of columns per vFPGA
+        if(EN_AIE)
+            set(EN_AIE 1)
+            if(NOT FDEV_NAME STREQUAL "vck5000")
+                message(FATAL_ERROR "EN_AIE is only supported on the VCK5000.")
+            endif()
+            MATH(EXPR N_AIE_CHAN "${N_REGIONS} * ${N_AIE_AXI}")
+            if(N_AIE_AXI LESS 1 OR N_AIE_CHAN GREATER 8)
+                message(FATAL_ERROR "EN_AIE supports 1 to 8 AI Engine streams in all vFPGAs (N_REGIONS * N_AIE_AXI), requested ${N_AIE_CHAN}.")
+            endif()
+            find_program(AIE_COMPILER aiecompiler)
+            if(NOT AIE_COMPILER)
+                message(FATAL_ERROR "EN_AIE requires aiecompiler (Vitis) on the PATH.")
+            endif()
+        else()
+            set(EN_AIE 0)
         endif()
 
         # Number of configurations needs to be 1 without PR

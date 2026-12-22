@@ -101,6 +101,9 @@ set cfg(en_shell_pblock)        ${EN_SHELL_PBLOCK}
 set cfg(n_outs)                 ${N_OUTSTANDING}
 set cfg(en_avx)                 ${EN_AVX}
 set cfg(en_wb)                  ${EN_WB}
+set cfg(en_aie)                 ${EN_AIE}
+set cfg(n_aie_axi)              ${N_AIE_AXI}
+set cfg(aie_f)                  ${AIE_F}
 set cfg(en_rdma)                ${EN_RDMA}
 set cfg(en_tcp)                 ${EN_TCP}   
 set cfg(en_sniffer)             ${EN_SNIFFER}
@@ -178,6 +181,7 @@ set cfg(nr_dd)                  ${NR_DD}
 set cfg(nr_pr)                  ${NR_PR}
 set cfg(nr_nst)                 ${NR_NST}
 set cfg(nr_hst)                 ${NR_HST}
+set cfg(nr_aie)                 ${NR_AIE}
 set cfg(eos_time)               ${EOS_TIME}
 set cfg(compressed_bitstream)   ${COMPRESSED_BITSTREAM}
 set cfg(uncompressed_bitstream) ${UNCOMPRESSED_BITSTREAM}
