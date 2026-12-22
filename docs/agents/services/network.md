@@ -385,7 +385,7 @@ See also [v80-notes.rst](../../../docs/source/intro/v80-notes.rst) ("Networking 
 - SW handshake: `usleep` after `writeQpContext`/`doArpLookup` is the only synchronisation (`ready` bits are not polled); the server must start first and accepts one connection per `initRDMA` (a server can call `initRDMA` again on the same port, `SO_REUSEADDR`). Server `closeConn` blocks in `read()` until the client sends `DEF_OP_CLOSE_CONN` or disconnects (NET-14).
 - Change HLS sources by committing in the `hw/services/network` submodule and bumping the pointer in the parent repo.
 
-Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MEM-12`, `REG-05`, `DOC-03`).
+Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MEM-12`, `DOC-03`).
 
 ## How to modify / extend
 
