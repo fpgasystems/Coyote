@@ -580,8 +580,7 @@ struct cyt_shell_cnfg_regs {
     uint64_t net_ip;
     uint64_t net_mac; 
     uint64_t tcp_offs; 
-    uint64_t rdma_offs; 
-    uint64_t reserved_2[28];
+    uint64_t reserved_2[29];
     uint64_t hdma_debug[N_HDMA_STAT_REGS];
     uint64_t reserved_3[32 - N_HDMA_STAT_REGS];
     uint64_t net_debug[N_NET_STAT_REGS];

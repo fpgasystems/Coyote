@@ -59,6 +59,40 @@ logic [RDMA_OST_BITS-1:0] tail, tail_next;
 logic [RDMA_OST_BITS-1:0] head, head_next;
 logic issued, issued_next;
 
+// Slots of the retransmission buffer, shared by all QPs: a WRITE/SEND holds one until it is acknowledged
+logic [OFFS_BITS-1:0] free_slots [2**OFFS_BITS];
+logic [OFFS_BITS-1:0] held_slots [2**(N_REGIONS_BITS+PID_BITS+RDMA_OST_BITS)];
+logic [OFFS_BITS:0] free_wr, free_rd;
+logic free_init;
+logic [OFFS_BITS-1:0] slot, slot_acked;
+logic slot_avail, slot_take, slot_free;
+logic is_rd;
+
+assign is_rd = addr_C[N_REGIONS_BITS+PID_BITS];
+
+always_ff @(posedge aclk) begin: PROC_SLOTS
+    if (aresetn == 1'b0) begin
+        free_init <= 1'b1;
+        free_wr <= 0;
+        free_rd <= 0;
+        slot_avail <= 1'b0;
+    end
+    else begin
+        // After a reset, all slots are free
+        free_init <= free_init & ~(&free_wr[OFFS_BITS-1:0]);
+        free_wr <= free_wr + (free_init | slot_free);
+        free_rd <= free_rd + slot_take;
+        slot_avail <= ~free_init & (free_wr != free_rd);
+    end
+
+    if (free_init | slot_free)
+        free_slots[free_wr[OFFS_BITS-1:0]] <= free_init ? free_wr[OFFS_BITS-1:0] : slot_acked;
+    slot <= free_slots[free_rd[OFFS_BITS-1:0]];
+
+    if (slot_take)
+        held_slots[{addr_C[N_REGIONS_BITS+PID_BITS-1:0], head}] <= slot;
+    slot_acked <= held_slots[{addr_C[N_REGIONS_BITS+PID_BITS-1:0], tail}];
+end
 
 // Pointer table
 ram_sp_nc #(
@@ -128,7 +162,7 @@ always_comb begin: DP
     s_req.ready = 1'b0;
     req_out.valid = 1'b0;
     req_out.data = s_req.data;
-    req_out.data.req_1.offs = head;
+    req_out.data.req_1.offs = slot;
 
     // Table
     ssn_wr = 0;
@@ -138,6 +172,10 @@ always_comb begin: DP
     head_next = 0;
     tail_next = 0;
     issued_next = 0;
+
+    // Slots
+    slot_take = 1'b0;
+    slot_free = 1'b0;
 
     case(state_C)
         ST_IDLE: begin
@@ -162,18 +200,20 @@ always_comb begin: DP
             else
                 issued_next = issued;
 
-            ssn_wr = ~0;
+            ssn_wr = {2{issued}};
             ssn_addr = addr_C;
+            slot_free = issued & ~is_rd;
         end
 
         ST_REQ_LUP: begin
-            if(!issued || (head != tail)) begin
+            if((!issued || (head != tail)) && (is_rd || slot_avail)) begin
                 req_out.valid = 1'b1;
                 s_req.ready = 1'b1;       
 
                 head_next = head + 1;
                 tail_next = tail;
                 issued_next = 1'b1;
+                slot_take = ~is_rd;
 
                 ssn_wr = ~0;
                 ssn_addr = addr_C;

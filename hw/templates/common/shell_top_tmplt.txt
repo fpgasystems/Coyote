@@ -685,9 +685,6 @@ module shell_top (
     net_stat_t net_stats;
 {% endif %}
 
-{% if cnfg.en_rdma %}
-    logic [63:0] ddr_offset_addr_rdma;
-{% endif %}
 {% if cnfg.en_tcp %}
     logic [63:0] ddr_offset_addr_tcp;
 {% endif %}
@@ -712,9 +709,6 @@ module shell_top (
 {% if cnfg.en_net %}
         .m_set_ip_addr(set_ip_addr),
         .m_set_mac_addr(set_mac_addr),
-{% endif %}
-{% if cnfg.en_rdma %}
-        .m_ddr_offset_addr_rdma(ddr_offset_addr_rdma),
 {% endif %}
 {% if cnfg.en_tcp %}
         .m_ddr_offset_addr_tcp(ddr_offset_addr_tcp),
@@ -754,9 +748,6 @@ module shell_top (
     AXI4S axis_rdma_rd_req ();
     AXI4S axis_rdma_rd_rsp ();
     AXI4S axis_rdma_wr ();
-
-    // DDR AXI mm rdma
-    AXI4 axi_ddr_rdma ();
 
 {% endif %}
 {% if cnfg.en_tcp %}
@@ -840,8 +831,6 @@ module shell_top (
         .s_axis_rdma_rd_req(axis_rdma_rd_req),
         .s_axis_rdma_rd_rsp(axis_rdma_rd_rsp),
         .m_axis_rdma_wr(axis_rdma_wr),
-        .s_ddr_offset_addr_rdma(ddr_offset_addr_rdma),
-        .m_axi_rdma_ddr(axi_ddr_rdma),
 {% endif %}    
 {% if cnfg.en_tcp %}
         .s_tcp_listen_req(tcp_listen_req),
@@ -905,16 +894,9 @@ module shell_top (
     
     AXI4 #(.AXI4_DATA_BITS(AXI_DDR_BITS)) axi_mem [N_MEM_CHAN] ();
 	
-{% if cnfg.en_tcp and cnfg.en_rdma %}
-    axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_tcp),  .m_axi(axi_mem[0]));
-    axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_rdma), .m_axi(axi_mem[1]));
-    
-{% elif cnfg.en_tcp %}
+{% if cnfg.en_tcp %}
     axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_tcp), .m_axi(axi_mem[0]));
     
-{% elif cnfg.en_rdma %}
-    axi_stripe (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_ddr_rdma), .m_axi(axi_mem[0]));
-
 {% endif %}
 {% if cnfg.en_dcard %}
     // ================-----------------------------------------------------------------

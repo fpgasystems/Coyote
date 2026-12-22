@@ -73,7 +73,7 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR nesting | shell PR + nested vFPGA PR | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
 | Card memory | u55c/u280: HBM IP (u280 DDR needs CMake edit); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); DDR unsupported |
-| Networking | CMAC 100G, QSFP 0 or 1; RoCEv2 RDMA, TCP, sniffer, host networking | DCMAC 200G (`NET_DCMAC`), QSFP 0 only (`EN_NET_1` fatal); no RDMA retransmission (NET-20); RDMA + host networking is the configuration used by SCENIC ([network.md](services/network.md#ultrascale-vs-versal)) |
+| Networking | CMAC 100G, QSFP 0 or 1; RoCEv2 RDMA, TCP, sniffer, host networking | DCMAC 200G (`NET_DCMAC`), QSFP 0 only (`EN_NET_1` fatal); RDMA + host networking is the configuration used by SCENIC ([network.md](services/network.md#ultrascale-vs-versal)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`) |
 | Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma.c`) |

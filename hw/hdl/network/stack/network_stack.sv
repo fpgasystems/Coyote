@@ -65,14 +65,6 @@ module network_stack #(
     AXI4S.s                     s_axis_rdma_rd_rsp,
     AXI4S.m                     m_axis_rdma_wr,
 
-    /* RDMA memory */
-    metaIntf.m                  m_rdma_mem_rd_cmd,
-    metaIntf.m                  m_rdma_mem_wr_cmd,
-    metaIntf.s                  s_rdma_mem_rd_sts,
-    metaIntf.s                  s_rdma_mem_wr_sts,
-    AXI4S.s                     s_axis_rdma_mem_rd,
-    AXI4S.m                     m_axis_rdma_mem_wr,
-
 `endif
 
 `ifdef EN_TCP
@@ -964,14 +956,6 @@ roce_stack inst_roce_stack (
     // IP
     //.local_ip_address_V(link_local_ipv6_address), // Use IPv6 addr
     .local_ip_address(iph_ip_address), //Use IPv4 addr
-
-    // Memory
-    .m_rdma_mem_rd_cmd(m_rdma_mem_rd_cmd),
-    .m_rdma_mem_wr_cmd(m_rdma_mem_wr_cmd),
-    .s_rdma_mem_rd_sts(s_rdma_mem_rd_sts),
-    .s_rdma_mem_wr_sts(s_rdma_mem_wr_sts),
-    .s_axis_rdma_mem_rd(s_axis_rdma_mem_rd),
-    .m_axis_rdma_mem_wr(m_axis_rdma_mem_wr),
 
     // Debug
     .ibv_rx_pkg_count_valid(regIbvRxPkgCount_valid),

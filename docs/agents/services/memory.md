@@ -24,27 +24,27 @@
 | [driver/src/vfpga/vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) | `tlb_get_user_pages` (card alloc + `mem_block` -> block), `migrate_to_card/host`, `offload_user_pages`, `sync_user_pages` |
 | [driver/include/coyote_defs.h](../../../driver/include/coyote_defs.h) | `N_MEM_BLOCKS`, `MEM_BLOCK_SIZE`, `MEM_START`, `N_SMALL/LARGE_CHUNKS`, card block fields (`card_lblocks`, `card_sblocks`, `card_huge_offs`, `card_reg_offs`) |
 
-**Related:** [mmu.md](mmu.md) (TLB, page faults, sync/offload) · [network.md](network.md) (RDMA/TCP buffers use memory channels 0..N_NET_CHAN-1) · [../shell/shell_top.md](../shell/shell_top.md) · [../user/user_top.md](../user/user_top.md) (`axis_card_recv/send`) · [../driver.md](../driver.md) · [../software.md](../software.md) · [../build/build_top.md](../build/build_top.md) · [../simulation.md](../simulation.md) · [../coyote_top.md](../coyote_top.md)
+**Related:** [mmu.md](mmu.md) (TLB, page faults, sync/offload) · [network.md](network.md) (TCP buffers use memory channels 0..N_NET_CHAN-1) · [../shell/shell_top.md](../shell/shell_top.md) · [../user/user_top.md](../user/user_top.md) (`axis_card_recv/send`) · [../driver.md](../driver.md) · [../software.md](../software.md) · [../build/build_top.md](../build/build_top.md) · [../simulation.md](../simulation.md) · [../coyote_top.md](../coyote_top.md)
 
 ---
 
 ## 1. What it does
 - Provides **N_MEM_CHAN** 512-bit AXI4 master channels (`axi_mem[N_MEM_CHAN]`, `AXI_DDR_BITS=512`) at `aclk` into the memory BD (`design_ddr` or `design_hbm`).
 - The vFPGA never sees addresses on these buses directly: user logic uses `axis_card_{recv,send}[i]` streams; vFPGA requests carry **virtual** addresses, the MMU translates them to **card physical addresses** (TLB entry with `host=0`), and a CDMA turns `{paddr, len}` into AXI bursts.
-- Memory is only instantiated when `EN_MEM=1` **or** a network stack is on (RDMA/TCP need buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
+- Memory is only instantiated when `EN_MEM=1` **or** `EN_TCP=1` (the TOE needs buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
   - `AV_DDR` (u200/u250) -> `EN_DCARD=1, EN_HCARD=0`; `AV_HBM` (u55c/u280/v80) -> `EN_HCARD=1`. u280 therefore **always uses HBM**; its DDR path in `cr_ddr.tcl` is dormant unless `DDR_DEV`/`HBM_DEV` lists in CMake are edited.
 
 ## 2. Memory channel numbering (important)
-`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
+`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN`.
 
 | `axi_mem[]` index | Owner | Source |
 |---|---|---|
-| `0 .. N_NET_CHAN-1` | TCP (`axi_ddr_tcp`) then RDMA (`axi_ddr_rdma`), each through its own `axi_stripe` | [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) |
+| `0 .. N_NET_CHAN-1` | TCP (`axi_ddr_tcp`) through its own `axi_stripe` | [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) |
 | `N_NET_CHAN` | **Sync/offload channel** (`inst_cdma_sync` + `inst_strp_sync`) | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) |
 | `N_NET_CHAN + 1 + i*N_CARD_AXI + j` | vFPGA `i`, card stream `j` (`inst_cdma` + `inst_strp`) | dynamic_top_tmplt.txt |
 
 The shell hands `axi_mem[N_NET_CHAN +: 1+N_REGIONS*N_CARD_AXI]` to `design_dynamic_top.m_axi_ddr` (shell_top_tmplt.txt).
-- On Versal, `axi_hbm_in_0` is the only NoC **PL** port (see 5.2) and `axi_hbm_in_{k}` (k >= 1) go to HBM NMUs `HBM{k-1}_AXI`. Without RDMA/TCP, channel 0 is the sync/offload channel and vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}`. With RDMA/TCP the network channels come first (as on US+), so the PL port carries a network channel (idle for RDMA on V80, NET-20) and sync/offload moves to an NMU.
+- On Versal, `axi_hbm_in_0` is the only NoC **PL** port (see 5.2) and `axi_hbm_in_{k}` (k >= 1) go to HBM NMUs `HBM{k-1}_AXI`. Without TCP, channel 0 is the sync/offload channel and vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}`. With TCP the network channel comes first (as on US+), so the PL port carries it and sync/offload moves to an NMU.
 - vFPGA-side mapping: `dest` field of `localSg` (SW) -> `axis_card_recv/send[dest]` and `m_rd/wr_CDMA_card[i*N_CARD_AXI+dest]` in [mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv) (`inst_ddma_assign_rd/wr`). `CTRL_DEST_MASK=0xf` caps `dest` at 16.
 - `N_CARD_AXI > 1` sets `MULT_CARD_AXI` (more card streams per vFPGA).
 
@@ -213,7 +213,7 @@ Driver constants (coyote_defs.h):
 | `card_reg_offs` / `card_huge_offs` | 0 / `N_SMALL_CHUNKS*4KiB` (4 GiB) | 0 / 256 MiB (within each 512 MiB block) |
 
 ## 9. Gotchas
-- **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The same holds on Versal with RDMA/TCP; "channel 0 = sync/offload" holds only without them.
+- **Channel 0 is not always sync/offload.** With TCP, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`; "channel 0 = sync/offload" holds only without TCP.
 - **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
 - **`MEM_START` is only a driver-side offset on US+** (not programmed in HW): the first 256 MiB are never allocated to user buffers.
 - **Stripe fragment must divide transfers sensibly:** requests are split at `STRIPE_FRAG_SIZE`-aligned boundaries; very small `STRIPE_FRAG_SIZE` raises outstanding counts (`NUM_*_OUTSTANDING = N_OUTSTANDING*PMTU/FRAG` on Versal) and FIFO depth.

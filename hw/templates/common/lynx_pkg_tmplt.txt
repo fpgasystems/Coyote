@@ -194,7 +194,7 @@ package lynxTypes;
     localparam integer NOTIFY_BITS = 32;
     localparam integer BEAT_LOG_BITS = $clog2(AXI_DATA_BITS/8);
     localparam integer BLEN_BITS = LEN_BITS - BEAT_LOG_BITS;
-    localparam integer OFFS_BITS = 6;
+    localparam integer OFFS_BITS = 8; // Slot of the RDMA retransmission buffer (2^OFFS_BITS packets, shared by all QPs)
     localparam integer OPCODE_BITS = 5;
     localparam integer STRM_BITS = 2;
 
@@ -281,7 +281,7 @@ package lynxTypes;
     localparam integer RDMA_BASE_REQ_BITS = 144;
     localparam integer RDMA_VADDR_BITS = 64;
     localparam integer RDMA_LEN_BITS = 32;
-    localparam integer RDMA_REQ_BITS = 248;
+    localparam integer RDMA_REQ_BITS = 256;
     localparam integer RDMA_OPCODE_BITS = 5;
     localparam integer RDMA_QPN_BITS = 16;
     localparam integer RDMA_IMM_BITS = 32;
@@ -302,7 +302,6 @@ package lynxTypes;
     {% endif %}
     localparam integer RDMA_MAX_SINGLE_READ = 32 * 1024;
     localparam integer RDMA_WR_NET_THRS = 256; // beats
-    localparam integer RDMA_MEM_SHIFT = 27;
 
     // Network TCP/IP
     localparam integer N_TCP_CHANNELS = 2;
