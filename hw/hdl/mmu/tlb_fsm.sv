@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -74,7 +74,10 @@ module tlb_fsm #(
 	// Mutex
 	output logic 						lock,
 	output logic 						unlock,
-	input  logic [1:0]					mutex
+	input  logic [1:0]					mutex,
+
+    // A TLB entry was inserted or removed
+    input  logic                        tlb_upd
 );
 
 // ----------------------------------------------------------------------------------------------------------
@@ -233,6 +236,8 @@ metaIntf #(.STYPE(ack_t)) card_done_q [N_CARD_AXI] (.*);
 logic [VADDR_BITS-1:0] vaddr_delta_L_N, vaddr_delta_L_C;
 logic [VADDR_BITS-1:0] vaddr_delta_S_N, vaddr_delta_S_C;
 
+logic lup_ok_C, lup_ok_N; // no TLB update since the lookup started
+
 // -- I/O ---------------------------------------------------------------------------------------------------
 `ifdef EN_STRM
 assign m_HDMA.valid = hdma_valid;
@@ -274,7 +279,7 @@ always_ff @(posedge aclk) begin: PROC_REG
         data_s_C <= 'X;
         paddr_C <= 'X;
         // RTRN
-        rtrn_C <= 'X;
+        rtrn_C <= RTRN_IDLE;
         // ISR
         unlock_C <= 0;
         pf_miss_C <= 'X;
@@ -282,9 +287,10 @@ always_ff @(posedge aclk) begin: PROC_REG
         pf_miss_end_C <= 'X;    
         pf_miss_len_C <= 'X;    
         // Invalidations
-        in_flight_C <= 'X;
-        invldt_pntr_C <= 'X;
+        in_flight_C <= 1'b0;
+        invldt_pntr_C <= 0;
         invldt_C <= 'X;
+        invldt_C.last <= 1'b0;
         // Cache
         cch_cnt_C <= 0;
         cch_size_C <= 0;
@@ -292,6 +298,7 @@ always_ff @(posedge aclk) begin: PROC_REG
         // Intermediate results
         vaddr_delta_L_C <= 'X;
         vaddr_delta_S_C <= 'X;
+        lup_ok_C <= 1'b0;
 
     `ifdef EN_STRM
         head_host_C <= 0;
@@ -302,7 +309,7 @@ always_ff @(posedge aclk) begin: PROC_REG
         head_card_C <= 0;
         tail_card_C <= 0;
         issued_card_C <= 1'b0;
-        card_dest_C <= 'X;
+        card_dest_C <= 0;
     `endif
 
     end else begin
@@ -341,6 +348,7 @@ always_ff @(posedge aclk) begin: PROC_REG
         // Intermediate results
         vaddr_delta_L_C <= vaddr_delta_L_N;
         vaddr_delta_S_C <= vaddr_delta_S_N;
+        lup_ok_C <= lup_ok_N;
 
     `ifdef EN_STRM
         head_host_C <= head_host_N;
@@ -515,9 +523,12 @@ always_comb begin: NSL
         ST_WAIT_2:
 			state_N = ST_CHECK;
 
-		// Check hits
+		// Check hits, look up again if a TLB entry was written meanwhile (ST_HIT_* reads the TLB one cycle later)
 		ST_CHECK: begin
-            if(hit) begin
+            if(!lup_ok_C) begin
+                state_N = ST_MUTEX;
+            end
+            else if(hit) begin
                 state_N = lTlb.hit ? ST_HIT_LARGE : ST_HIT_SMALL;    
             end
             else begin
@@ -681,6 +692,7 @@ always_comb begin: DP
 	m_pfault.data.vaddr = pf_miss_C.vaddr;
 	m_pfault.data.pid = pf_miss_C.pid;
     m_pfault.data.strm = pf_miss_C.strm;
+    m_pfault.data.dest = pf_miss_C.dest;
     
     s_invldt.ready = 1'b0;
     
@@ -763,6 +775,7 @@ always_comb begin: DP
     // Intermediate results
     vaddr_delta_L_N = vaddr_delta_L_C;
     vaddr_delta_S_N = vaddr_delta_S_C;
+    lup_ok_N = lup_ok_C && !tlb_upd;
 
 	unique case(state_C)
 
@@ -939,10 +952,14 @@ always_comb begin: DP
 
 		ST_MUTEX: begin 
 			lock = 1'b1;
+            lup_ok_N = !tlb_upd;
         end
 
 		ST_CHECK: begin
-            if(hit) begin
+            if(!lup_ok_C) begin
+                // keep the mutex, retry
+            end
+            else if(hit) begin
                 unlock_N = 1'b1;
             end
             else begin
@@ -950,6 +967,7 @@ always_comb begin: DP
                 pf_miss_N.len = len_C;
                 pf_miss_N.pid = pid_C;
                 pf_miss_N.strm = strm_C;
+                pf_miss_N.dest = dest_C;
                 cch_cnt_N = 0;
             end
         end

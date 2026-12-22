@@ -45,6 +45,6 @@ There are no new software concepts covered in this example. This example is prim
 ## Additional information
 ### Command line parameters
 - `[--operation | -o] <bool>` Operation: READ (0) or WRITE (1) memory (default: 0)
-- `[--runs  | -r] <uint>` Number of test runs (default: 100)
+- `[--runs  | -r] <uint>` Number of test runs (default: 50)
 - `[--min_size  | -x] <uint>` Starting (minimum) transfer size (default: 64 [B])
 - `[--max_size  | -X] <uint>` Ending (maximum) transfer size (default: 4 * 1024 * 1024 [B] ~ 4 MB)

@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -128,11 +128,12 @@ if (aresetn == 1'b0) begin
   vfid_C <= 'X;
   last_C <= 'X;
 end
-else
+else begin
   state_C <= state_N;
   cnt_C <= cnt_N;
   vfid_C <= vfid_N;
   last_C <= last_N;
+end
 end
 
 // -- NSL

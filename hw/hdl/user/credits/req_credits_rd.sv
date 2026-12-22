@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -78,12 +78,13 @@ if (aresetn == 1'b0) begin
     cnt_C <= 'X;
     xfer_int <= 1'b0;
 end
-else
+else begin
     state_C <= state_N;
 
     cred_reg_C <= cred_reg_N;
     cnt_C <= cnt_N;
     xfer_int <= xfer;
+end
 end
 
 // -- NSL

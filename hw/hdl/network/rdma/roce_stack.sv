@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -132,24 +132,15 @@ rdma_flow inst_rdma_flow (
 
 ///////////////////////////////////////////////////////////////////////////
 //
-// Additions on the TX-path: Read Request Cutter sits before the ICRC and brings RDMA READ REQUESTs into the right format for Mellanox-cards
+// Additions on the TX-path: the ICRC is computed and appended after the HLS-stack
 //
 //////////////////////////////////////////////////////////////////////////
 
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) roce_to_icrc (.aclk(nclk), .aresetn(nresetn));
-AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) trimmer_to_icrc (.aclk(nclk), .aresetn(nresetn));
-
-// Read Request Cutter before the ICRC
-read_request_trimmer inst_read_request_trimmer (
-    .nclk(nclk), 
-    .nresetn(nresetn), 
-    .input_stream(roce_to_icrc), 
-    .output_stream(trimmer_to_icrc)
-);
 
 // Integrate the ICRC-module on the outgoing datapath 
 icrc inst_icrc (
-    .m_axis_rx(trimmer_to_icrc), 
+    .m_axis_rx(roce_to_icrc), 
     .m_axis_tx(m_axis_tx), 
     .nclk(nclk), 
     .nresetn(nresetn)
@@ -204,6 +195,7 @@ AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_rdma_rd (.aclk(nclk), .aresetn(nres
 // RD
 assign rdma_rd_req.data.opcode            = rd_cmd_data[0+:OPCODE_BITS];
 assign rdma_rd_req.data.rsrvd             = 0;
+assign rdma_rd_req.data.sid               = 0;
 
 assign rdma_rd_req.data.pid               = rd_cmd_data[32+:PID_BITS];
 assign rdma_rd_req.data.vfid              = rd_cmd_data[32+PID_BITS+:DEST_BITS];
@@ -220,6 +212,7 @@ assign rdma_rd_req.data.offs              = rd_cmd_data[32+RDMA_QPN_BITS+1+VADDR
 // WR
 assign rdma_wr_req.data.opcode            = wr_cmd_data[0+:OPCODE_BITS];
 assign rdma_wr_req.data.rsrvd             = 0;
+assign rdma_wr_req.data.sid               = 0;
 
 assign rdma_wr_req.data.pid               = wr_cmd_data[32+:PID_BITS];
 assign rdma_wr_req.data.vfid              = wr_cmd_data[32+PID_BITS+:DEST_BITS];

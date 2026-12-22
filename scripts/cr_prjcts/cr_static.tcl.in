@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -98,6 +98,9 @@ set_property "top" "cyt_top" [current_fileset]
 
 # Constraints
 add_files -norecurse -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/synth"
+if {$cfg(pcie_bifurcated) eq 1} {
+    add_files -norecurse -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/bifurcated"
+}
 set_property used_in_implementation false [get_files -of_objects [get_filesets constrs_1]]
 
 # Create a project-local constraint file to take debugging constraints that we don't want to propagate to the repository.

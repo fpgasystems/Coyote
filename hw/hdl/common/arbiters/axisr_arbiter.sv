@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -74,8 +74,8 @@ always_ff @(posedge aclk) begin
 		rr_reg <= 0;
 	end else begin
         if(tvalid_src & tready_src) begin 
-            rr_reg <= rr_reg + 1;
-            if(rr_reg >= N_ID-1)
+            rr_reg <= id + 1;
+            if(id >= N_ID-1)
                 rr_reg <= 0;
         end
 	end

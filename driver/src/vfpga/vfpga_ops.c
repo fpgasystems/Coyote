@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -22,7 +22,7 @@
 #include "vfpga_ops.h"
 
 // Hash map holding the mapping between host process ID (hpid) and Coyote thread IDs (ctid) for each vFPGA device 
-struct hlist_head hpid_ctid_map[MAX_N_REGIONS][1 << (PID_HASH_TABLE_ORDER)];
+struct hlist_head hpid_ctid_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][1 << (PID_HASH_TABLE_ORDER)];
 
 #ifdef HMM_KERNEL
     static struct mmu_interval_notifier_ops cyt_not_ops = {
@@ -60,7 +60,7 @@ int vfpga_dev_release(struct inode *inode, struct file *file) {
     if(--device->ref_cnt == 0) {
         struct hlist_node *tmp_h_next;
         mutex_lock(&device->mmu_lock);
-        hash_for_each_safe(hpid_ctid_map[device->id], bkt, tmp_h_next, tmp_h_entry, entry) {
+        hash_for_each_safe(hpid_ctid_map[device->bd_data->dev_id][device->id], bkt, tmp_h_next, tmp_h_entry, entry) {
             list_for_each_safe(l_p, l_n, &tmp_h_entry->ctid_list) {
                 // entry
                 struct ctid_entry *l_entry = list_entry(l_p, struct ctid_entry, list);
@@ -160,7 +160,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
                 struct hpid_ctid_pages *tmp_h_entry, *new_h_entry;
                 struct ctid_entry *l_entry;
                             
-                hash_for_each_possible(hpid_ctid_map[device->id], tmp_h_entry, entry, hpid) {
+                hash_for_each_possible(hpid_ctid_map[device->bd_data->dev_id][device->id], tmp_h_entry, entry, hpid) {
                     if (tmp_h_entry->hpid == hpid) {
                         hpid_found = true;
                     }
@@ -186,11 +186,11 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
                             } 
                         }
                     #endif
-                    hash_add(hpid_ctid_map[device->id], &new_h_entry->entry, hpid);
+                    hash_add(hpid_ctid_map[device->bd_data->dev_id][device->id], &new_h_entry->entry, hpid);
                 }
 
                 // Add ctid to the tail of the ctid list for this hpid
-                hash_for_each_possible(hpid_ctid_map[device->id], tmp_h_entry, entry, hpid) {
+                hash_for_each_possible(hpid_ctid_map[device->bd_data->dev_id][device->id], tmp_h_entry, entry, hpid) {
                     if (tmp_h_entry->hpid == hpid) {
                         l_entry = kmalloc(sizeof(struct ctid_entry), GFP_KERNEL);
                         BUG_ON(!l_entry);
@@ -200,7 +200,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
                 }
 
                 #ifdef HMM_KERNEL
-                    INIT_LIST_HEAD(&migrated_pages[device->id][ctid]);
+                    INIT_LIST_HEAD(&migrated_pages[device->bd_data->dev_id][device->id][ctid]);
                 #endif            
 
                 dbg_info("registration succeeded, ctid %d, hpid %d, spid %d\n", ctid, hpid, spid);
@@ -234,7 +234,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
                 struct ctid_entry *l_entry;
 
                 // Traverse all Coyote thread IDs until a match is found
-                hash_for_each_possible_safe(hpid_ctid_map[device->id], tmp_h_entry, tmp_h_next, entry, hpid) {
+                hash_for_each_possible_safe(hpid_ctid_map[device->bd_data->dev_id][device->id], tmp_h_entry, tmp_h_next, entry, hpid) {
                     if(tmp_h_entry->hpid == hpid) {
                         list_for_each_safe(l_p, l_n, &tmp_h_entry->ctid_list) {
                             l_entry = list_entry(l_p, struct ctid_entry, list);
@@ -312,9 +312,10 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
             break;
         
         // Explicit mapping of user pages; will map the user pages into the vFPGA's TLB and set-up corresponding card buffers, if enabled
-        // Args: Virtual address, length, Coyote thread ID (ctid), target memory block (applicable only to Versal devices)
+        // With lazy card allocation, card buffers are only allocated once the pages are migrated to the card
+        // Args: Virtual address, length, Coyote thread ID (ctid), target memory block (applicable only to Versal devices), lazy card allocation
         case IOCTL_MAP_USER_MEM:
-            ret_val = copy_from_user(&tmp, (unsigned long *) arg, 4 * sizeof(unsigned long));
+            ret_val = copy_from_user(&tmp, (unsigned long *) arg, 5 * sizeof(unsigned long));
             if (ret_val != 0) {
                 pr_warn("user data could not be coppied, return %d\n", ret_val);
             } else {
@@ -332,7 +333,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
                     else
                 #endif
                     int32_t mem_block = (int32_t) tmp[3];           
-                    ret_val = mmu_handler_gup(device, tmp[0], tmp[1], ctid, true, hpid, mem_block);
+                    ret_val = mmu_handler_gup(device, tmp[0], tmp[1], ctid, true, hpid, mem_block, (bool) tmp[4]);
                 
                 if (ret_val && ret_val != BUFF_NEEDS_EXP_SYNC_RET_CODE) {
                     dbg_info("buffer could not be mapped, ret_val: %d\n", ret_val);
@@ -432,7 +433,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
         // Off-load user buffer to card memory
         // Args: virtual address, buffer length, Coyote thread ID (ctid)
         case IOCTL_OFFLOAD_REQ:
-            if (!device_data->en_mem) {
+            if (!device_data->en_card_mem) {
                 pr_warn("cannot off-load buffer when shell is built without memory\n");
                 return -1;
             }
@@ -459,7 +460,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
         // Sync user buffer from card memory
         // Args: virtual address, buffer length, Coyote thread ID (ctid)
         case IOCTL_SYNC_REQ:
-            if (!device_data->en_mem) {
+            if (!device_data->en_card_mem) {
                 pr_warn("cannot sync buffer when shell is built without memory\n");
                 return -1;
             }
@@ -550,7 +551,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
         case IOCTL_READ_SHELL_CONFIG:
             tmp[0] = ((uint64_t)device_data->n_fpga_chan << 32) | ((uint64_t)device_data->n_fpga_reg << 48) |
                      ((uint64_t)device_data->en_avx) | ((uint64_t)device_data->en_wb << 1) |
-                     ((uint64_t)device_data->en_strm << 2) | ((uint64_t)device_data->en_mem << 3) | ((uint64_t)device_data->en_pr << 4) | 
+                     ((uint64_t)device_data->en_strm << 2) | ((uint64_t)device_data->en_card_mem << 3) | ((uint64_t)device_data->en_pr << 4) | 
                      ((uint64_t)device_data->en_rdma << 16) | ((uint64_t)device_data->en_tcp << 17);
 
             tmp[1] = ((uint64_t)device_data->shell_cnfg->ctrl_cnfg);
@@ -621,7 +622,7 @@ long vfpga_dev_ioctl(struct file *file, unsigned int command, unsigned long arg)
                     return -EINVAL;
                 int32_t ctid = (int32_t) tmp[0];
                 dbg_info("retrieving interrupt value for vfpga ID %d, ctid %d\n", device->id, ctid);
-                tmp[0] = interrupt_value[device->id][ctid];
+                tmp[0] = interrupt_value[device->bd_data->dev_id][device->id][ctid];
                 ret_val = copy_to_user((unsigned long *) arg, &tmp, sizeof(uint32_t));
                 if (ret_val != 0) {
                     pr_warn("could not copy data to user space, return %d\n", ret_val);

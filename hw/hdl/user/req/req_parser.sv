@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -33,15 +33,15 @@ import lynxTypes::*;
  *
  * Parses the requests to the provided PARSE_SIZE.
  */
-module req_parser (
+module req_parser #(
+    parameter integer PARSE_SIZE = PMTU_HOST
+) (
     input  logic            aclk,
     input  logic            aresetn,
     
     metaIntf.s              s_req,
     metaIntf.m              m_req
 );
-
-localparam integer PARSE_SIZE = PMTU_BYTES; // probably best to keep at PMTU size
 
 // -- FSM
 typedef enum logic[1:0]  {ST_IDLE, ST_PARSE, ST_SEND} state_t;
@@ -83,7 +83,7 @@ if (aresetn == 1'b0) begin
     pvaddr_C <= 'X;
     plast_C <= 'X;
 end
-else
+else begin
 	state_C <= state_N;
 
     opcode_C <= opcode_N;
@@ -100,6 +100,7 @@ else
     plen_C <= plen_N;
     pvaddr_C <= pvaddr_N;
     plast_C <= plast_N;
+end
 end
 
 // NSL
@@ -153,6 +154,7 @@ always_comb begin: DP
     m_req.data.actv = actv_C;
     m_req.data.host = host_C;
     m_req.data.offs = 0;
+    m_req.data.sid = 0;
     m_req.data.vaddr = pvaddr_C;
     m_req.data.len = plen_C;
     m_req.data.rsrvd = 0;

@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -25,6 +25,9 @@
  */
 
 #include <coyote/cRcnfg.hpp>
+
+#include <cerrno>
+#include <cstring>
 
 namespace coyote {
 std::atomic<uint32_t> cRcnfg::crid_gen; 
@@ -102,19 +105,10 @@ void cRcnfg::freeMem(void* virtual_address) {
 		if (mapped.alloc == CoyoteAllocType::PRM) {
 				mlock.lock();
 
-				// Unmap and de-allocate bitstream memory
-				uint64_t tmp[MAX_USER_ARGS];
-				tmp[0] = reinterpret_cast<uint64_t>(virtual_address);
-				tmp[1] = static_cast<uint64_t>(this->pid);
-				tmp[2] = static_cast<uint64_t>(this->crid);
-
+				// Unmap the bitstream memory (the driver frees it on the last unmap)
 				if (munmap(mapped.mem, (mapped.size + 1) * HUGE_PAGE_SIZE) != 0) {
 					throw std::runtime_error("ERROR munmap() failed");
 				} 
-				
-				if (ioctl(reconfig_dev_fd, IOCTL_FREE_HOST_RECONFIG_MEM, &tmp)) {
-					throw std::runtime_error("ERROR: IOCTL_FREE_HOST_RECONFIG_MEM() failed");
-				}
 
 				mlock.unlock();
 		} else {
@@ -166,13 +160,19 @@ void cRcnfg::reconfigureBase(bitstream_t bitstream, uint32_t vfid) {
 
 		DBG2("cRcnfg: Starting app reconfiguration");
 		if (ioctl(reconfig_dev_fd, IOCTL_RECONFIGURE_APP, &tmp)) {
-			throw std::runtime_error("ERROR: IOCTL_RECONFIGURE_APP failed");
+			if (errno == EBADMSG || errno == ENOEXEC) {
+				throw std::runtime_error(std::string("ERROR: IOCTL_RECONFIGURE_APP failed: ") + std::strerror(errno) + "; bitstream not loaded, the vFPGA stays decoupled until a successful app reconfiguration");
+			}
+			throw std::runtime_error(std::string("ERROR: IOCTL_RECONFIGURE_APP failed: ") + std::strerror(errno));
 		}
 		DBG2("cRcnfg: App reconfiguration completed");
 	} else {
 		DBG2("cRcnfg: Starting shell reconfiguration");
 		if (ioctl(reconfig_dev_fd, IOCTL_RECONFIGURE_SHELL, &tmp)) {
-			throw std::runtime_error("ERROR: IOCTL_RECONFIGURE_SHELL failed");
+			if (errno == EBADMSG || errno == ENOEXEC) {
+				throw std::runtime_error(std::string("ERROR: IOCTL_RECONFIGURE_SHELL failed: ") + std::strerror(errno) + "; bitstream not loaded, the shell stays removed until a successful shell reconfiguration");
+			}
+			throw std::runtime_error(std::string("ERROR: IOCTL_RECONFIGURE_SHELL failed: ") + std::strerror(errno));
 		}
 		DBG2("cRcnfg: Shell reconfiguration completed");
 	}

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -67,6 +67,7 @@
 #include <linux/sysfs.h>
 #include <linux/fs.h>
 #include <linux/kobject.h>
+#include <linux/kref.h>
 #include <linux/list.h>
 #include <linux/mdev.h>
 #include <linux/vfio.h>
@@ -84,8 +85,9 @@
 #include <linux/dma-mapping.h>
 
 // Driver arguments; see coyote_driver.c for details
-extern char *ip_addr;
-extern char *mac_addr;
+#define MAX_FPGA_DEVICES 4
+extern char *ip_addr[MAX_FPGA_DEVICES];
+extern char *mac_addr[MAX_FPGA_DEVICES];
 extern long int eost;
 extern bool en_hmm;
 
@@ -179,11 +181,19 @@ extern bool en_hmm;
 #define QDMA_CTX_RD 2
 #define QDMA_CTX_INV 3
 
-#define QDMA_CTX_CMD_REG 0x844
-#define QDMA_CTX_N_DATA_REGS 8
 #define QDMA_CTX_DATA_REG_START 0x804
-#define QDMA_CTX_MASK_REG_START 0x824
 #define QDMA_CXT_MASK_DEF_VAL 0xFFFFFFFF
+
+// Queue contexts of the CPM5 (V80) and CPM4 (VCK5000) QDMA; the CPM4 has four data registers instead of eight,
+// which also moves the mask and the command register (qdma_cpm4_reg.h from the AMD QDMA driver, https://github.com/Xilinx/dma_ip_drivers)
+#define QDMA_CPM5_CTX_CMD_REG 0x844
+#define QDMA_CPM5_CTX_N_DATA_REGS 8
+#define QDMA_CPM5_CTX_MASK_REG_START 0x824
+
+#define QDMA_CPM4_CTX_CMD_REG 0x824
+#define QDMA_CPM4_CTX_N_DATA_REGS 4
+#define QDMA_CPM4_CTX_MASK_REG_START 0x814
+#define QDMA_CPM4_CTX_TIMEOUT_US 100000
 
 #define QDMA_CTX_BUSY_VAL_DEAULT 0x00000000
 #define QDMA_CTX_SEL_SHIFT 1
@@ -202,8 +212,8 @@ extern bool en_hmm;
 #define QDMA_CTXT_SELC_WRB 0x6
 #define QDMA_CTXT_SELC_PFTCH 0x7
 #define QDMA_CTXT_SELC_TIMER 0xb
-#define QDMA_CTXT_SELC_HOST_PROFILE 0xa
-#define QDMA_CTXT_SELC_FMAP 0xc
+#define QDMA_CPM5_CTXT_SELC_HOST_PROFILE 0xa
+#define QDMA_CPM5_CTXT_SELC_FMAP 0xc
 
 #define QDMA_H2C_MM_CTRL_REG 0x1204
 #define QDMA_C2H_MM_CTRL_REG 0x1004
@@ -211,9 +221,26 @@ extern bool en_hmm;
 #define QDMA_C2H_PFCH_BYP_QID_REG 0x1408
 #define QDMA_C2H_PFCH_BYP_TAG_REG 0x140c
 
-#define QDMA_GLBL_VCH_HOST_PROFILE_REG 0x2c8
-#define QDMA_GLBL_BRIDGE_HOST_PROFILE_REG 0x308
-#define QDMA_DEFAULT_HOST_PROFILE_ID 0x0
+#define QDMA_C2H_BUF_SIZE_REG 0xab0
+
+// Device type of the QDMA in GLBL2_MISC_CAP, bits 31:28
+#define QDMA_MISC_CAP_REG 0x134
+#define QDMA_MISC_CAP_DEVICE_SHIFT 28
+#define QDMA_MISC_CAP_CPM4 1
+#define QDMA_MISC_CAP_CPM5 2
+
+// CPM5 only: host profile (required for MM transfers)
+#define QDMA_CPM5_GLBL_VCH_HOST_PROFILE_REG 0x2c8
+#define QDMA_CPM5_GLBL_BRIDGE_HOST_PROFILE_REG 0x308
+#define QDMA_CPM5_DEFAULT_HOST_PROFILE_ID 0x0
+
+// CPM4 only: the function map is a register instead of a context; queues of physical function 0: first queue in bits 10:0, number of queues in bits 22:11
+#define QDMA_CPM4_FMAP_REG 0x400
+#define QDMA_CPM4_FMAP_QID_MAX_SHIFT 11
+
+// CPM4 only: completion ring of the C2H queues; one page with 8-byte records. Its size is entry 0 of the table with the global ring sizes
+#define QDMA_CPM4_RING_SIZE_REG 0x204
+#define QDMA_CPM4_CMPT_RING_SIZE (PAGE_SIZE / 8)
 
 /*
  * The mapping of control registers to BARs
@@ -253,14 +280,20 @@ extern bool en_hmm;
 
 #define EN_STRM_MASK 0x1
 #define EN_STRM_SHIFT 0x0
-#define EN_MEM_MASK 0x2
-#define EN_MEM_SHIFT 0x1
-#define N_STRM_AXI_MASK 0xfc
-#define N_STRM_AXI_SHIFT 0x2
-#define N_CARD_AXI_MASK 0x3f00
-#define N_CARD_AXI_SHIFT 0x8
-#define EN_BLOCK_MEM_MASK 0x4000
-#define EN_BLOCK_MEM_SHIFT 0xe
+#define EN_HBM_MASK 0x2
+#define EN_HBM_SHIFT 0x1
+#define EN_DDR_MASK 0x4
+#define EN_DDR_SHIFT 0x2
+#define N_STRM_AXI_MASK 0x1f8
+#define N_STRM_AXI_SHIFT 0x3
+#define N_CARD_AXI_MASK 0x7e00
+#define N_CARD_AXI_SHIFT 0x9
+#define EN_BLOCK_MEM_MASK 0x8000
+#define EN_BLOCK_MEM_SHIFT 0xf
+#define N_MEM_BLOCKS_MASK 0xff00000000
+#define N_MEM_BLOCKS_SHIFT 0x20
+#define MEM_BLOCK_BITS_MASK 0x3f0000000000
+#define MEM_BLOCK_BITS_SHIFT 0x28
 #define EN_PR_MASK 0x1
 #define EN_PR_SHIFT 0x0
 #define EN_SHELL_PBLOCK_MASK 0x1
@@ -332,41 +365,19 @@ extern bool en_hmm;
 #define MAX_N_REGIONS 16
 #define BUFF_NEEDS_EXP_SYNC_RET_CODE 99
 
-// Card memory constants
-// On UltraScale+ devices, support up to 1024 * 1024 chunks of 4 KB
-// accross the entire memory; i.e. 4 GB for regular and 4 GB for huge pages
-// If more needed, change value and recompile driver. On UltraScale+ devices,
-// there is no fine-grained control over the memory bank to which a buffer is
-// allocated; that is N_MEM_BLOCKS is equal to 1
-#ifdef PLATFORM_ULTRASCALE_PLUS
-    #define N_MEM_BLOCKS 1
-    #define MEM_BLOCK_SIZE 0    // doesn't matter; effectively unused in this case but needed to compile
-    #define MEM_START (256UL * 1024UL * 1024UL)
-    #define N_SMALL_CHUNKS (1024UL * 1024UL)
-    #define N_LARGE_CHUNKS (1024UL * 1024UL)
-#endif
-
-// On Versal devices, users have fine-grained control over the HBM bank 
-// to which a buffer is allocated; therefore N_SMALL_CHUNKS and N_LARGE_CHUNKS
-// is per HBM pseudo-channel (PC). Currently, half of one PC port (256 MB) is allocated to
-// regular pages and the other half of the PC port is allocated to huge pages.
-// However, N_SMALL_CHUNKS and N_LARGE_CHUNKS can be changed as needed.
-#ifdef PLATFORM_VERSAL
-    #define N_MEM_BLOCKS 64                                 // 32 PCs with 2 ports each
-    #define MEM_BLOCK_SIZE (512UL * 1024UL * 1024UL)        // 512 MB per port per PC
-    #define MEM_START (256UL * 1024UL * 1024UL * 1024UL)
-    #define N_SMALL_CHUNKS (64UL * 1024UL)
-    #define N_LARGE_CHUNKS (64UL * 1024UL)
-#endif
-
 // Reconfiguration constants
-#define RECONFIG_THRESHOLD 32
+#define RECONFIG_THRESHOLD 31
 #define RECONFIG_MIN_SLEEP_CMD 10
 #define RECONFIG_MAX_SLEEP_CMD 50
 
 #define RECONFIG_CTRL_START_MIDDLE 0x1
 #define RECONFIG_CTRL_START_LAST 0x7
 #define RECONFIG_CTRL_IRQ_CLR_PENDING 0x4
+
+// reconfig_stat bits, UltraScale+ only (ICAPE3); sticky from the first ICAP beat to EOS: PRDONE rose, PRERROR was high
+#define RECONFIG_STAT_ICAP_AVAIL_BIT 2
+#define RECONFIG_STAT_ICAP_PRDONE_BIT 3
+#define RECONFIG_STAT_ICAP_PRERROR_BIT 4
 
 #define MAX_RECONFIG_BUFF_NUM 128
 
@@ -419,7 +430,6 @@ extern bool en_hmm;
 
 // Reconfiguration IOCTL calls; see reconfig_ops.c for more details
 #define IOCTL_ALLOC_HOST_RECONFIG_MEM _IOW('P', 1, unsigned long)
-#define IOCTL_FREE_HOST_RECONFIG_MEM _IOW('P', 2, unsigned long) 
 #define IOCTL_RECONFIGURE_APP _IOW('P', 3, unsigned long) 
 #define IOCTL_RECONFIGURE_SHELL _IOW('P', 4, unsigned long)
 #define IOCTL_PR_CNFG _IOR('P', 5, unsigned long)
@@ -454,6 +464,7 @@ extern bool en_hmm;
 #define CYT_INVLDT_TIMEOUT_MS 1000
 #define CYT_DMA_TIMEOUT_MS 5000
 #define CYT_POLL_TIMEOUT_MS 2000
+#define CYT_RCNFG_TIMEOUT_MS 10000
 
 // Streaming flags, analogous to the definition in the software; HOST = 1, CARD = 0
 #define CARD_ACCESS 0
@@ -557,7 +568,8 @@ struct cyt_shell_cnfg_regs {
     uint64_t tcp_cnfg; 
     uint64_t reconfig_dcpl_app_set;
     uint64_t reconfig_dcpl_app_clr;
-    uint64_t reserved_0[21];
+    uint64_t mem_start;
+    uint64_t reserved_0[20];
     uint64_t net_ip;
     uint64_t net_mac; 
     uint64_t tcp_offs; 
@@ -762,8 +774,11 @@ struct user_pages {
     /// scatter-gather table, which describes the physical memory layout of the dma buffer. 
     struct sg_table *sgt;
 
-    /// Array of physical addresses on the card, one for each page in the pages array
+    /// Array of physical addresses on the card, one for each page in the pages array. NULL if the shell has no card memory or, for lazily allocated buffers, until the buffer is migrated to the card for the first time
     uint64_t *cpages;
+
+    /// Memory block requested by the user for the card memory, -1 if none
+    int32_t mem_block;
 
     /// Array of physical addresses on the host, one for each page in the pages array, simply obtained by calling page_to_phys on each page
     uint64_t *hpages;
@@ -793,6 +808,8 @@ struct pf_aligned_desc {
     bool hugepages;
 };
 
+struct reconfig_dev;
+
 /**
  * @brief Reconfiguration buffer metadata
  *
@@ -802,6 +819,12 @@ struct pf_aligned_desc {
 struct reconfig_buff_metadata {
     /// Hash table entry for easy lookups in reconfig_buffs_map
     struct hlist_node entry;
+
+    /// Mappings and in-flight reconfigurations holding this buffer
+    struct kref ref;
+
+    /// Reconfiguration device this buffer was allocated for
+    struct reconfig_dev *device;
 
     /// Buffer starting virtual address
     uint64_t vaddr;
@@ -839,29 +862,29 @@ struct dma_buf_move_notify_private {
     int ctid;
 };
 
-/// Table of Coyote thread IDs (CTIDs) mapped to host process IDs (hpid); per vFPGA
-extern struct hlist_head hpid_ctid_map[MAX_N_REGIONS][1 << (PID_HASH_TABLE_ORDER)];
+/// Table of Coyote thread IDs (CTIDs) mapped to host process IDs (hpid); per physical FPGA and vFPGA
+extern struct hlist_head hpid_ctid_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][1 << (PID_HASH_TABLE_ORDER)];
 
-/// Table of buffers mapped to vFPGA TLBs; entries per vFPGA and Coyote thread ID
-extern struct hlist_head user_buff_map[MAX_N_REGIONS][N_CTID_MAX][1 << (USER_HASH_TABLE_ORDER)]; 
+/// Table of buffers mapped to vFPGA TLBs; entries per physical FPGA, vFPGA and Coyote thread ID
+extern struct hlist_head user_buff_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX][1 << (USER_HASH_TABLE_ORDER)];
 
-/// Table of buffers used for reconfiguration
-extern struct hlist_head reconfig_buffs_map[1 << (RECONFIG_HASH_TABLE_ORDER)];
+/// Table of buffers used for reconfiguration; per physical FPGA
+extern struct hlist_head reconfig_buffs_map[MAX_FPGA_DEVICES][1 << (RECONFIG_HASH_TABLE_ORDER)];
 
-/// The associated eventfd contexts for user interrupts; one per vFPGA and Coyote thread ID; see vfpga_uisr.c for more details
-extern struct eventfd_ctx *user_notifier[MAX_N_REGIONS][N_CTID_MAX];
+/// The associated eventfd contexts for user interrupts; one per physical FPGA, vFPGA and Coyote thread ID; see vfpga_uisr.c for more details
+extern struct eventfd_ctx *user_notifier[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX];
 
 /// Interrupt locks, ensuring that only one interrupt (per vFPGA and cThread) is processed at a time and that the user space can safely read/write to the eventfd context
-extern struct semaphore user_notifier_lock[MAX_N_REGIONS][N_CTID_MAX];
+extern struct semaphore user_notifier_lock[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX];
 
 /// Whether a notification was signalled to the user space and not yet acknowledged, i.e., whether user_notifier_lock is held for it
-extern atomic_t notification_pending[MAX_N_REGIONS][N_CTID_MAX];
+extern atomic_t notification_pending[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX];
 
 /// Interrupt values used to pass values between vpfga_isr and vpfga_ops
-extern int32_t interrupt_value[MAX_N_REGIONS][N_CTID_MAX];
+extern int32_t interrupt_value[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX];
 
 #ifdef HMM_KERNEL
-extern struct list_head migrated_pages[MAX_N_REGIONS][N_CTID_MAX];
+extern struct list_head migrated_pages[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX];
 #endif
 
 /**
@@ -927,6 +950,9 @@ struct vfpga_irq_pfault {
 
     /// Stream: HOST (1) or CARD (0) memory
     int32_t stream;
+
+    /// Index (dest) of the stream that faulted, e.g. card stream dest
+    int32_t dest;
 
     /// The page faulting operation: write (1) or read (0)
     bool wr;
@@ -1072,7 +1098,7 @@ struct reconfig_dev {
     struct mutex rcnfg_lock;
 
     /// Memory lock, ensuring no conditions occur when allocating buffers for reconfiguration
-    spinlock_t mem_lock;
+    struct mutex mem_lock;
 
     /// Waitqueue for the reconfiguration
     wait_queue_head_t waitqueue_rcnfg;
@@ -1082,6 +1108,18 @@ struct reconfig_dev {
 
     /// The buffer (holding the partial bitstream) currently being used for dynamic reconfiguration
     struct reconfig_buff_metadata curr_buff;
+
+    /// File that allocated curr_buff. Its release frees the buffer if it was never mapped
+    struct file *curr_buff_owner;
+
+    /// Set when a shell reconfiguration timed out or its bitstream was not loaded: the shell is removed and decoupled; cleared by a successful shell reconfiguration
+    bool shell_removed;
+
+    /// Set when a reconfiguration timed out: its bitstream may still be in the PR queue, so later reconfigurations are refused
+    bool rcnfg_timed_out;
+
+    /// Buffer held by the reconfiguration that timed out; released in teardown_reconfig_device
+    struct reconfig_buff_metadata *stalled_buff;
 };
 
 /// Placeholder for an empty kobject, used to avoid NULL pointer dereferences when removing the sysfs
@@ -1095,7 +1133,7 @@ static const struct kobject cyt_kobj_empty;
  * This structure is the one that is first initialized when the driver is loaded and exists
  * until the driver is removed. When the driver is first loaded it is associated with the PCI device,
  * which ensures its state and accessability throughout the driver lifecycle. This occurs in
- * pci_xdma.c (or pci_qdma.c), in the pci_probe() function. Many of the attributes here are not specific to a single vFPGA
+ * pci_xdma.c (or pci_qdma_core.c), in the pci_probe() function. Many of the attributes here are not specific to a single vFPGA
  * or reconfiguration device; instead these are used througout Coyote. 
  * Additionally, this structure holds some underlying bus (e.g., PCI, ECI) variables and metadata. In the past
  * Enzian (ECI) used to be supported, but has since been deprecated. 
@@ -1141,10 +1179,17 @@ struct bus_driver_data {
     int en_avx;                             /* Shell is built with AVX support */
     int en_wb;                              /* Shell is built with writeback support */
     int en_strm;                            /* Streaming interfaces from host are enabled */
-    int en_mem;                             /* Memory interfaces from card are enabled */
+    int en_hbm;                             /* Card memory is HBM */
+    int en_ddr;                             /* Card memory is DDR */
+    int en_card_mem;                        /* Memory interfaces from card are enabled, i.e., en_hbm || en_ddr */
     int n_host_axi;                         /* Number of host AXI interfaces */
     int n_card_axi;                         /* Number of card AXI interfaces */
     int en_block_mem;                       /* Versal only: HBM block implementation enabled */
+    int n_mem_blocks;                       /* Card memory: number of blocks */
+    uint64_t mem_block_size;                /* Card memory: block size [B] */
+    uint64_t mem_start;                     /* Card memory: first physical address handed out */
+    uint64_t n_small_chunks;                /* Card memory: 4 KiB chunks for regular pages, per block */
+    uint64_t n_large_chunks;                /* Card memory: 4 KiB chunks for huge pages, per block */
     int en_pr;                              /* vFPGA partial reconfiguration is enabled */
     int en_shell_pblock;                    /* Shell dynamic reconfiguration is enabled */
     int en_rdma;                            /* Shell is built with RDMA support */
@@ -1160,6 +1205,12 @@ struct bus_driver_data {
 
     /// Pointer to the shell configuration registers; memory mapped during driver initialization
     volatile struct cyt_shell_cnfg_regs *shell_cnfg;
+
+    /// Pointer to the DMA engine configuration registers; points into bar[BAR_DMA_CONFIG] and is not unmapped separately
+    void __iomem *dma_cnfg;
+
+    /// Versal only: the QDMA is part of a CPM4 (VCK5000) instead of a CPM5 (V80); read once in pci_probe
+    bool cpm4;
     
     /*
      * The following are pointers to the vFPGA and reconfiguration devices.

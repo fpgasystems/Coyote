@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -91,6 +91,7 @@ module network_top #(
     metaIntf.m                  m_tcp_rx_meta,
     metaIntf.s                  s_tcp_tx_meta,
     metaIntf.m                  m_tcp_tx_stat,
+    metaIntf.s                  s_tcp_rx_credit,
     AXI4S.s                     s_axis_tcp_tx,
     AXI4S.m                     m_axis_tcp_rx,  
 
@@ -104,6 +105,11 @@ module network_top #(
     AXI4S.m                     m_rx_sniffer,
     AXI4S.m                     m_tx_sniffer,
     metaIntf.s                  s_filter_config,
+`endif
+
+`ifdef EN_DENIM
+    metaIntf.s                  s_denim_cnfg,
+    metaIntf.m                  m_denim_stat,
 `endif
 
     // Clocks
@@ -248,6 +254,7 @@ metaIntf #(.STYPE(tcp_rd_pkg_t)) tcp_rd_pkg_n_clk (.aclk(n_clk), .aresetn(n_rese
 metaIntf #(.STYPE(tcp_rx_meta_t)) tcp_rx_meta_n_clk (.aclk(n_clk), .aresetn(n_resetn));
 metaIntf #(.STYPE(tcp_tx_meta_t)) tcp_tx_meta_n_clk (.aclk(n_clk), .aresetn(n_resetn));
 metaIntf #(.STYPE(tcp_tx_stat_t)) tcp_tx_stat_n_clk (.aclk(n_clk), .aresetn(n_resetn));
+metaIntf #(.STYPE(tcp_rx_credit_t)) tcp_rx_credit_n_clk (.aclk(n_clk), .aresetn(n_resetn));
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tcp_rx_n_clk (.aclk(n_clk), .aresetn(n_resetn));
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tcp_tx_n_clk (.aclk(n_clk), .aresetn(n_resetn));
 
@@ -261,6 +268,7 @@ metaIntf #(.STYPE(tcp_rd_pkg_t)) tcp_rd_pkg_aclk (.*);
 metaIntf #(.STYPE(tcp_rx_meta_t)) tcp_rx_meta_aclk (.*);
 metaIntf #(.STYPE(tcp_tx_meta_t)) tcp_tx_meta_aclk (.*);
 metaIntf #(.STYPE(tcp_tx_stat_t)) tcp_tx_stat_aclk (.*);
+metaIntf #(.STYPE(tcp_rx_credit_t)) tcp_rx_credit_aclk (.*);
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tcp_rx_aclk (.*);
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_tcp_tx_aclk (.*);
 
@@ -281,6 +289,32 @@ AXI4S #(.AXI4S_DATA_BITS(AXI_DDR_BITS)) axis_tcp_mem_wr_aclk (.*);
 
 logic [N_REG_NET_S0:0][63:0] ddr_offset_addr_tcp;
 AXI4 axi_tcp_ddr_slice ();
+
+/**
+ * DENIM config transport
+ */
+`ifdef EN_DENIM
+metaIntf #(.STYPE(logic[71:0])) denim_cnfg_nclk ();
+metaIntf #(.STYPE(logic[71:0])) denim_stat_nclk ();
+
+meta_ccross #(.DATA_BITS(72)) inst_denim_cnfg_ccross (
+    .s_aclk(aclk),
+    .s_aresetn(aresetn),
+    .m_aclk(n_clk),
+    .m_aresetn(n_resetn),
+    .s_meta(s_denim_cnfg),
+    .m_meta(denim_cnfg_nclk)
+);
+
+meta_ccross #(.DATA_BITS(72)) inst_denim_stat_ccross (
+    .s_aclk(n_clk),
+    .s_aresetn(n_resetn),
+    .m_aclk(aclk),
+    .m_aresetn(aresetn),
+    .s_meta(denim_stat_nclk),
+    .m_meta(m_denim_stat)
+);
+`endif
 
 /**
  * Network stack
@@ -327,6 +361,7 @@ network_stack inst_network_stack (
     .m_tcp_rx_meta(tcp_rx_meta_n_clk),
     .s_tcp_tx_meta(tcp_tx_meta_n_clk),
     .m_tcp_tx_stat(tcp_tx_stat_n_clk),
+    .s_tcp_rx_credit(tcp_rx_credit_n_clk),
     .s_axis_tcp_tx(axis_tcp_tx_n_clk),
     .m_axis_tcp_rx(axis_tcp_rx_n_clk),
 
@@ -342,6 +377,11 @@ network_stack inst_network_stack (
     .m_rx_sniffer(m_rx_sniffer),
     .m_tx_sniffer(m_tx_sniffer),
     .s_filter_config(s_filter_config),
+`endif
+
+`ifdef EN_DENIM
+    .s_denim_cnfg(denim_cnfg_nclk),
+    .m_denim_stat(denim_stat_nclk),
 `endif
 
     .nclk(n_clk),
@@ -535,6 +575,7 @@ network_slice_array #(
         .s_tcp_rx_meta_nclk(tcp_rx_meta_n_clk),
         .m_tcp_tx_meta_nclk(tcp_tx_meta_n_clk),
         .s_tcp_tx_stat_nclk(tcp_tx_stat_n_clk),
+        .m_tcp_rx_credit_nclk(tcp_rx_credit_n_clk),
         .m_axis_tcp_tx_nclk(axis_tcp_tx_n_clk),
         .s_axis_tcp_rx_nclk(axis_tcp_rx_n_clk),
 
@@ -557,6 +598,7 @@ network_slice_array #(
         .m_tcp_rx_meta_aclk(tcp_rx_meta_aclk),
         .s_tcp_tx_meta_aclk(tcp_tx_meta_aclk),
         .m_tcp_tx_stat_aclk(tcp_tx_stat_aclk),  
+        .s_tcp_rx_credit_aclk(tcp_rx_credit_aclk),
         .s_axis_tcp_tx_aclk(axis_tcp_tx_aclk),
         .m_axis_tcp_rx_aclk(axis_tcp_rx_aclk),
 
@@ -588,6 +630,7 @@ network_slice_array #(
         .s_tcp_rx_meta_n(tcp_rx_meta_aclk),
         .m_tcp_tx_meta_n(tcp_tx_meta_aclk),
         .s_tcp_tx_stat_n(tcp_tx_stat_aclk),
+        .m_tcp_rx_credit_n(tcp_rx_credit_aclk),
         .m_axis_tcp_tx_n(axis_tcp_tx_aclk),
         .s_axis_tcp_rx_n(axis_tcp_rx_aclk),
         
@@ -603,6 +646,7 @@ network_slice_array #(
         .m_tcp_rx_meta_u(m_tcp_rx_meta),
         .s_tcp_tx_meta_u(s_tcp_tx_meta),
         .m_tcp_tx_stat_u(m_tcp_tx_stat),
+        .s_tcp_rx_credit_u(s_tcp_rx_credit),
         .s_axis_tcp_tx_u(s_axis_tcp_tx),
         .m_axis_tcp_rx_u(m_axis_tcp_rx),
         

@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -29,6 +29,9 @@
 # and runs PnR on this design (given the floorplanning constraints). Once complete, the shell 
 # is locked and the same repeated for the other apps (but subsequent PnR will be faster since 
 # the shell will remain routed and locked).
+# With a shell pblock (EN_SHELL_PBLOCK=1), PR is nested: the routed shell is subdivided into the vFPGA
+# partitions and recombined at the end. Without it (static builds only), the synthesised static, shell
+# and vFPGA checkpoints are linked directly, as in flow_dyn_versal.tcl.
 
 if {[catch {
     
@@ -41,23 +44,25 @@ source "${CMAKE_BINARY_DIR}/base.tcl"
 # SUBDIVIDE SHELL
 ########################################################################################################
 
-puts "[color $clr_flow "** Subdividing shell ..."]"
-puts "[color $clr_flow "**"]"
+if {$cfg(en_shell_pblock) eq 1} {
+    puts "[color $clr_flow "** Subdividing shell ..."]"
+    puts "[color $clr_flow "**"]"
 
-open_checkpoint "$dcp_dir/shell_routed.dcp"
+    open_checkpoint "$dcp_dir/shell_routed.dcp"
 
-# Subdivide shell
-set cmd "pr_subdivide -cell inst_shell -subcells { "
-for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
-    append cmd "inst_shell/inst_dynamic/inst_user_wrapper_$j "
+    # Subdivide shell
+    set cmd "pr_subdivide -cell inst_shell -subcells { "
+    for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
+        append cmd "inst_shell/inst_dynamic/inst_user_wrapper_$j "
+    }
+    append cmd " } \"$dcp_dir/shell/shell_synthed.dcp\" "
+    eval $cmd
+    write_checkpoint -force "$dcp_dir/shell_subdivided.dcp"
+
+    puts "[color $clr_flow "** Shell subdivided"]"
+    puts "[color $clr_flow "**"]"
+    close_project
 }
-append cmd " } \"$dcp_dir/shell/shell_synthed.dcp\" "
-eval $cmd
-write_checkpoint -force "$dcp_dir/shell_subdivided.dcp"
-
-puts "[color $clr_flow "** Shell subdivided"]"
-puts "[color $clr_flow "**"]"
-close_project       
 
 ########################################################################################################
 # LINK, PLACE & ROUTE, CONFIG #0
@@ -69,14 +74,29 @@ puts "[color $clr_flow "**"]"
 create_project -in_memory -part $part
 
 # Config 0 - init impl
-add_file "$dcp_dir/shell_subdivided.dcp"
+if {$cfg(en_shell_pblock) eq 1} {
+    add_file "$dcp_dir/shell_subdivided.dcp"
+} else {
+    # EN_SHELL_PBLOCK=0 is only valid with BUILD_STATIC=1 on UltraScale+ (CMake validation); there, synth_static.tcl
+    # writes static_synthed.dcp (top-level, cyt_top) earlier in the same build, as a make dependency of this flow
+    add_files "$dcp_dir/static/static_synthed.dcp"
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/static/impl"
+    add_files "$dcp_dir/shell/shell_synthed.dcp"
+    set_property SCOPED_TO_CELLS {inst_shell} [get_files "$dcp_dir/shell/shell_synthed.dcp"]
+}
 
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/shell/impl"
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
-add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/fplan"
+if {$cfg(en_shell_pblock) eq 1} {
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/fplan"
+}
 if {$cfg(fplan_path) != "0"} {
     add_files -fileset [get_filesets constrs_1] "$cfg(fplan_path)"
     set_property PROCESSING_ORDER LATE [get_files [file tail $cfg(fplan_path)]]
+} elseif {$cfg(en_shell_pblock) eq 0} {
+    # Without nesting, there is no shell_subdivided.dcp to floorplan by hand (see pnr_shell.tcl)
+    puts "ERROR: No vFPGA floorplan provided. Please provide a floorplan before proceeding with PnR."
+    exit 1
 }
 
 for {set j 0}  {$j < $cfg(n_reg)} {incr j} {
@@ -96,38 +116,57 @@ run_post_link_hooks dyn_link 0
 write_checkpoint -force "$dcp_dir/config_0/shell_linked_c0.dcp"
 
 # Compilation
-if {$cfg(build_opt) eq 1} {
+# The BUFG optimisation of Vivado 2025.2 can crash when it follows sweep in the same opt_design call (see docs/agents/known_issues.md, BLD-14)
+# Hence, unless OPT_DIRECTIVE is set, opt_design is split into two calls, which run the same phases as the Explore directive
+if {$cfg(opt_directive) ne ""} {
+    opt_design -directive $cfg(opt_directive)
+} elseif {[string match "2025.2*" [version -short]]} {
+    opt_design -retarget -propconst -sweep
+    opt_design -bufg_opt -shift_register_opt
+} elseif {$cfg(build_opt) eq 1} {
     opt_design -directive Explore
 } else {
     opt_design
 }
 write_checkpoint -force "$dcp_dir/config_0/shell_opted_c0.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_directive) ne ""} {
+    place_design -directive $cfg(place_directive)
+} elseif {$cfg(build_opt) eq 1} {
     place_design -directive Auto_1
 } else {
     place_design
 }
 write_checkpoint -force "$dcp_dir/config_0/shell_placed_c0.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(place_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(place_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 } else {
     phys_opt_design
 }
 write_checkpoint -force "$dcp_dir/config_0/shell_phys_opted_c0.dcp"
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_directive) ne ""} {
+    route_design -directive $cfg(route_directive)
+} elseif {$cfg(build_opt) eq 1} {
     route_design -directive AggressiveExplore
 } else {
     route_design
 }
 
-if {$cfg(build_opt) eq 1} {
+if {$cfg(route_phys_opt_directive) ne ""} {
+    phys_opt_design -directive $cfg(route_phys_opt_directive)
+} elseif {$cfg(build_opt) eq 1} {
     phys_opt_design -directive AggressiveExplore
 }
 
 write_checkpoint -force "$dcp_dir/config_0/shell_routed_c0.dcp"
+# Without nesting, config 0 is also the full design for cyt_top (bitgen.tcl)
+if {$cfg(en_shell_pblock) eq 0} {
+    write_checkpoint -force "$dcp_dir/shell_routed.dcp"
+}
 
 report_utilization -file "$rprt_dir/config_0/shell_utilization_c0.rpt"
 report_route_status -file "$rprt_dir/config_0/shell_route_status_c0.rpt"
@@ -175,35 +214,48 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     run_post_link_hooks dyn_link $i
     write_checkpoint -force "$dcp_dir/config_$i/shell_linked_c$i.dcp"
 
-    # Compilation
-    if {$cfg(build_opt) eq 1} {
+    # Compilation; unless OPT_DIRECTIVE is set, opt_design is split on Vivado 2025.2 (BLD-14, see config 0 above)
+    if {$cfg(opt_directive) ne ""} {
+        opt_design -directive $cfg(opt_directive)
+    } elseif {[string match "2025.2*" [version -short]]} {
+        opt_design -retarget -propconst -sweep
+        opt_design -bufg_opt -shift_register_opt
+    } elseif {$cfg(build_opt) eq 1} {
         opt_design -directive Explore
     } else {
         opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(place_directive) ne ""} {
+        place_design -directive $cfg(place_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         place_design -directive Auto_1
     } else {
         place_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_placed_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(place_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(place_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     } else {
         phys_opt_design
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_phys_opted_c$i.dcp"
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_directive) ne ""} {
+        route_design -directive $cfg(route_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         route_design -directive AggressiveExplore
     } else {
         route_design
     }
 
-    if {$cfg(build_opt) eq 1} {
+    if {$cfg(route_phys_opt_directive) ne ""} {
+        phys_opt_design -directive $cfg(route_phys_opt_directive)
+    } elseif {$cfg(build_opt) eq 1} {
         phys_opt_design -directive AggressiveExplore
     }
 
@@ -219,13 +271,15 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
 ########################################################################################################
 # RECOMBINE
 ########################################################################################################
-puts "[color $clr_flow "** Recombining ..."]"
-puts "[color $clr_flow "**"]"
+if {$cfg(en_shell_pblock) eq 1} {
+    puts "[color $clr_flow "** Recombining ..."]"
+    puts "[color $clr_flow "**"]"
 
-open_checkpoint "$dcp_dir/config_0/shell_routed_c0.dcp"
-pr_recombine -cell inst_shell
-write_checkpoint -force "$dcp_dir/shell_recombined.dcp"
-close_project
+    open_checkpoint "$dcp_dir/config_0/shell_routed_c0.dcp"
+    pr_recombine -cell inst_shell
+    write_checkpoint -force "$dcp_dir/shell_recombined.dcp"
+    close_project
+}
 
 ########################################################################################################
 

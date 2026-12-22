@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -25,7 +25,7 @@
 ######################################################################################
 
 # Utility block for HBM AXI clock cross (CC) & data width conversion (DWC)
-# The NoC inputs cannot be wider than 256 bits, so do a clock crossing and a data width conversion through a SmartConnect
+# The HBM NoC inputs cannot be wider than 256 bits, so do a clock crossing and a data width conversion through a SmartConnect
 proc cr_bd_hbm_cc_dwc { parentCell } {
    upvar #0 cfg cnfg
 
@@ -94,19 +94,17 @@ proc cr_bd_hbm_cc_dwc { parentCell } {
 ########################################################################################################
 # Create interface ports
 ########################################################################################################
-   if {$cnfg(hbm_impl) eq "unified"} {
-      # In the unified HBM implemenation, striping is enabled by default
-      # Therefore, the maximum number of outstanding transactions is dictate by 
-      # N_OUTSTANDING (shell-wide) and striping, which partitions each PMTU-sized request 
-      # into STRIPE_FRAG_SIZE requests.
-      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu) / $cnfg(stripe_frag_size)}]
-   } elseif {$cnfg(hbm_impl) eq "block"} {
-      # In the block HBM implementation, each HBM_NMU accesses one specific HBM PC
-      # With no striping, there it at most N_OUTSTANDING outstanding requests
-      set n_outsanding [expr {$cnfg(n_outs)}]
-   } else {
+   if {$cnfg(hbm_impl) ne "unified" && $cnfg(hbm_impl) ne "block"} {
       puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
       exit 1
+   }
+   if {$cnfg(en_mem_stripe) eq 1} {
+      # With striping (default for unified HBM), each PMTU-sized request is split into STRIPE_FRAG_SIZE requests
+      # Therefore, the maximum number of outstanding transactions is N_OUTSTANDING * PMTU_CARD / STRIPE_FRAG_SIZE
+      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu_card) / $cnfg(stripe_frag_size)}]
+   } else {
+      # With no striping (block HBM, or unified HBM with EN_MEM_STRIPE=0), there are at most N_OUTSTANDING outstanding requests
+      set n_outsanding [expr {$cnfg(n_outs)}]
    }
 
    set S_AXI [create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 S_AXI]
@@ -309,19 +307,17 @@ proc cr_bd_design_hbm { parentCell } {
 ########################################################################################################
 # Create interface ports
 ########################################################################################################
-   if {$cnfg(hbm_impl) eq "unified"} {
-      # In the unified HBM implemenation, striping is enabled by default
-      # Therefore, the maximum number of outstanding transactions is dictate by 
-      # N_OUTSTANDING (shell-wide) and striping, which partitions each PMTU-sized request 
-      # into STRIPE_FRAG_SIZE requests.
-      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu) / $cnfg(stripe_frag_size)}]
-   } elseif {$cnfg(hbm_impl) eq "block"} {
-      # In the block HBM implementation, each HBM_NMU accesses one specific HBM PC
-      # With no striping, there it at most N_OUTSTANDING outstanding requests
-      set n_outsanding [expr {$cnfg(n_outs)}]
-   } else {
+   if {$cnfg(hbm_impl) ne "unified" && $cnfg(hbm_impl) ne "block"} {
       puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
       exit 1
+   }
+   if {$cnfg(en_mem_stripe) eq 1} {
+      # With striping (default for unified HBM), each PMTU-sized request is split into STRIPE_FRAG_SIZE requests
+      # Therefore, the maximum number of outstanding transactions is N_OUTSTANDING * PMTU_CARD / STRIPE_FRAG_SIZE
+      set n_outsanding [expr {$cnfg(n_outs) * $cnfg(pmtu_card) / $cnfg(stripe_frag_size)}]
+   } else {
+      # With no striping (block HBM, or unified HBM with EN_MEM_STRIPE=0), there are at most N_OUTSTANDING outstanding requests
+      set n_outsanding [expr {$cnfg(n_outs)}]
    }
 
    # AXI-MM ports
@@ -384,27 +380,47 @@ proc cr_bd_design_hbm { parentCell } {
    # Each channel has 2 pseudo-channels with 2 ports, hence 64 ports in total
    if {$cnfg(hbm_size) == 35} {
       set n_hbm_chan 16
-      set n_hbm_ports 64
    } else {
       puts "[color $clr_error "** CERR: Unknown HBM size specified. Ensure HBM_SIZE in CMake config is set correctly. **"]"
       puts "[color $clr_error "**"]"
       exit 1
    }
 
+   # One HBM stack per bifurcated shell (shell 0: HBM0-7, shell 1: HBM8-15); otherwise all HBM channels (MCs)
+   if {$cnfg(pcie_bifurcated) eq 1} {
+      set hbm_first_chan [expr {8 * $cnfg(shell_idx)}]
+      set n_hbm_chan 8
+   } else {
+      set hbm_first_chan 0
+   }
+   set n_hbm_ports [expr {4 * $n_hbm_chan}]
+
    # vFPGA card streams access HBM through the HBM NMUs
    # Offload & sync access HBM through the PL NoC interface, which has lower performance than the HBM_NMU
    set inst_hbm_noc [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc:1.1 inst_hbm_noc ]
    
+   # HBM controller address map (HBM_ADDR_MAP); auto: ROW_BANK_COLUMN_BGO for unified, Coyote's user-defined map for block
+   if {$cnfg(hbm_addr_map) eq "row_bank_column_bgo" || ($cnfg(hbm_addr_map) eq "auto" && $cnfg(hbm_impl) eq "unified")} {
+      set hbm_pre_map ROW_BANK_COLUMN_BGO
+      set hbm_user_map NONE
+      set hbm_map RA14,RA13,RA12,RA11,RA10,RA9,RA8,RA7,RA6,RA5,RA4,RA3,RA2,RA1,RA0,SID,BA1,BA0,BA3,CA5,CA4,CA3,CA2,CA1,BA2,NC,NA,NA,NA,NA
+   } else {
+      set hbm_pre_map USER_DEFINED_ADDRESS_MAP
+      set hbm_user_map 1BG-15RA-1SID-2BA-5CA-1BG
+      set hbm_map BA3,RA14,RA13,RA12,RA11,RA10,RA9,RA8,RA7,RA6,RA5,RA4,RA3,RA2,RA1,RA0,SID,BA1,BA0,CA5,CA4,CA3,CA2,CA1,BA2,NC,NA,NA,NA,NA
+   }
+
    if {$cnfg(hbm_impl) eq "unified"} {
       set cmd "set_property -dict \[list \
          CONFIG.HBM_CHNL0_CONFIG {HBM_REORDER_EN FALSE HBM_MAINTAIN_COHERENCY TRUE HBM_Q_AGE_LIMIT 0x7F HBM_CLOSE_PAGE_REORDER FALSE HBM_LOOKAHEAD_PCH TRUE HBM_COMMAND_PARITY FALSE HBM_DQ_WR_PARITY FALSE HBM_DQ_RD_PARITY\
-      FALSE HBM_RD_DBI TRUE HBM_WR_DBI TRUE HBM_REFRESH_MODE SINGLE_BANK_REFRESH HBM_PC0_PRE_DEFINED_ADDRESS_MAP ROW_BANK_COLUMN_BGO HBM_PC1_PRE_DEFINED_ADDRESS_MAP ROW_BANK_COLUMN_BGO HBM_PC0_USER_DEFINED_ADDRESS_MAP\
-      NONE HBM_PC1_USER_DEFINED_ADDRESS_MAP NONE HBM_PC0_ADDRESS_MAP RA14,RA13,RA12,RA11,RA10,RA9,RA8,RA7,RA6,RA5,RA4,RA3,RA2,RA1,RA0,SID,BA1,BA0,BA3,CA5,CA4,CA3,CA2,CA1,BA2,NC,NA,NA,NA,NA HBM_PC1_ADDRESS_MAP\
-      RA14,RA13,RA12,RA11,RA10,RA9,RA8,RA7,RA6,RA5,RA4,RA3,RA2,RA1,RA0,SID,BA1,BA0,BA3,CA5,CA4,CA3,CA2,CA1,BA2,NC,NA,NA,NA,NA HBM_PWR_DWN_IDLE_TIMEOUT_ENTRY FALSE HBM_SELF_REF_IDLE_TIMEOUT_ENTRY FALSE HBM_IDLE_TIME_TO_ENTER_PWR_DWN_MODE\
+      FALSE HBM_RD_DBI TRUE HBM_WR_DBI TRUE HBM_REFRESH_MODE SINGLE_BANK_REFRESH HBM_PC0_PRE_DEFINED_ADDRESS_MAP $hbm_pre_map HBM_PC1_PRE_DEFINED_ADDRESS_MAP $hbm_pre_map HBM_PC0_USER_DEFINED_ADDRESS_MAP\
+      $hbm_user_map HBM_PC1_USER_DEFINED_ADDRESS_MAP $hbm_user_map HBM_PC0_ADDRESS_MAP $hbm_map HBM_PC1_ADDRESS_MAP\
+      $hbm_map HBM_PWR_DWN_IDLE_TIMEOUT_ENTRY FALSE HBM_SELF_REF_IDLE_TIMEOUT_ENTRY FALSE HBM_IDLE_TIME_TO_ENTER_PWR_DWN_MODE\
       0x0001000 HBM_IDLE_TIME_TO_ENTER_SELF_REF_MODE 1X HBM_ECC_CORRECTION_EN FALSE HBM_WRITE_BACK_CORRECTED_DATA TRUE HBM_ECC_SCRUBBING FALSE HBM_ECC_INITIALIZE_EN FALSE HBM_ECC_SCRUB_SIZE 1092 HBM_WRITE_DATA_MASK\
       TRUE HBM_REF_PERIOD_TEMP_COMP FALSE HBM_PARITY_LATENCY 3 HBM_PC0_PAGE_HIT 100.000 HBM_PC1_PAGE_HIT 100.000 HBM_PC0_READ_RATE 25.000 HBM_PC1_READ_RATE 25.000 HBM_PC0_WRITE_RATE 25.000 HBM_PC1_WRITE_RATE\
       25.000 HBM_PC0_PHY_ACTIVE ENABLED HBM_PC1_PHY_ACTIVE ENABLED HBM_PC0_SCRUB_START_ADDRESS 0x0000000 HBM_PC0_SCRUB_END_ADDRESS 0x3FFFBFF HBM_PC0_SCRUB_INTERVAL 24.000 HBM_PC1_SCRUB_START_ADDRESS 0x0000000\
       HBM_PC1_SCRUB_END_ADDRESS 0x3FFFBFF HBM_PC1_SCRUB_INTERVAL 24.000} \
+         CONFIG.HBM_START_CHNL {$hbm_first_chan} \
          CONFIG.HBM_NUM_CHNL {$n_hbm_chan} \
          CONFIG.NUM_HBM_BLI {[expr {$cnfg(n_mem_chan) - 1}]} \
          CONFIG.NUM_MI {0} \
@@ -414,13 +430,14 @@ proc cr_bd_design_hbm { parentCell } {
    } elseif {$cnfg(hbm_impl) eq "block"} {      
       set cmd "set_property -dict \[list \
          CONFIG.HBM_CHNL0_CONFIG {HBM_REORDER_EN FALSE HBM_MAINTAIN_COHERENCY TRUE HBM_Q_AGE_LIMIT 0x7F HBM_CLOSE_PAGE_REORDER FALSE HBM_LOOKAHEAD_PCH TRUE HBM_COMMAND_PARITY FALSE HBM_DQ_WR_PARITY FALSE HBM_DQ_RD_PARITY\
-      FALSE HBM_RD_DBI TRUE HBM_WR_DBI TRUE HBM_REFRESH_MODE SINGLE_BANK_REFRESH HBM_PC0_PRE_DEFINED_ADDRESS_MAP USER_DEFINED_ADDRESS_MAP HBM_PC1_PRE_DEFINED_ADDRESS_MAP USER_DEFINED_ADDRESS_MAP HBM_PC0_USER_DEFINED_ADDRESS_MAP\
-      1BG-15RA-1SID-2BA-5CA-1BG HBM_PC1_USER_DEFINED_ADDRESS_MAP 1BG-15RA-1SID-2BA-5CA-1BG HBM_PC0_ADDRESS_MAP BA3,RA14,RA13,RA12,RA11,RA10,RA9,RA8,RA7,RA6,RA5,RA4,RA3,RA2,RA1,RA0,SID,BA1,BA0,CA5,CA4,CA3,CA2,CA1,BA2,NC,NA,NA,NA,NA\
-      HBM_PC1_ADDRESS_MAP BA3,RA14,RA13,RA12,RA11,RA10,RA9,RA8,RA7,RA6,RA5,RA4,RA3,RA2,RA1,RA0,SID,BA1,BA0,CA5,CA4,CA3,CA2,CA1,BA2,NC,NA,NA,NA,NA HBM_PWR_DWN_IDLE_TIMEOUT_ENTRY FALSE HBM_SELF_REF_IDLE_TIMEOUT_ENTRY\
+      FALSE HBM_RD_DBI TRUE HBM_WR_DBI TRUE HBM_REFRESH_MODE SINGLE_BANK_REFRESH HBM_PC0_PRE_DEFINED_ADDRESS_MAP $hbm_pre_map HBM_PC1_PRE_DEFINED_ADDRESS_MAP $hbm_pre_map HBM_PC0_USER_DEFINED_ADDRESS_MAP\
+      $hbm_user_map HBM_PC1_USER_DEFINED_ADDRESS_MAP $hbm_user_map HBM_PC0_ADDRESS_MAP $hbm_map\
+      HBM_PC1_ADDRESS_MAP $hbm_map HBM_PWR_DWN_IDLE_TIMEOUT_ENTRY FALSE HBM_SELF_REF_IDLE_TIMEOUT_ENTRY\
       FALSE HBM_IDLE_TIME_TO_ENTER_PWR_DWN_MODE 0x0001000 HBM_IDLE_TIME_TO_ENTER_SELF_REF_MODE 1X HBM_ECC_CORRECTION_EN FALSE HBM_WRITE_BACK_CORRECTED_DATA TRUE HBM_ECC_SCRUBBING FALSE HBM_ECC_INITIALIZE_EN\
       FALSE HBM_ECC_SCRUB_SIZE 1092 HBM_WRITE_DATA_MASK TRUE HBM_REF_PERIOD_TEMP_COMP FALSE HBM_PARITY_LATENCY 3 HBM_PC0_PAGE_HIT 100.000 HBM_PC1_PAGE_HIT 100.000 HBM_PC0_READ_RATE 25.000 HBM_PC1_READ_RATE 25.000\
       HBM_PC0_WRITE_RATE 25.000 HBM_PC1_WRITE_RATE 25.000 HBM_PC0_PHY_ACTIVE ENABLED HBM_PC1_PHY_ACTIVE ENABLED HBM_PC0_SCRUB_START_ADDRESS 0x0000000 HBM_PC0_SCRUB_END_ADDRESS 0x3FFFBFF HBM_PC0_SCRUB_INTERVAL\
       24.000 HBM_PC1_SCRUB_START_ADDRESS 0x0000000 HBM_PC1_SCRUB_END_ADDRESS 0x3FFFBFF HBM_PC1_SCRUB_INTERVAL 24.000} \
+         CONFIG.HBM_START_CHNL {$hbm_first_chan} \
          CONFIG.HBM_NUM_CHNL {$n_hbm_chan} \
          CONFIG.NUM_HBM_BLI {[expr {$cnfg(n_mem_chan) - 1}]} \
          CONFIG.NUM_MI {0} \
@@ -433,22 +450,26 @@ proc cr_bd_design_hbm { parentCell } {
    }
 
    # The average burst length is TRANSFER_SIZE [B] / 256 [b] (data width of NoC) * 8 [B]
-   if {$cnfg(hbm_impl) eq "unified"} {
+   if {$cnfg(en_mem_stripe) eq 1} {
       # With striping, requests are of size STRIPE_FRAG_SIZE
       set avg_burst [expr {$cnfg(stripe_frag_size) / 256 * 8}]
-   } elseif {$cnfg(hbm_impl) eq "block"} {
-      # Without striping requests are typically of PMTU_SIZE
-      set avg_burst [expr {($cnfg(pmtu) * 8) / 256}]
    } else {
-      puts "ERROR: Requested unsupported Versal HBM implementation: $cnfg(hbm_impl); available: unified, block"
-      exit 1
+      # Without striping requests are typically of PMTU_SIZE
+      set avg_burst [expr {($cnfg(pmtu_card) * 8) / 256}]
+   }
+
+   # Sync/offload and unified HBM_NMUs: one port (PORT0, PORT2) of each PC of the HBM channels (MCs) above
+   set hbm_conns ""
+   for {set mc $hbm_first_chan}  {$mc < $hbm_first_chan + $n_hbm_chan} {incr mc} {
+      append hbm_conns "HBM${mc}_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} "
+      append hbm_conns "HBM${mc}_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} "
    }
 
    # Set offload/sync channel properties and connect to all PCs, to allow access to all of HBM's address space
    # Since the sync/offload channel is not on the critical path, it can accesses the HBM through the PL, 
    # which has lower performance than the HBM_NMU (which are reserved for the vFPGA card streams)
    set_property -dict [ list \
-      CONFIG.CONNECTIONS {HBM10_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM10_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}}} \
+      CONFIG.CONNECTIONS $hbm_conns \
       CONFIG.NOC_PARAMS {} \
       CONFIG.CATEGORY {pl} \
    ] [get_bd_intf_pins /inst_hbm_noc/S00_AXI]
@@ -461,7 +482,7 @@ proc cr_bd_design_hbm { parentCell } {
       for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
          set nmu_idx [expr {$i - 1}]
          set cmd [format "set_property -dict \[ list \
-            CONFIG.CONNECTIONS {HBM10_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM10_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM15_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM5_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM1_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM6_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM12_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM0_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM8_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM14_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM3_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM4_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM9_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM11_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM7_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM13_PORT0 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}} HBM2_PORT2 {read_bw {250} write_bw {250} read_avg_burst {$avg_burst} write_avg_burst {$avg_burst}}} \
+            CONFIG.CONNECTIONS {$hbm_conns} \
             CONFIG.NOC_PARAMS {} \
             CONFIG.CATEGORY {pl_hbm} \
          ] \[get_bd_intf_pins inst_hbm_noc/HBM%02d_AXI]" $nmu_idx]
@@ -479,7 +500,7 @@ proc cr_bd_design_hbm { parentCell } {
       
       for {set i 1}  {$i < $cnfg(n_mem_chan)} {incr i} {
          set hbm_axi_idx [expr {$i - 1}]
-         set hbm_nmu_loc [expr {round(($i) * $hbm_nmu_gap) - 1}]
+         set hbm_nmu_loc [expr {4 * $hbm_first_chan + round(($i) * $hbm_nmu_gap) - 1}]
          set memory_controller_idx [expr {$hbm_nmu_loc / 4}]
          set port_idx [expr {$hbm_nmu_loc % 4}]
 

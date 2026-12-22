@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2025, Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -36,6 +36,7 @@
 #include <netdb.h>
 #include <syslog.h>
 
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
 #include <sys/epoll.h>
@@ -119,6 +120,25 @@ int eventHandler(int fd, int efd, int terminate_efd, std::function<void(int)> ui
 
 static unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
 
+// Lock of the vFPGA's connection management registers (TCP listen/open/close, RDMA QP context), shared by all
+// threads of the vFPGA: flock() on the vFPGA's file, which the kernel also releases if the holder dies
+namespace {
+class MgmtLock {
+public:
+    explicit MgmtLock(int fd) : fd(fd) {
+        while (flock(fd, LOCK_EX) == -1) {
+            if (errno != EINTR)
+                throw std::runtime_error("ERROR: cThread: could not take the connection management lock: " + std::string(strerror(errno)));
+        }
+    }
+    ~MgmtLock() { flock(fd, LOCK_UN); }
+    MgmtLock(const MgmtLock&) = delete;
+    MgmtLock& operator=(const MgmtLock&) = delete;
+private:
+    int fd;
+};
+}
+
 cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(int)> uisr):
   hpid(hpid), vfid(vfid),
   vlock(boost::interprocess::open_or_create, ("mutex_dev_" + std::to_string(device) + "_vfpa_" + std::to_string(vfid)).c_str()),
@@ -135,73 +155,81 @@ cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(i
     // Obtain new Coyote thread ID (ctid) and register it with the driver
 	uint64_t tmp[MAX_USER_ARGS];
     tmp[0] = hpid;
-	if (ioctl(fd, IOCTL_REGISTER_CTID, &tmp)) { 
-        throw std::runtime_error("ERROR: IOCTL_REGISTER_CTID failed"); 
-    }
-    this->ctid = tmp[1];  
-	DBG1("cThread: registered ctid " << ctid);
+
+    try {
+	    if (ioctl(fd, IOCTL_REGISTER_CTID, &tmp)) { 
+            throw std::runtime_error("ERROR: IOCTL_REGISTER_CTID failed"); 
+        }
+        this->ctid = tmp[1];  
+	    DBG1("cThread: registered ctid " << ctid);
 	
-    // Read shell configuration from the driver
-	if (ioctl(fd, IOCTL_READ_SHELL_CONFIG, &tmp)) { 
-        throw std::runtime_error("ERROR: IOCTL_READ_SHELL_CONFIG failed"); 
-    }
-    fcnfg.parseCnfg(tmp[0]);
-    fcnfg.parseCtrlReg(tmp[1]);
+        // Read shell configuration from the driver
+	    if (ioctl(fd, IOCTL_READ_SHELL_CONFIG, &tmp)) { 
+            throw std::runtime_error("ERROR: IOCTL_READ_SHELL_CONFIG failed"); 
+        }
+        fcnfg.parseCnfg(tmp[0]);
+        fcnfg.parseCtrlReg(tmp[1]);
 
-    // Register user interrupt service routine (uisr) and start the interrupt processing thread
-    if (uisr) {
-        DBG1("cThread: user interrupt service routine provided, trying to create efd and terminate_efd"); 
+        // Register user interrupt service routine (uisr) and start the interrupt processing thread
+        if (uisr) {
+            DBG1("cThread: user interrupt service routine provided, trying to create efd and terminate_efd"); 
         
-		efd = eventfd(0, 0);
-		if (efd == -1) { 
-            throw std::runtime_error("ERROR: cThread could not create eventfd"); 
+		    efd = eventfd(0, 0);
+		    if (efd == -1) { 
+                throw std::runtime_error("ERROR: cThread could not create eventfd"); 
+            }
+
+		    terminate_efd = eventfd(0, 0);
+		    if (terminate_efd == -1) { 
+                throw std::runtime_error("ERROR: cThread could not create eventfd"); 
+            }
+
+            event_thread = std::thread(eventHandler, fd, efd, terminate_efd, uisr, ctid);
+
+            tmp[0] = ctid; 
+		    tmp[1] = efd;
+		    if (ioctl(fd, IOCTL_REGISTER_EVENTFD, &tmp)) {
+			    throw std::runtime_error("ERROR: IOCTL_REGISTER_EVENTFD failed");
+            }
+
+            DBG1("cThread: user interrupt service routine registered, thread running..."); 
         }
 
-		terminate_efd = eventfd(0, 0);
-		if (terminate_efd == -1) { 
-            throw std::runtime_error("ERROR: cThread could not create eventfd"); 
+        // Set the local QP, if RDMA is enabled
+        qpair = std::make_unique<ibvQp>();
+        if (fcnfg.en_rdma) {
+            std::default_random_engine rand_gen(seed);
+            std::uniform_int_distribution<int> distr(0, std::numeric_limits<std::uint32_t>::max());
+
+            if (ioctl(fd, IOCTL_GET_IP_ADDRESS, &tmp)) {
+			    throw std::runtime_error("ERROR: IOCTL_GET_IP_ADDRESS failed");
+            }
+
+            uint32_t ibv_ip_addr = (uint32_t) tmp[0];
+            qpair->local.ip_addr = ibv_ip_addr;
+            qpair->local.uintToGid(0, ibv_ip_addr);
+            qpair->local.uintToGid(8, ibv_ip_addr);
+            qpair->local.uintToGid(16, ibv_ip_addr);
+            qpair->local.uintToGid(24, ibv_ip_addr);
+
+            // QPN is obtained from the vfid and ctid 
+            qpair->local.qpn = ((vfid & N_REG_MASK) << PID_BITS) | (ctid & PID_MASK); 
+            if (qpair->local.qpn == -1) {
+                throw std::runtime_error("ERROR: Coyote PID incorrect, vfid: " + std::to_string(vfid));
+            }
+            qpair->local.psn = distr(rand_gen) & 0xFFFFFF;      // Generate a random PSN to start with on the local side 
+            qpair->local.rkey = 0;                              // Local rkey is hard-coded to 0 
+
+            DBG2("cThread: RDMA is enabled, created the local QP with QPN " << qpair->local.qpn << ", local PSN " << qpair->local.psn << ", and local rkey " << qpair->local.rkey);
         }
 
-        event_thread = std::thread(eventHandler, fd, efd, terminate_efd, uisr, ctid);
+        mmapFpga();
+    } catch(...) {
+        // memory cleanup
+        releaseResources();
 
-        tmp[0] = ctid; 
-		tmp[1] = efd;
-		if (ioctl(fd, IOCTL_REGISTER_EVENTFD, &tmp)) {
-			throw std::runtime_error("ERROR: IOCTL_REGISTER_EVENTFD failed");
-        }
-
-        DBG1("cThread: user interrupt service routine registered, thread running..."); 
+        throw;
     }
-
-    // Set the local QP, if RDMA is enabled
-    qpair = std::make_unique<ibvQp>();
-    if (fcnfg.en_rdma) {
-        std::default_random_engine rand_gen(seed);
-        std::uniform_int_distribution<int> distr(0, std::numeric_limits<std::uint32_t>::max());
-
-        if (ioctl(fd, IOCTL_GET_IP_ADDRESS, &tmp)) {
-			throw std::runtime_error("ERROR: IOCTL_GET_IP_ADDRESS failed");
-        }
-
-        uint32_t ibv_ip_addr = (uint32_t) tmp[0];
-        qpair->local.ip_addr = ibv_ip_addr;
-        qpair->local.uintToGid(0, ibv_ip_addr);
-        qpair->local.uintToGid(8, ibv_ip_addr);
-        qpair->local.uintToGid(16, ibv_ip_addr);
-        qpair->local.uintToGid(24, ibv_ip_addr);
-
-        // QPN is obtained from the vfid and ctid 
-        qpair->local.qpn = ((vfid & N_REG_MASK) << PID_BITS) | (ctid & PID_MASK); 
-        if (qpair->local.qpn == -1) {
-            throw std::runtime_error("ERROR: Coyote PID incorrect, vfid: " + std::to_string(vfid));
-        }
-        qpair->local.psn = distr(rand_gen) & 0xFFFFFF;      // Generate a random PSN to start with on the local side 
-        qpair->local.rkey = 0;                              // Local rkey is hard-coded to 0 
-
-        DBG2("cThread: RDMA is enabled, created the local QP with QPN " << qpair->local.qpn << ", local PSN " << qpair->local.psn << ", and local rkey " << qpair->local.rkey);
-    }
-
-	mmapFpga();
 
 	clearCompleted();
 
@@ -211,37 +239,77 @@ cThread::cThread(int32_t vfid, pid_t hpid, uint32_t device, std::function<void(i
 cThread::~cThread() {
 	DBG1("cThread: destructor, ctid: " << ctid << ", vfid: " << vfid << ", hpid: " << hpid);
 
-    // Release the lock, if acquired
-    if (lock_acquired) {
-        vlock.unlock();
-        lock_acquired = false;
-    }
+    releaseResources();
+}
 
-    // Free user pages and unmap the mapped regions
-	uint64_t tmp[MAX_USER_ARGS];
+void cThread::releaseResources() noexcept {
+    uint64_t tmp[MAX_USER_ARGS];
     tmp[0] = ctid;
-
-	while (!mapped_pages.empty()) {
-		freeMem(mapped_pages.begin()->first);
-	}
-	munmapFpga();
-
-    // Terminate user interrupt thread and release the variables
-    // Done before releasing the ctid, which another cThread could otherwise obtain and register its own eventfd for
     if (efd != -1) {
-		ioctl(fd, IOCTL_UNREGISTER_EVENTFD, &tmp);
+        // Terminate user interrupt thread and release the variables
 
-		eventfd_write(terminate_efd, 1);
+        if (terminate_efd != -1) {
+            ioctl(fd, IOCTL_UNREGISTER_EVENTFD, &tmp);
+            eventfd_write(terminate_efd, 1);
+        }
+
         if (event_thread.joinable()) {
 		    event_thread.join();
         }
 
-		close(efd);
-		close(terminate_efd);
+        if (terminate_efd != -1) {
+            close(terminate_efd);
+        }
+        close(efd);
+    }
+
+    // Release the lock, if acquired
+    if (lock_acquired) {
+        vlock.unlock();
+    }
+
+    // Free user pages and unmap the mapped regions
+	while (!mapped_pages.empty()) {
+        void* vaddr = mapped_pages.begin()->first;
+
+        try {
+            freeMem(vaddr);
+        } catch(const std::exception& e) {
+            std::cerr << "ERROR: releaseResources freeMem failed for " << vaddr << ": " << e.what() << std::endl;
+        } catch (...) {}
+
+        // If freeMem fails, we remove the address anyways without cleanup
+        mapped_pages.erase(vaddr);
 	}
 
+    // Stop listening and close any TCP sessions left open by this thread (must happen before the cnfg registers are unmapped)
+    if (fcnfg.en_tcp) {
+        // Each port and session separately, so that one failure does not leave the others open
+        for (uint16_t port : tcp_ports) {
+            try {
+                tcpPortReq(port | TCP_STOP_LISTEN_BIT, TCP_MGMT_TIMEOUT_MS);
+            } catch(const std::exception& e) {
+                std::cerr << "ERROR: releaseResources could not stop listening on port " << port << ": " << e.what() << std::endl;
+            } catch (...) {}
+        }
+        tcp_ports.clear();
+
+        for (uint16_t sid : std::vector<uint16_t>(tcp_sessions.begin(), tcp_sessions.end())) {
+            try {
+                closeConnTcp(sid);
+            } catch(const std::exception& e) {
+                std::cerr << "ERROR: releaseResources could not close TCP session " << sid << ": " << e.what() << std::endl;
+            } catch (...) {}
+        }
+        tcp_sessions.clear();
+    }
+
+	munmapFpga();
+
     // Unregister Coyote thread ID
-	ioctl(fd, IOCTL_UNREGISTER_CTID, &tmp);
+    if (ctid != -1) {
+            ioctl(fd, IOCTL_UNREGISTER_CTID, &tmp);
+        }
 
     // Disable RDMA, if enabled and set-up
     if (fcnfg.en_rdma && is_connected) {
@@ -257,17 +325,32 @@ void cThread::postCmd(uint64_t offs_3, uint64_t offs_2, uint64_t offs_1, uint64_
         std::hex << offs_3 << ", " << offs_2 << ", " << offs_1 << ", " << offs_0 << std::dec
     );
 
-    // Check outstanding commands; to avoid oversaturating the command FIFO
-    while (cmd_cnt > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
-        #ifdef EN_AVX
-        cmd_cnt = fcnfg.en_avx ? LOW_32(_mm256_extract_epi32(avxRegs()[static_cast<uint32_t>(CnfgAvxRegs::CTRL_REG)], 0x0)) :
-                                cnfg_reg[static_cast<uint32_t>(CnfgLegRegs::CTRL_REG)];
-        #else
-        cmd_cnt = cnfg_reg[static_cast<uint32_t>(CnfgLegRegs::CTRL_REG)];
-        #endif
+    // Determine the command queues of this command, as the shell does (see cnfg_slave)
+    bool rd = offs_0 & CTRL_START;
+    bool wr = offs_2 & CTRL_START;
+    uint64_t strm_rd = (offs_0 >> CTRL_STRM_OFFS) & CTRL_STRM_MASK;
+    uint64_t strm_wr = (offs_2 >> CTRL_STRM_OFFS) & CTRL_STRM_MASK;
 
-        if (cmd_cnt > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
-            std::this_thread::sleep_for(std::chrono::nanoseconds(SLEEP_TIME));
+    bool queues[N_CMD_QUEUES] = { false };
+    if (rd && wr) {
+        // A local command that reads from one stream and writes to another is split into one command per queue
+        queues[localCmdQueue(strm_rd)] = true;
+        queues[localCmdQueue(strm_wr)] = true;
+    } else if (rd || wr) {
+        uint64_t strm = rd ? strm_rd : strm_wr;
+        bool remote = fcnfg.en_net && strm != STRM_HOST && strm != STRM_CARD;
+        queues[remote ? CMD_QUEUE_REMOTE : localCmdQueue(strm)] = true;
+    }
+
+    // Check outstanding commands; to avoid oversaturating the command queues. Only the queues of this
+    // command matter, so a full queue of another stream does not block this command
+    for (int i = 0; i < N_CMD_QUEUES; i++) {
+        while (queues[i] && cmd_cnt[i] > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
+            readCmdQueuesUsed();
+
+            if (cmd_cnt[i] > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
+                std::this_thread::sleep_for(std::chrono::nanoseconds(SLEEP_TIME));
+            }
         }
     }
 
@@ -286,27 +369,57 @@ void cThread::postCmd(uint64_t offs_3, uint64_t offs_2, uint64_t offs_1, uint64_
     #endif
 
     // Increment
-    cmd_cnt++;
+    for (int i = 0; i < N_CMD_QUEUES; i++) {
+        if (queues[i]) {
+            cmd_cnt[i]++;
+        }
+    }
+}
+
+int cThread::localCmdQueue(uint64_t strm) const {
+    // With host and card streams, host stream commands go to the host queue and all other local commands to
+    // the card queue. Otherwise, all local commands go to the only local queue
+    if (fcnfg.en_strm && fcnfg.en_mem) {
+        return strm == STRM_HOST ? CMD_QUEUE_HOST : CMD_QUEUE_CARD;
+    }
+    return fcnfg.en_strm ? CMD_QUEUE_HOST : CMD_QUEUE_CARD;
+}
+
+void cThread::readCmdQueuesUsed() {
+    #ifdef EN_AVX
+    uint64_t used = fcnfg.en_avx ? LOW_32(_mm256_extract_epi32(avxRegs()[static_cast<uint32_t>(CnfgAvxRegs::CTRL_REG)], 0x0)) :
+                                   cnfg_reg[static_cast<uint32_t>(CnfgLegRegs::CTRL_REG)];
+    #else
+    uint64_t used = cnfg_reg[static_cast<uint32_t>(CnfgLegRegs::CTRL_REG)];
+    #endif
+
+    for (int i = 0; i < N_CMD_QUEUES; i++) {
+        cmd_cnt[i] = (used >> (i * CMD_QUEUE_USED_BITS)) & CMD_QUEUE_USED_MASK;
+    }
 }
 
 void cThread::mmapFpga() {
     DBG1("cThread: Called mmapFpga");
+    // Staging mmap results prevents assigning MAP_FAILED to member pointers on error
+    void* mmap_res = nullptr;
 
 	// Config 
     #ifdef EN_AVX
 	if (fcnfg.en_avx) {
-		cnfg_reg_avx = (__m256i*) mmap(NULL, CNFG_AVX_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CNFG_AVX);
-		if (cnfg_reg_avx == MAP_FAILED) {
+		mmap_res = (__m256i*) mmap(NULL, CNFG_AVX_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CNFG_AVX);
+		if (mmap_res == MAP_FAILED) {
 		 	throw std::runtime_error("ERROR: cnfg_reg_avx mmap failed");
         }
+        cnfg_reg_avx = (__m256i*) mmap_res;
 
 		DBG1("cThread: mapped cnfg_reg_avx at: " << std::hex << reinterpret_cast<uint64_t>(cnfg_reg_avx) << std::dec);
 	} else {
     #endif
-		cnfg_reg = (uint64_t*) mmap(NULL, CNFG_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CNFG);
-		if (cnfg_reg == MAP_FAILED) {
+		mmap_res = (uint64_t*) mmap(NULL, CNFG_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CNFG);
+		if (mmap_res == MAP_FAILED) {
 			throw std::runtime_error("ERROR: cnfg_reg mmap failed");
         }
+        cnfg_reg = (uint64_t*) mmap_res;
 		
 		DBG1("cThread: mapped cnfg_reg at: " << std::hex << reinterpret_cast<uint64_t>(cnfg_reg) << std::dec);
     #ifdef EN_AVX
@@ -314,51 +427,53 @@ void cThread::mmapFpga() {
     #endif
 
 	// Control - map the user CSRs into memory 
-	ctrl_reg = (uint64_t*) mmap(NULL, CTRL_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CTRL);
-	if (ctrl_reg == MAP_FAILED) {
+	mmap_res = (uint64_t*) mmap(NULL, CTRL_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CTRL);
+	if (mmap_res == MAP_FAILED) {
 		throw std::runtime_error("ERROR: ctrl_reg mmap failed");
     }
+    ctrl_reg = (uint64_t*) mmap_res;
 	
 	DBG1("cThread: mapped ctrl_reg at: " << std::hex << reinterpret_cast<uint64_t>(ctrl_reg) << std::dec);
 
 	// Writeback
 	if (fcnfg.en_wb) {
-		wback = (uint32_t*) mmap(NULL, WBACK_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_WB);
-		if (wback == MAP_FAILED) {
+		mmap_res = (uint32_t*) mmap(NULL, WBACK_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_WB);
+		if (mmap_res == MAP_FAILED) {
 			throw std::runtime_error("ERROR: wback mmap failed");
         }
+        wback = (uint32_t*) mmap_res;
 
 		DBG1("cThread: mapped writeback regions at: " << std::hex << reinterpret_cast<uint64_t>(wback) << std::dec);
 	}
 }
 
-void cThread::munmapFpga() {
+void cThread::munmapFpga() noexcept {
 	DBG1("cThread: Called munmapFpga");
 
 	// Config
     #ifdef EN_AVX
 	if (fcnfg.en_avx) {
-		if (munmap((void*)cnfg_reg_avx, CNFG_AVX_REGION_SIZE) != 0) {
-			throw std::runtime_error("ERROR: cnfg_reg_avx munmap failed");
+		if (cnfg_reg_avx != 0) {
+			munmap((void*)cnfg_reg_avx, CNFG_AVX_REGION_SIZE);
         }
 	} else {
     #endif
-		if (munmap((void*)cnfg_reg, CNFG_REGION_SIZE) != 0) {
-			throw std::runtime_error("ERROR: cnfg_reg munmap failed");
+		if (cnfg_reg != 0) {
+			munmap((void*)cnfg_reg, CNFG_REGION_SIZE);
         }
     #ifdef EN_AVX
 	}
     #endif
 
 	// User CSRs
-	if (munmap((void*)ctrl_reg, CTRL_REGION_SIZE) != 0) {
-		throw std::runtime_error("ERROR: ctrl_reg munmap failed");
+	if (ctrl_reg != 0) {
+        munmap((void*)ctrl_reg, CTRL_REGION_SIZE);
     }
 
 	// Writeback
 	if (fcnfg.en_wb) {
-		if (munmap((void*)wback, WBACK_REGION_SIZE) != 0) {
-			throw std::runtime_error("ERROR: wback munmap failed");
+		if (wback != 0) {
+			munmap((void*)wback, WBACK_REGION_SIZE);
         }
 	}
 
@@ -370,8 +485,8 @@ void cThread::munmapFpga() {
 	wback = 0;
 }
 
-void cThread::userMap(void *vaddr, uint64_t len, int32_t mem_block) {
-    DBG1("cThread: Called userMap to map user buffer, vaddr " << vaddr << ", length " << len << ", memory block " << mem_block << " and ctid " << ctid);
+void cThread::userMap(void *vaddr, uint64_t len, int32_t mem_block, bool lazy_card_alloc) {
+    DBG1("cThread: Called userMap to map user buffer, vaddr " << vaddr << ", length " << len << ", memory block " << mem_block << ", lazy card allocation " << lazy_card_alloc << " and ctid " << ctid);
 
     uint64_t tmp[MAX_USER_ARGS];
 
@@ -441,6 +556,7 @@ void cThread::userMap(void *vaddr, uint64_t len, int32_t mem_block) {
 	tmp[1] = static_cast<uint64_t>(len);
 	tmp[2] = static_cast<uint64_t>(ctid);
 	tmp[3] = static_cast<uint64_t>(mem_block);
+	tmp[4] = static_cast<uint64_t>(lazy_card_alloc);
 
     int ret_val = ioctl(fd, IOCTL_MAP_USER_MEM, &tmp);
 	if (ret_val) {
@@ -493,7 +609,7 @@ void* cThread::getMem(CoyoteAlloc&& alloc) {
 			case CoyoteAllocType::REG : {
                 DBG1("cThread: Obtain regular memory"); 
                 mem = mmap(NULL, alloc.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-				userMap(mem, alloc.size, alloc.mem_block);
+				userMap(mem, alloc.size, alloc.mem_block, alloc.lazy_card_alloc);
 				break;
             }
 
@@ -505,7 +621,7 @@ void* cThread::getMem(CoyoteAlloc&& alloc) {
                     std::cerr << "ERROR: cThread::getMem() - Failed to allocate transparent hugepages!" << std::endl;
                     return nullptr;
                 }
-                userMap(mem, alloc.size, alloc.mem_block);
+                userMap(mem, alloc.size, alloc.mem_block, alloc.lazy_card_alloc);
                 break;
             }
 
@@ -541,7 +657,7 @@ void* cThread::getMem(CoyoteAlloc&& alloc) {
                     return nullptr;
                 }
 
-                userMap(mem, alloc.size, alloc.mem_block);
+                userMap(mem, alloc.size, alloc.mem_block, alloc.lazy_card_alloc);
                 break;
             }
 
@@ -976,37 +1092,6 @@ void cThread::invoke(CoyoteOper oper, rdmaSg sg, bool last) {
     }
 }
 
-void cThread::invoke(CoyoteOper oper, tcpSg sg, bool last) {
-    // Argument checks
-    DBG1("cThread: Call invoke for a TCP operation with length " << sg.len);
-
-    if (!isRemoteTcp(oper)) {
-        throw std::runtime_error("ERROR: cThread::invoke() called with tcpSg flags, but the operation is not a TCP_SEND; exiting...");
-    }
-
-    if (!fcnfg.en_tcp) {
-        throw std::runtime_error("ERROR: cThread::invoke() called for a TCP operation, but the shell was not synthesized with TCP support, exiting...");
-    }
-
-    if (sg.len > MAX_TRANSFER_SIZE) {
-        throw std::runtime_error("ERROR: cThread::invoke() - transfers over 128MB are currently not supported in Coyote, exiting...");
-    }
-
-    // Trigger the operation
-    uint64_t ctrl_cmd_src = 0;
-    uint64_t ctrl_cmd_dst = 
-        ((ctid & CTRL_PID_MASK) << CTRL_PID_OFFS) |
-        ((sg.stream & CTRL_STRM_MASK) << CTRL_STRM_OFFS) | 
-        ((sg.dest & CTRL_DEST_MASK) << CTRL_DEST_OFFS) |
-        (last ? CTRL_LAST : 0x0) |
-        (CTRL_START) |
-        (static_cast<uint64_t>(sg.len) << CTRL_LEN_OFFS);
-
-    uint64_t addr_cmd_src = 0;
-    uint64_t addr_cmd_dst = 0;
-
-    postCmd(addr_cmd_dst, ctrl_cmd_dst, addr_cmd_src, ctrl_cmd_src);
-}
 
 uint32_t cThread::checkCompleted(CoyoteOper coper) const {
     DBG1("cThread: Called checkCompleted");
@@ -1109,6 +1194,8 @@ void cThread::writeQpContext(uint32_t port) {
 
     uint64_t offs[3];
     if (fcnfg.en_rdma) {
+        MgmtLock guard(fd);
+
         // Derive register values from QP number, rkey, PSN and virtual address 
         offs[0] = ((static_cast<uint64_t>(qpair->local.qpn) & 0xffffff) << QP_CONTEXT_QPN_OFFS) |
                   ((static_cast<uint64_t>(qpair->remote.rkey) & 0xffffffff) << QP_CONTEXT_RKEY_OFFS);
@@ -1382,6 +1469,146 @@ void cThread::closeConn() {
             std::cout << "Successfully closed connection to the server" << std::endl;
         }
     }
+}
+
+void cThread::listenTcp(uint16_t port, uint32_t timeout_ms) {
+    DBG1("cThread: listenTcp on port " << port);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::listenTcp() called but shell not synthesised with TCP support");
+
+    if (port & TCP_STOP_LISTEN_BIT)
+        throw std::runtime_error("ERROR: cThread::listenTcp() port must be below 32768");
+
+    int rsp = tcpPortReq(port, timeout_ms);
+    if (rsp < 0)
+        throw std::runtime_error("ERROR: cThread::listenTcp() no answer from the TCP stack");
+    if (rsp == 0)
+        throw std::runtime_error("ERROR: cThread::listenTcp() port rejected by TCP stack");
+
+    tcp_ports.insert(port);
+}
+
+void cThread::stopListenTcp(uint16_t port, uint32_t timeout_ms) {
+    DBG1("cThread: stopListenTcp on port " << port);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() called but shell not synthesised with TCP support");
+
+    if (port & TCP_STOP_LISTEN_BIT)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() port must be below 32768");
+
+    tcp_ports.erase(port);
+
+    int rsp = tcpPortReq(port | TCP_STOP_LISTEN_BIT, timeout_ms);
+    if (rsp < 0)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() no answer from the TCP stack");
+    if (rsp == 0)
+        throw std::runtime_error("ERROR: cThread::stopListenTcp() port not listened on by this vFPGA");
+}
+
+bool cThread::pollTcpStat(CnfgLegRegs reg_leg, [[maybe_unused]] CnfgAvxRegs reg_avx, uint64_t busy, uint32_t timeout_ms, uint64_t &stat) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    do {
+#ifdef EN_AVX
+        if (fcnfg.en_avx) {
+            __m256i raw = avxRegs()[static_cast<uint32_t>(reg_avx)];
+            stat = static_cast<uint64_t>(_mm256_extract_epi64(raw, 0));
+        } else {
+#endif
+            stat = cnfg_reg[static_cast<uint32_t>(reg_leg)];
+#ifdef EN_AVX
+        }
+#endif
+        if (!(stat & busy)) return true;
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
+void cThread::writeTcpReg(CnfgLegRegs reg_leg, [[maybe_unused]] CnfgAvxRegs reg_avx, uint64_t val) {
+#ifdef EN_AVX
+    if (fcnfg.en_avx) {
+        avxRegs()[static_cast<uint32_t>(reg_avx)] = _mm256_set_epi64x(0, 0, 0, val);
+        return;
+    }
+#endif
+    cnfg_reg[static_cast<uint32_t>(reg_leg)] = val;
+}
+
+// A listen or open request is written only when no request is outstanding (busy clear), so the next answer is its own
+int cThread::tcpPortReq(uint16_t req, uint32_t timeout_ms) {
+    MgmtLock guard(fd);
+
+    uint64_t stat = 0;
+    if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_PORT_STAT_REG, CnfgAvxRegs::TCP_OPEN_PORT_STAT_REG, TCP_PORT_STAT_BUSY, timeout_ms, stat)) {
+        std::cerr << "ERROR: cThread: an earlier listen request is still outstanding after " << timeout_ms << " ms" << std::endl;
+        return -1;
+    }
+    writeTcpReg(CnfgLegRegs::TCP_OPEN_PORT_REG, CnfgAvxRegs::TCP_OPEN_PORT_REG, req);
+
+    if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_PORT_STAT_REG, CnfgAvxRegs::TCP_OPEN_PORT_STAT_REG, TCP_PORT_STAT_BUSY, timeout_ms, stat) || !(stat & 0x1)) {
+        std::cerr << "ERROR: cThread: no answer from the TCP stack to listen request 0x" << std::hex << req << std::dec
+                  << " within " << timeout_ms << " ms" << std::endl;
+        return -1;
+    }
+    return (stat >> 1) & 0x1;
+}
+
+int32_t cThread::openConnTcp(uint32_t ip_addr, uint16_t port, uint32_t timeout_ms) {
+    DBG1("cThread: openConnTcp to " << std::hex << ip_addr << ":" << std::dec << port);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::openConnTcp() called but shell not synthesised with TCP support");
+
+    MgmtLock guard(fd);
+
+    // An open of an earlier call that timed out may still be outstanding: wait for its answer and close its session
+    uint64_t stat = 0;
+    pollTcpStat(CnfgLegRegs::TCP_OPEN_CONN_STAT_REG, CnfgAvxRegs::TCP_OPEN_CONN_STAT_REG, TCP_CONN_STAT_BUSY, 0, stat);
+    if (stat & TCP_CONN_STAT_BUSY) {
+        if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_CONN_STAT_REG, CnfgAvxRegs::TCP_OPEN_CONN_STAT_REG, TCP_CONN_STAT_BUSY, timeout_ms, stat)) {
+            std::cerr << "ERROR: cThread::openConnTcp() an earlier open is still outstanding after " << timeout_ms << " ms" << std::endl;
+            return -1;
+        }
+        if ((stat >> 1) & 0x1)
+            closeTcpSession(static_cast<uint16_t>((stat >> TCP_CONN_STAT_SID_OFFS) & 0xFFFF));
+    }
+
+    // Register layout: [47:0] = {ip_port[15:0], ip_address[31:0]}
+    writeTcpReg(CnfgLegRegs::TCP_OPEN_CONN_REG, CnfgAvxRegs::TCP_OPEN_CONN_REG, (static_cast<uint64_t>(port) << 32) | ip_addr);
+
+    if (!pollTcpStat(CnfgLegRegs::TCP_OPEN_CONN_STAT_REG, CnfgAvxRegs::TCP_OPEN_CONN_STAT_REG, TCP_CONN_STAT_BUSY, timeout_ms, stat) || !(stat & 0x1)) {
+        std::cerr << "ERROR: cThread::openConnTcp() no answer from the TCP stack within " << timeout_ms << " ms" << std::endl;
+        return -1;
+    }
+
+    if (!((stat >> 1) & 0x1)) {
+        std::cerr << "ERROR: cThread::openConnTcp() connection refused or timed out in the TCP stack" << std::endl;
+        return -1;
+    }
+
+    uint16_t session_id = static_cast<uint16_t>((stat >> TCP_CONN_STAT_SID_OFFS) & 0xFFFF);
+    DBG1("cThread: openConnTcp got session_id=" << session_id);
+    tcp_sessions.insert(session_id);
+    return session_id;
+}
+
+void cThread::closeTcpSession(uint16_t session_id) {
+    uint64_t stat = 0;
+    if (!pollTcpStat(CnfgLegRegs::TCP_CLOSE_CONN_REG, CnfgAvxRegs::TCP_CLOSE_CONN_REG, TCP_CLOSE_BUSY, TCP_MGMT_TIMEOUT_MS, stat))
+        throw std::runtime_error("ERROR: cThread: the previous TCP close request was not accepted");
+    writeTcpReg(CnfgLegRegs::TCP_CLOSE_CONN_REG, CnfgAvxRegs::TCP_CLOSE_CONN_REG, session_id);
+}
+
+void cThread::closeConnTcp(uint16_t session_id) {
+    DBG1("cThread: closeConnTcp session_id=" << session_id);
+
+    if (!fcnfg.en_tcp)
+        throw std::runtime_error("ERROR: cThread::closeConnTcp() called but shell not synthesised with TCP support");
+
+    MgmtLock guard(fd);
+    closeTcpSession(session_id);
+    tcp_sessions.erase(session_id);
 }
 
 void cThread::lock() {

@@ -2,7 +2,7 @@
 # This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
 # 
 # MIT Licence
-# Copyright (c) 2025, Systems Group, ETH Zurich
+# Copyright (c) 2025-2026, Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -45,6 +45,14 @@ set(N_REGIONS 1)
 
 # Build with optimization, since timing closure with RDMA can be difficult
 set(BUILD_OPT 1)
+
+# Optional CMAC link settings (disabled by default, UltraScale+ only):
+# - If the CMAC link handshake is not stable (e.g., 100G DAC cables), raising the GT TX voltage swing
+#   to the standard ~0.9-1 Vppd could help, enable the flag below if needed.
+# set(DAC100G_TXDIFFCTL 1)
+# - RS-FEC: remember to use the same FEC settings on both sides of the cable
+#   (this build uses Clause 91 RS-FEC), i.e., enable RS-FEC on the switch/NIC on the other end as well
+# set(EN_RSFEC 1)
 
 # Confirm that the selected options are allowed
 validation_checks_hw()

@@ -1,5 +1,5 @@
 ###############################################################################
-# Copyright (c) 2025,  Systems Group, ETH Zurich
+# Copyright (c) 2025-2026,  Systems Group, ETH Zurich
 # All rights reserved.
 # 
 # This file is part of the Coyote device driver for Linux.
@@ -19,7 +19,7 @@
 # Licence can be found <https://www.gnu.org/licenses/>.
 ###############################################################################
 
-# Target platform: ultrascale_plus for u55c, u250, u280 or versal for v80
+# Target platform: ultrascale_plus for u55c, u250, u280 or versal for v80, vck5000
 TARGET_PLATFORM ?= ultrascale_plus
 
 # Target output name
@@ -31,7 +31,9 @@ coyote_driver-objs += src/coyote_setup.o
 coyote_driver-objs += src/coyote_sysfs.o 
 
 ifeq ($(TARGET_PLATFORM), versal)
-coyote_driver-objs += src/platform/pci_qdma.o
+coyote_driver-objs += src/platform/pci_qdma_core.o
+coyote_driver-objs += src/platform/pci_qdma_cpm4_ext.o
+coyote_driver-objs += src/platform/pci_qdma_cpm5_ext.o
 ccflags-y += -DPLATFORM_VERSAL
 else ifeq ($(TARGET_PLATFORM), ultrascale_plus)
 coyote_driver-objs += src/platform/pci_xdma.o

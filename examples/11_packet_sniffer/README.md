@@ -14,16 +14,17 @@ The dynamic layer contains a packet filter that is responsible for filtering the
 
 - To enable the filter logics in dynamic layer, user needs to set the CMake option `EN_SNIFFER` to `1` when building the design.
 - The vFPGA region that is allowed to see the filtered traffic is controlled by CMake option `SNIFFER_VFPGA_ID`. 
+- The sniffer requires RDMA, so `EN_RDMA` must also be set to `1`. Both options are already set in `hw/CMakeLists.txt`; the hardware is built as usual, with `make project && make bitgen` (see the top-level examples README).
 
-When the traffic sniffer starts, the vFPGA will pass the user-specified filter selection setting to the filter in dyanmic layer, and merge the filtered RX and TX packets into one single stream while preserving their original order. To avoid PCIe bus congestion, packets are temporarily written to onboard HBM (or DDR) memory buffer. Finally, after the sniffer stops, the onboard memory buffer will be synchronized to the host side for further processing.
+When the traffic sniffer starts, the vFPGA will pass the user-specified filter selection setting to the filter in dynamic layer, and merge the filtered RX and TX packets into one single stream while preserving their original order. To avoid PCIe bus congestion, packets are temporarily written to onboard HBM (or DDR) memory buffer. Finally, after the sniffer stops, the onboard memory buffer will be synchronized to the host side for further processing.
 
 ## Software
 
-SW side for examples_hw/packet_sniffer: it cooperates with the vFPGA and convert captured data into pcap file. While execution, it will show a simple prompt allowing user to start, inspect, and stop the packet sniffer.
+The software cooperates with the vFPGA and convert captured data into pcap file. While execution, it will show a simple prompt allowing user to start, inspect, and stop the packet sniffer.
 
 ### Parameters
 #### Main Parameters
-- `[--npages | -n] <uint32_t>` The number of huge pages used as packet sniffer buffer (defualt: 8).
+- `[--npages | -n] <uint32_t>` The number of huge pages used as packet sniffer buffer (default: 8).
 - `[--device | -d] <uint32_t>` The ID of device (default: 0).
 - `[--vfpga | -v] <uint32_t>` The ID of sniffer vFPGA (default: 0).
 - `[--raw-filename | -r] <string>` Filename of raw captured data (default capture.txt).
@@ -32,19 +33,19 @@ SW side for examples_hw/packet_sniffer: it cooperates with the vFPGA and convert
 
 #### Filter Configuration
 List of currently supported filter configuration.
-- `[--no-ipv4] <bool>` Ignore IPv4 (defalut: false).
-- `[--no-ipv6] <bool>` Ignore IPv6 (defalut: false).
-- `[--no-arp] <bool>` Ignore ARP (defalut: false).
-- `[--no-icmp-v4] <bool>` Ignore ICMP on IPv4 (defalut: false).
-- `[--no-icmp-v6] <bool>` Ignore ICMP on IPv6 (defalut: false).
-- `[--no-udp-v4] <bool>` Ignore UDP on IPv4 (defalut: false).
-- `[--no-udp-payload-v4] <bool>` Ignore UDP Payload on IPv4 (defalut: false).
-- `[--no-udp-v6] <bool>` Ignore UDP on IPv6 (defalut: false).
-- `[--no-udp-payload-v6] <bool>` Ignore UDP Payload on IPv6 (defalut: false).
-- `[--no-tcp-v4] <bool>` Ignore TCP on IPv4 (defalut: false).
-- `[--no-tcp-payload-v4] <bool>` Ignore TCP Payload on IPv4 (defalut: false).
-- `[--no-roce-v4] <bool>` Ignore RoCEv2 on IPv4 (defalut: false).
-- `[--no-roce-payload-v4] <bool>` Ignore RoCEv2 Payload on IPv4 (defalut: false).
+- `[--no-ipv4] <bool>` Ignore IPv4 (default: false).
+- `[--no-ipv6] <bool>` Ignore IPv6 (default: false).
+- `[--no-arp] <bool>` Ignore ARP (default: false).
+- `[--no-icmp-v4] <bool>` Ignore ICMP on IPv4 (default: false).
+- `[--no-icmp-v6] <bool>` Ignore ICMP on IPv6 (default: false).
+- `[--no-udp-v4] <bool>` Ignore UDP on IPv4 (default: false).
+- `[--no-udp-payload-v4] <bool>` Ignore UDP Payload on IPv4 (default: false).
+- `[--no-udp-v6] <bool>` Ignore UDP on IPv6 (default: false).
+- `[--no-udp-payload-v6] <bool>` Ignore UDP Payload on IPv6 (default: false).
+- `[--no-tcp-v4] <bool>` Ignore TCP on IPv4 (default: false).
+- `[--no-tcp-payload-v4] <bool>` Ignore TCP Payload on IPv4 (default: false).
+- `[--no-roce-v4] <bool>` Ignore RoCEv2 on IPv4 (default: false).
+- `[--no-roce-payload-v4] <bool>` Ignore RoCEv2 Payload on IPv4 (default: false).
         
 ## Demonstration
 

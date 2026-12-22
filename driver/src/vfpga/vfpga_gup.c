@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025,  Systems Group, ETH Zurich
+ * Copyright (c) 2025-2026,  Systems Group, ETH Zurich
  * All rights reserved.
  *
  * This file is part of the Coyote device driver for Linux.
@@ -22,9 +22,127 @@
 #include "vfpga_gup.h"
 
 /// A map of allocated user buffers, per vFPGA and Coyote thread
-struct hlist_head user_buff_map[MAX_N_REGIONS][N_CTID_MAX][1 << (USER_HASH_TABLE_ORDER)]; // main alloc
+struct hlist_head user_buff_map[MAX_FPGA_DEVICES][MAX_N_REGIONS][N_CTID_MAX][1 << (USER_HASH_TABLE_ORDER)]; // main alloc
 
-int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int32_t ctid, int32_t stream, pid_t hpid, int32_t mem_block) {
+/*
+ * Translates the memory block requested by the user (mem_block, -1 if none) into the memory block
+ * on the card (target_block, -1 if any block can be used; on DDR shells with several blocks, -1 if none is set yet).
+ * Returns 0 on success, -EINVAL if the requested memory block is out of range or the shell
+ * requires a memory block but none was requested.
+ */
+static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, int32_t *target_block) {
+    #ifdef PLATFORM_ULTRASCALE_PLUS
+    // On UltraScale+ devices, each memory channel can access the entire memory
+    // Therefore, mem_block is ignored, since the entire memory is treated as one
+    // partition with no fine-grained control over memory allocation
+    if (mem_block != -1) {
+        dbg_info("memory block specified, but UltraScale+ devices do not support block memory; ignoring...\n");
+    }
+    *target_block = -1;
+    #endif
+
+    #ifdef PLATFORM_VERSAL
+    // Each vFPGA can only use its own memory blocks
+    if (mem_block < -1 || mem_block >= device->bd_data->n_card_axi) {
+        pr_warn("invalid memory block %d, must be -1 or in [0, %d)\n", mem_block, device->bd_data->n_card_axi);
+        return -EINVAL;
+    }
+
+    // DDR: one block per memory controller; card stream t of the shell can only access block t % n_mem_blocks (cr_ddr.tcl)
+    if (device->bd_data->en_ddr) {
+        if (mem_block == -1 && device->bd_data->n_mem_blocks > 1 && device->bd_data->n_card_axi > 1) {
+            // The card streams of the vFPGA use different blocks; no block until one is specified (see alloc_user_card_pages)
+            *target_block = -1;
+        } else {
+            *target_block = (device->id * device->bd_data->n_card_axi + (mem_block == -1 ? 0 : mem_block)) % device->bd_data->n_mem_blocks;
+        }
+        return 0;
+    }
+
+    if (device->bd_data->en_block_mem) {
+        if (mem_block != -1) {
+            // User specified memory block; realign to current vFPGA (i.e. HBM_AXI_%d)
+            *target_block = device->id * device->bd_data->n_card_axi + mem_block;
+
+            // Find correct HBM pseudo-channel by applying spacing transformation from cr_hbm.tcl
+            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
+
+        } else {
+            // No memory block specified; throw error
+            dbg_info("no target block specified, but shell was synthesized with block HBM enabled\n");
+            return -EINVAL;
+        }
+    } else {
+        // Unified implementation, allows access to entire memory as well as fine-grained allocations
+        if (mem_block != -1) {
+            *target_block = device->id * device->bd_data->n_card_axi + mem_block;
+            *target_block = DIV_ROUND_CLOSEST(device->bd_data->n_mem_blocks * (*target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
+        } else {
+            *target_block = -1;
+        }
+    }
+    #endif
+
+    return 0;
+}
+
+/*
+ * Allocates the card memory of user pages, unless they already have it.
+ *
+ * By default, the card memory is allocated when the pages are mapped. For lazily allocated pages,
+ * it is only allocated once the pages are migrated to the card for the first time, i.e., on an
+ * explicit off-load or a page fault from the card stream. Therefore, mapping host memory lazily
+ * does not use up the card memory.
+ * Returns 0 on success, negative error code otherwise.
+ */
+static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *user_pg) {
+    int ret_val;
+    int32_t target_block;
+
+    if (user_pg->cpages)
+        return 0;
+
+    if (!device->bd_data->en_card_mem) {
+        pr_warn("cannot migrate user pages to the card when the shell is built without memory\n");
+        return -EINVAL;
+    }
+
+    ret_val = get_card_target_block(device, user_pg->mem_block, &target_block);
+    if (ret_val)
+        return ret_val;
+
+    // DDR shells with several blocks: card memory needs the block of the card stream, i.e., mem_block
+    if (device->bd_data->en_ddr && device->bd_data->n_mem_blocks > 1 && target_block == -1) {
+        pr_warn("no memory block specified, but the card streams of vFPGA %d use different DDR blocks\n", device->id);
+        return -EINVAL;
+    }
+
+    uint64_t *cpages = vmalloc(user_pg->n_pages * sizeof(uint64_t));
+    if (!cpages)
+        return -ENOMEM;
+
+    ret_val = alloc_card_memory(device, cpages, user_pg->n_pages, user_pg->huge, target_block);
+    if (ret_val) {
+        dbg_info("could not get all card pages, %d\n", ret_val);
+        vfree(cpages);
+        return ret_val;
+    }
+
+    user_pg->cpages = cpages;
+    return 0;
+}
+
+/* Releases the card memory of user pages, if they have any */
+static void free_user_card_pages(struct vfpga_dev *device, struct user_pages *user_pg) {
+    if (!user_pg->cpages)
+        return;
+
+    free_card_memory(device, user_pg->cpages, user_pg->n_pages, user_pg->huge);
+    vfree(user_pg->cpages);
+    user_pg->cpages = NULL;
+}
+
+int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int32_t ctid, int32_t stream, pid_t hpid, int32_t mem_block, bool lazy_card_alloc) {
     int ret_val = 0;
     struct user_pages *user_pg;
     struct bus_driver_data *bd_data = device->bd_data;
@@ -88,8 +206,24 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
                 tlb_map_gup(device, &pf_desc, user_pg, hpid);
             }
         } else if(stream == CARD_ACCESS) {
+            // DDR shells with several blocks: a card stream only reaches its own block (get_card_target_block), so the fault is dropped
+            if (mem_block != -1 && user_pg->mem_block != -1 && (mem_block - user_pg->mem_block) % device->bd_data->n_mem_blocks != 0) {
+                pr_warn("card stream %d cannot access a buffer in the DDR block of card stream %d, vFPGA %d\n", mem_block, user_pg->mem_block, device->id);
+                ret_val = -EINVAL;
+                goto out;
+            }
+
             if(user_pg->host == HOST_ACCESS) {
                 dbg_info("host access, map present, migration\n");
+                // A buffer without a memory block takes the one of the card stream that faulted (vfpga_pfault_handler)
+                if (!user_pg->cpages && user_pg->mem_block == -1)
+                    user_pg->mem_block = mem_block;
+                ret_val = alloc_user_card_pages(device, user_pg);
+                if (ret_val) {
+                    pr_err("card memory could not be allocated, vFPGA %d\n", device->id);
+                    goto out;
+                }
+
                 if (tlb_unmap_gup(device, user_pg, hpid)) {
                     ret_val = -ETIMEDOUT;
                     goto out;
@@ -107,7 +241,7 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
         }
     } else {
         dbg_info("map not present\n");
-        user_pg = tlb_get_user_pages(device, &pf_desc, hpid, curr_task, curr_mm, mem_block);
+        user_pg = tlb_get_user_pages(device, &pf_desc, hpid, curr_task, curr_mm, mem_block, lazy_card_alloc);
         if(!user_pg) {
             pr_err("user pages could not be obtained\n");
             ret_val = -ENOMEM;
@@ -124,6 +258,15 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
         if(stream) {  
            tlb_map_gup(device, &pf_desc, user_pg, hpid);           
         } else {
+           // Without card memory, the card access fails; release the pages again, since nothing maps them
+           int alloc_ret_val = alloc_user_card_pages(device, user_pg);
+           if (alloc_ret_val) {
+               pr_err("card memory could not be allocated, vFPGA %d\n", device->id);
+               tlb_put_user_pages(device, user_pg->vaddr << bd_data->stlb_meta->page_shift, user_pg->ctid, hpid, 0);
+               ret_val = alloc_ret_val;
+               goto out;
+           }
+
            user_pg->host = CARD_ACCESS;
            migrate_to_card(device, user_pg);
            tlb_map_gup(device, &pf_desc, user_pg, hpid);
@@ -141,7 +284,7 @@ struct user_pages* map_present(struct vfpga_dev *device, struct pf_aligned_desc 
     struct user_pages *tmp_entry;
 
     // Iterate through the hash table to find a matching user page
-    hash_for_each(user_buff_map[device->id][pf_desc->ctid], bkt, tmp_entry, entry) {
+    hash_for_each(user_buff_map[device->bd_data->dev_id][device->id][pf_desc->ctid], bkt, tmp_entry, entry) {
         if(pf_desc->vaddr >= tmp_entry->vaddr && pf_desc->vaddr < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Hit
             if(pf_desc->vaddr + pf_desc->n_pages > tmp_entry->vaddr + tmp_entry->n_pages)
@@ -241,37 +384,14 @@ int tlb_unmap_gup(struct vfpga_dev *device, struct user_pages *user_pg, pid_t hp
         }
     } else {
         // Unmap - regular and coalesced
-        int i = 0;
-        uint64_t paddr_tmp, paddr_curr;
-        while((i < n_pages)) {
-            // Coalesce, if possible
-            bool is_huge = false;
-            if (n_pages >= bd_data->n_pages_in_huge) {
-                if (i <= n_pages - bd_data->n_pages_in_huge) {
-                    if ((vaddr_tmp & bd_data->dif_order_page_mask) == 0) {
-                        paddr_tmp = (user_pg->host == HOST_ACCESS) ? user_pg->hpages[i] : user_pg->cpages[i];
-                        if ((paddr_tmp & ~bd_data->ltlb_meta->page_mask) == 0) {
-                            is_huge = true; 
-                            for (int j = i + 1; j < i + bd_data->n_pages_in_huge; j++) {
-                                paddr_curr = (user_pg->host == HOST_ACCESS) ? user_pg->hpages[j] : user_pg->cpages[j];
-                                if(paddr_curr != paddr_tmp + PAGE_SIZE) {
-                                    is_huge = false;
-                                    break;
-                                } else {
-                                    paddr_tmp = paddr_curr;
-                                }
-                            }
-                        }
-                    }
-                }
+        // tlb_map_gup coalesces based on the range it maps (e.g., a page fault), so the same page can be
+        // mapped as regular or as part of a huge page; remove both, the missing one is ignored by the TLB
+        for (int i = 0; i < n_pages; i++) {
+            if ((vaddr_tmp & bd_data->dif_order_page_mask) == 0 && i + bd_data->n_pages_in_huge <= n_pages) {
+                create_tlb_unmapping(device, bd_data->ltlb_meta, vaddr_tmp, hpid);
             }
-
-            // Unmap
-            create_tlb_unmapping(device, is_huge ? bd_data->ltlb_meta : bd_data->stlb_meta, vaddr_tmp, hpid);
-            
-            // Proceed to next page
-            vaddr_tmp += is_huge ? bd_data->n_pages_in_huge : 1;
-            i += is_huge ? bd_data->n_pages_in_huge : 1;
+            create_tlb_unmapping(device, bd_data->stlb_meta, vaddr_tmp, hpid);
+            vaddr_tmp++;
         }
     }
     
@@ -296,7 +416,7 @@ int tlb_unmap_gup(struct vfpga_dev *device, struct user_pages *user_pg, pid_t hp
     return 0;
 }
 
-struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligned_desc *pf_desc, pid_t hpid, struct task_struct *curr_task, struct mm_struct *curr_mm, int32_t mem_block) {
+struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligned_desc *pf_desc, pid_t hpid, struct task_struct *curr_task, struct mm_struct *curr_mm, int32_t mem_block, bool lazy_card_alloc) {
     int ret_val = 0;
     int pg_inc, pg_size;
     struct bus_driver_data *bd_data = device->bd_data;
@@ -308,6 +428,13 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
         return NULL;
     if (pf_desc->n_pages == 0)
         return NULL;
+
+    // Validate the memory block up front, so that lazily allocated buffers fail when they are mapped and not on the first card access
+    if (bd_data->en_card_mem) {
+        int32_t target_block;
+        if (get_card_target_block(device, mem_block, &target_block))
+            return NULL;
+    }
 
     // Allocate struct to hold the metadata, the actual pages and an array for the physical addresses
     struct user_pages *user_pg = kzalloc(sizeof(struct user_pages), GFP_KERNEL);
@@ -421,63 +548,24 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
         }
     }
 
-    // Allocate memory on the card if available
-    if(bd_data->en_mem) {
-        user_pg->cpages = vmalloc(pf_desc->n_pages * sizeof(uint64_t));
-        BUG_ON(!user_pg->cpages);
-
-        int32_t target_block;
-        #ifdef PLATFORM_ULTRASCALE_PLUS
-        // On UltraScale+ devices, each memory channel can access the entire memory
-        // Therefore, mem_block is ignored, since the entire memory is treated as one
-        // partition with no fine-grained control over memory allocation
-        if (mem_block != -1) {
-            dbg_info("memory block specified, but UltraScale+ devices do not support block memory; ignoring...\n");
-        }
-        target_block = -1;
-        #endif
-
-        #ifdef PLATFORM_VERSAL
-        if (device->bd_data->en_block_mem) {
-            if (mem_block != -1) {
-                // User specified memory block; realign to current vFPGA (i.e. HBM_AXI_%d)
-                target_block = device->id * device->bd_data->n_card_axi + mem_block;
-
-                // Find correct HBM pseudo-channel by applying spacing transformation from cr_hbm.tcl
-                target_block = DIV_ROUND_CLOSEST(N_MEM_BLOCKS * (target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
-
-            } else {
-                // No memory block specified; throw error
-                dbg_info("no target block specified, but shell was synthesized with block HBM enabled\n");
-                ret_val = -EINVAL;
-                goto fail_card_alloc;
-            }
-        } else {
-            // Unified implementation, allows access to entire memory as well as fine-grained allocations
-            if (mem_block != -1) {
-                target_block = device->id * device->bd_data->n_card_axi + mem_block;
-                target_block = DIV_ROUND_CLOSEST(N_MEM_BLOCKS * (target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
-            } else {
-                target_block = -1;
-            }
-        }
-        #endif
- 
-        ret_val = alloc_card_memory(device, user_pg->cpages, pf_desc->n_pages, pf_desc->hugepages, target_block);
-        if (ret_val) {
-            dbg_info("could not get all card pages, %d\n", ret_val);
-            goto fail_card_alloc;
-        }
-    }
-
-    // Populate metadata and store to hash table
+    // Populate metadata
     user_pg->vaddr = pf_desc->vaddr;
     user_pg->n_pages = pf_desc->n_pages;
     user_pg->huge = pf_desc->hugepages;
     user_pg->ctid = pf_desc->ctid;
     user_pg->host = HOST_ACCESS;
+    user_pg->cpages = NULL;
+    user_pg->mem_block = mem_block;
 
-    hash_add(user_buff_map[device->id][pf_desc->ctid], &user_pg->entry, pf_desc->vaddr);
+    // Allocate memory on the card if available. Lazily allocated card memory is allocated once the pages are migrated to the card
+    if (bd_data->en_card_mem && !lazy_card_alloc) {
+        ret_val = alloc_user_card_pages(device, user_pg);
+        if (ret_val)
+            goto fail_dma_map;
+    }
+
+    // Store to hash table
+    hash_add(user_buff_map[device->bd_data->dev_id][device->id][pf_desc->ctid], &user_pg->entry, pf_desc->vaddr);
 
     return user_pg;
 
@@ -521,31 +609,6 @@ fail_dma_map:
     kfree(user_pg);
 
     return NULL;
-
-fail_card_alloc:
-    // Unmap DMA
-    pg_inc = pf_desc->hugepages ? device->bd_data->n_pages_in_huge : 1;
-    pg_size = pf_desc->hugepages ? device->bd_data->ltlb_meta->page_size : PAGE_SIZE;
-    for (int i = 0; i < pf_desc->n_pages; i+=pg_inc) {
-        dma_unmap_single(&device->bd_data->pci_dev->dev, user_pg->hpages[i], pg_size, DMA_BIDIRECTIONAL);
-    }
-
-    // Unpin the pages
-    #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-        unpin_user_pages(user_pg->pages, pf_desc->n_pages);
-    #else
-        for(int i = 0; i < pf_desc->n_pages; i++) {
-            put_page(user_pg->pages[i]);
-        }
-    #endif
-
-    // Free the dynamically allocated memory
-    vfree(user_pg->pages);
-    vfree(user_pg->hpages);
-    vfree(user_pg->cpages);
-    kfree(user_pg);
-
-    return NULL;
 }
 
 int tlb_put_user_pages(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, pid_t hpid, int dirtied) {
@@ -557,7 +620,7 @@ int tlb_put_user_pages(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, p
 
     struct user_pages *tmp_entry;
     struct hlist_node *tmp_next;
-    hash_for_each_possible_safe(user_buff_map[device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
+    hash_for_each_possible_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
         if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Unmap from TLB
             if (tlb_unmap_gup(device, tmp_entry, hpid)) {
@@ -568,10 +631,7 @@ int tlb_put_user_pages(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, p
             }
 
             // Release card memory
-            if(bd_data->en_mem) {
-                free_card_memory(device, tmp_entry->cpages, tmp_entry->n_pages, tmp_entry->huge);
-                vfree(tmp_entry->cpages);
-            }     
+            free_user_card_pages(device, tmp_entry);
             
             // Release host pages
             if(tmp_entry->dma_attach) {
@@ -639,7 +699,7 @@ int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, 
     struct bus_driver_data *bd_data = device->bd_data;
     BUG_ON(!bd_data);
 
-    hash_for_each_safe(user_buff_map[device->id][ctid], bkt, tmp_next, tmp_entry, entry) {
+    hash_for_each_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_next, tmp_entry, entry) {
         // Unmap from TLB
         if (tlb_unmap_gup(device, tmp_entry, hpid)) {
             // The FPGA may still reach these pages: leak them, pinned and mapped, rather than release them
@@ -649,10 +709,7 @@ int tlb_put_user_pages_ctid(struct vfpga_dev *device, int32_t ctid, pid_t hpid, 
         }
         
         // Release card memory
-        if(bd_data->en_mem) {
-            free_card_memory(device, tmp_entry->cpages, tmp_entry->n_pages, tmp_entry->huge);
-            vfree(tmp_entry->cpages);
-        }
+        free_user_card_pages(device, tmp_entry);
 
         if(tmp_entry->dma_attach) {
             #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)  
@@ -741,38 +798,49 @@ void migrate_to_host(struct vfpga_dev *device, struct user_pages *user_pg) {
 }
 
 int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int32_t ctid) {
-    int ret_val = 1;
+    int ret_val = -EINVAL;
 
     BUG_ON(!device);
     struct bus_driver_data *bd_data = device->bd_data;
     BUG_ON(!bd_data);
 
+    if (!len)
+        return ret_val;
+
     // Metadata
     pid_t hpid = device->pid_array[ctid];
-    uint64_t vaddr_tmp = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+    uint64_t vaddr_first = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
     uint64_t vaddr_last = ((vaddr + len - 1) & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
 
+    // Buffers are hashed by their first page, so the whole map is searched for the buffers that overlap the range
+    int bkt;
     struct user_pages *tmp_entry;
-    while (vaddr_tmp <= vaddr_last) {
-        hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
-            if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
-                struct pf_aligned_desc pf_desc;
-                pf_desc.vaddr = tmp_entry->vaddr;
-                pf_desc.n_pages = tmp_entry->n_pages;
-                pf_desc.ctid = ctid;
-                pf_desc.hugepages = tmp_entry->huge;
+    hash_for_each(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_entry, entry) {
+        if(tmp_entry->vaddr <= vaddr_last && vaddr_first < tmp_entry->vaddr + tmp_entry->n_pages) {
+            struct pf_aligned_desc pf_desc;
+            pf_desc.vaddr = tmp_entry->vaddr;
+            pf_desc.n_pages = tmp_entry->n_pages;
+            pf_desc.ctid = ctid;
+            pf_desc.hugepages = tmp_entry->huge;
 
-                dbg_info("user triggered migration to card, vaddr %llx, ctid %d, last %llx\n", vaddr_tmp, ctid, vaddr_last);
+            // Only pages that currently reside on the host are off-loaded; copying a buffer
+            // that is already on the card would overwrite its card data with the stale host copy
+            if (tmp_entry->host == HOST_ACCESS) {
+                ret_val = alloc_user_card_pages(device, tmp_entry);
+                if (ret_val) {
+                    pr_warn("card memory could not be allocated for off-load, vaddr %llx, ctid %d\n", tmp_entry->vaddr, ctid);
+                    return ret_val;
+                }
+
+                dbg_info("user triggered migration to card, vaddr %llx, ctid %d, last %llx\n", tmp_entry->vaddr, ctid, vaddr_last);
                 if (tlb_unmap_gup(device, tmp_entry, hpid)) {
                     return -ETIMEDOUT;
                 }
                 tmp_entry->host = CARD_ACCESS;
                 migrate_to_card(device, tmp_entry);
                 tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
-                ret_val = 0;
-
-                vaddr_tmp += tmp_entry->n_pages;
             }
+            ret_val = 0;
         }
     }
 
@@ -781,39 +849,44 @@ int offload_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, i
 
 // TODO: BR - We could handle return values better in the future; same applies to off-load
 int sync_user_pages(struct vfpga_dev *device, uint64_t vaddr, uint32_t len, int32_t ctid) {
-    int ret_val = 1;
+    int ret_val = -EINVAL;
     
     BUG_ON(!device);
     struct bus_driver_data *bd_data = device->bd_data;
     BUG_ON(!bd_data);
 
+    if (!len)
+        return ret_val;
+
     // Metadata
     pid_t hpid = device->pid_array[ctid];
-    uint64_t vaddr_tmp = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
+    uint64_t vaddr_first = (vaddr & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
     uint64_t vaddr_last = ((vaddr + len - 1) & bd_data->stlb_meta->page_mask) >> bd_data->stlb_meta->page_shift;
 
-    // Iterate, until all the pages have been synced
+    // Buffers are hashed by their first page, so the whole map is searched for the buffers that overlap the range
+    int bkt;
     struct user_pages *tmp_entry;
-    while (vaddr_tmp <= vaddr_last) {
-        hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
-            if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
-                struct pf_aligned_desc pf_desc;
-                pf_desc.vaddr = tmp_entry->vaddr;
-                pf_desc.n_pages = tmp_entry->n_pages;
-                pf_desc.ctid = ctid;
-                pf_desc.hugepages = tmp_entry->huge;
-                
-                dbg_info("user triggered migration to host, vaddr %llx, ctid %d, last %llx\n", vaddr_tmp, ctid, vaddr_last);
+    hash_for_each(user_buff_map[device->bd_data->dev_id][device->id][ctid], bkt, tmp_entry, entry) {
+        if(tmp_entry->vaddr <= vaddr_last && vaddr_first < tmp_entry->vaddr + tmp_entry->n_pages) {
+            struct pf_aligned_desc pf_desc;
+            pf_desc.vaddr = tmp_entry->vaddr;
+            pf_desc.n_pages = tmp_entry->n_pages;
+            pf_desc.ctid = ctid;
+            pf_desc.hugepages = tmp_entry->huge;
+
+            // Only pages that currently reside on the card are synced. Pages that were migrated back
+            // to the host keep their (stale) card memory, and lazily allocated pages that were never
+            // off-loaded have no card memory at all
+            if (tmp_entry->host == CARD_ACCESS) {
+                dbg_info("user triggered migration to host, vaddr %llx, ctid %d, last %llx\n", tmp_entry->vaddr, ctid, vaddr_last);
                 if (tlb_unmap_gup(device, tmp_entry, hpid)) {
                     return -ETIMEDOUT;
                 }
                 tmp_entry->host = HOST_ACCESS;
                 migrate_to_host(device, tmp_entry);
                 tlb_map_gup(device, &pf_desc, tmp_entry, hpid);
-                ret_val = 0;
-
-                vaddr_tmp += tmp_entry->n_pages;
             }
+            ret_val = 0;
         }
     }
 
@@ -842,7 +915,7 @@ void p2p_move_notify(struct dma_buf_attachment *attach) {
     pid_t hpid = device->pid_array[ctid];
     struct user_pages *tmp_entry;
 
-    hash_for_each_possible(user_buff_map[device->id][ctid], tmp_entry, entry, vaddr_tmp) {
+    hash_for_each_possible(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, entry, vaddr_tmp) {
         if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Unmap any previous entry from TLB
             if (tlb_unmap_gup(device, tmp_entry, hpid)) {
@@ -865,7 +938,7 @@ void p2p_move_notify(struct dma_buf_attachment *attach) {
                 for (int i = 0; i < sg_dma_len(tmp_sgl) >> PAGE_SHIFT; i++) {
                     tmp_entry->hpages[cnt + i] = sg_dma_address(tmp_sgl) + i * PAGE_SIZE;
                 }
-                cnt = sg_dma_len(tmp_sgl) >> PAGE_SHIFT;
+                cnt += sg_dma_len(tmp_sgl) >> PAGE_SHIFT;
                 tmp_sgl = sg_next(tmp_sgl);
             }
 
@@ -965,62 +1038,24 @@ int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int
         tmp_sgl = sg_next(tmp_sgl);
     }
 
-    // Allocate card memory, if available
-    if(bd_data->en_mem) {
-        user_pg->cpages = vmalloc(n_pages * sizeof(uint64_t));
-        BUG_ON(!user_pg->cpages);
-
-        int32_t target_block;
-        #ifdef PLATFORM_ULTRASCALE_PLUS
-        // On UltraScale+ devices, each memory channel can access the entire memory
-        // Therefore, mem_block is ignored, since the entire memory is treated as one
-        // partition with no fine-grained control over memory allocation
-        if (mem_block != -1) {
-            dbg_info("memory block specified, but UltraScale+ devices do not support block memory; ignoring...\n");
-        }
-        target_block = -1;
-        #endif
-
-        #ifdef PLATFORM_VERSAL
-        if (device->bd_data->en_block_mem) {
-            if (mem_block != -1) {
-                // User specified memory block; realign to current vFPGA (i.e. HBM_AXI_%d)
-                target_block = device->id * device->bd_data->n_card_axi + mem_block;
-
-                // Find correct HBM pseudo-channel by applying spacing transformation from cr_hbm.tcl
-                target_block = DIV_ROUND_CLOSEST(N_MEM_BLOCKS * (target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
-
-            } else {
-                // No memory block specified; throw error
-                dbg_info("no target block specified, but shell was synthesized with block HBM enabled\n");
-                ret_val = -EINVAL;
-                goto err_card_unmap;
-            }
-        } else {
-            // Unified implementation, allows access to entire memory as well as fine-grained allocations
-            if (mem_block != -1) {
-                target_block = device->id * device->bd_data->n_card_axi + mem_block;
-                target_block = DIV_ROUND_CLOSEST(N_MEM_BLOCKS * (target_block + 1), device->bd_data->n_fpga_reg * device->bd_data->n_card_axi + 1) - 1;
-            } else {
-                target_block = -1;
-            }
-        }
-        #endif
-
-        ret_val = alloc_card_memory(device, user_pg->cpages, n_pages, false, target_block);
-        if (ret_val) {
-            dbg_info("could not get all card pages, %d\n", ret_val);
-            goto err_card_unmap;
-        }
-    }
-
-    // Add mapped entry to the user buff map
+    // Populate metadata
     user_pg->vaddr = vaddr_tmp;
     user_pg->n_pages = n_pages;
     user_pg->huge = false;
     user_pg->ctid = ctid;
     user_pg->host = HOST_ACCESS;
-    hash_add(user_buff_map[device->id][ctid], &user_pg->entry, user_pg->vaddr);
+    user_pg->cpages = NULL;
+    user_pg->mem_block = mem_block;
+
+    // Allocate card memory, if available; GPU buffers always allocate their card memory eagerly
+    if(bd_data->en_card_mem) {
+        ret_val = alloc_user_card_pages(device, user_pg);
+        if (ret_val)
+            goto err_card_unmap;
+    }
+
+    // Add mapped entry to the user buff map
+    hash_add(user_buff_map[device->bd_data->dev_id][device->id][ctid], &user_pg->entry, user_pg->vaddr);
 
     // Map to TLB
     struct pf_aligned_desc pf_desc;
@@ -1035,7 +1070,6 @@ int p2p_attach_dma_buf(struct vfpga_dev *device, int buf_fd, uint64_t vaddr, int
 
 err_card_unmap:
     vfree(user_pg->hpages);
-    vfree(user_pg->cpages);
 err_sglist:
     dma_resv_lock(buf->resv, NULL);
     dma_buf_unmap_attachment(user_pg->dma_attach, user_pg->sgt, DMA_BIDIRECTIONAL);
@@ -1062,7 +1096,7 @@ int p2p_detach_dma_buf(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, i
 
     struct user_pages *tmp_entry;
     struct hlist_node *tmp_next;
-    hash_for_each_possible_safe(user_buff_map[device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
+    hash_for_each_possible_safe(user_buff_map[device->bd_data->dev_id][device->id][ctid], tmp_entry, tmp_next, entry, vaddr_tmp) {
         if(vaddr_tmp >= tmp_entry->vaddr && vaddr_tmp < tmp_entry->vaddr + tmp_entry->n_pages) {
             // Unmap from TLB
             if (tlb_unmap_gup(device, tmp_entry, hpid)) {
@@ -1073,10 +1107,7 @@ int p2p_detach_dma_buf(struct vfpga_dev *device, uint64_t vaddr, int32_t ctid, i
             }
         
             // Release card memory
-            if(bd_data->en_mem) {
-                free_card_memory(device, tmp_entry->cpages, tmp_entry->n_pages, tmp_entry->huge);
-                vfree(tmp_entry->cpages);
-            }
+            free_user_card_pages(device, tmp_entry);
             
             // Unmap buffer from vFPGA bus address space
             dma_resv_lock(tmp_entry->buf->resv, NULL);

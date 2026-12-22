@@ -2,7 +2,7 @@
  * This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
  *
  * MIT Licence
- * Copyright (c) 2021-2025, Systems Group, ETH Zurich
+ * Copyright (c) 2021-2026, Systems Group, ETH Zurich
  * All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -29,9 +29,10 @@
 import lynxTypes::*;
 
 /**
- * @brief   Network command parser
+ * @brief   TCP write parser
  *
- * Multiplexing of the network commands
+ * Splits a request into chunks of at most PMTU_TCP bytes; only the final chunk keeps last.
+ * A len = 0 request passes as one empty chunk (rejected in the shell).
  */
 module req_tcp_parser_wr #(
     parameter integer       ID_REG = 0,
@@ -66,6 +67,11 @@ metaIntf #(.STYPE(req_t)) req_parsed (.*);
 always_ff @(posedge aclk) begin: PROC_REG
     if (aresetn == 1'b0) begin
         state_C <= ST_IDLE;
+
+        req_C <= 'X;
+
+        plast_C <= 'X;
+        plen_C <= 'X;
     end
     else begin
         state_C <= state_N;
@@ -113,10 +119,13 @@ always_comb begin: DP
     // Data
     req_parsed.data = 0;
 
+    req_parsed.data.opcode = req_C.opcode;
+    req_parsed.data.strm = req_C.strm;
+    req_parsed.data.sid = req_C.sid;
     req_parsed.data.pid = req_C.pid;
     req_parsed.data.vfid = req_C.vfid;
     req_parsed.data.dest = req_C.dest;
-    req_parsed.data.last = 1'b0;
+    req_parsed.data.last = plast_C;
     req_parsed.data.len = plen_C;
     req_parsed.data.actv = 1'b1;
     req_parsed.data.host = req_C.host;
@@ -133,10 +142,10 @@ always_comb begin: DP
 
         // Writes
         ST_PARSE_WRITE: begin
-            if(req_C.len > PMTU_BYTES) begin
-                req_N.len = req_C.len - PMTU_BYTES;
+            if(req_C.len > PMTU_TCP) begin
+                req_N.len = req_C.len - PMTU_TCP;
 
-                plen_N = PMTU_BYTES;  
+                plen_N = PMTU_TCP;  
                 plast_N = 1'b0;            
             end
             else begin
