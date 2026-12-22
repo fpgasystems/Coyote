@@ -384,9 +384,9 @@ int run_integration_test(const std::string& vrp_path, int two_opt_k);
 int run_all_integration_tests() {
     int errors = 0;
     const std::vector<std::string> instance_files = {
-        "P-n16-k8.vrp",
-        "P-n40-k5.vrp",
-        "X-n1001-k43.vrp"
+        "rand-n16.vrp",
+        "rand-n40.vrp",
+        "rand-n1001.vrp"
     };
 
     std::cout << "\n--- Integration Tests WITHOUT 2-Opt (two_opt_k = 0) ---" << std::endl;

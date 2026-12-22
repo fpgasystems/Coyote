@@ -27,7 +27,7 @@
 /**
  * Standalone encode/decode roundtrip test for the CVRP population codec.
  *
- * Reads the 16-node P-n16-k8 problem instance, generates a small population
+ * Reads the 40-node rand-n40 problem instance, generates a small population
  * of two individuals, encodes the population into the 512-bit beat layout,
  * prints the bytes with field-boundary markers, decodes the buffer again
  * and checks that the decoded individuals match the originals.
@@ -212,15 +212,15 @@ static std::string find_vrp_file(const std::string &arg_path) {
         if (test_f.good()) return arg_path;
     }
     const std::vector<std::string> candidates = {
-        "problem_instances/P-n40-k5.vrp",
-        "../problem_instances/P-n40-k5.vrp",
-        "../../problem_instances/P-n40-k5.vrp"
+        "problem_instances/rand-n40.vrp",
+        "../problem_instances/rand-n40.vrp",
+        "../../problem_instances/rand-n40.vrp"
     };
     for (const auto &c : candidates) {
         std::ifstream f(c);
         if (f.good()) return c;
     }
-    return arg_path.empty() ? "problem_instances/P-n40-k5.vrp" : arg_path;
+    return arg_path.empty() ? "problem_instances/rand-n40.vrp" : arg_path;
 }
 
 int main(int argc, char *argv[]) {

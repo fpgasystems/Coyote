@@ -35,7 +35,7 @@ The operational flow consists of:
 ### Command line parameters
 - `[--help | -h]`: Print help message
 - `[--smoke_test | -t]`: Run a single-generation smoke test on all vFPGAs and exit
-- `[--vrp_file | -f] <string>`: Path to CVRP problem instance file (default: `../../problem_instances/P-n40-k5.vrp`)
+- `[--vrp_file | -f] <string>`: Path to CVRP problem instance file (default: `../../problem_instances/rand-n40.vrp`)
 - `[--pop_mult | -p] <uint>`: Population size multiplier (`population = dimension * multiplier`, default: `20`)
 - `[--generations | -g] <uint>`: Number of generations (default: `100`)
 - `[--elitism | -e] <double>`: Elitism percentage to retain across generations (default: `5.0`)
@@ -45,3 +45,9 @@ The operational flow consists of:
 - `[--crossover | -c] <int>`: Crossover probability percentage (default: `100`)
 - `[--mutation | -m] <int>`: Mutation probability percentage (default: `10`)
 - `[--output | -o] <string>`: Path to output JSON file (default: none)
+
+### Problem instances
+`problem_instances/` contains three synthetic instances (16, 40 and 1001 nodes) with random coordinates and demands, in the TSPLIB format used by [CVRPLIB](https://galgos.inf.puc-rio.br/cvrplib/). Benchmark instances with known optimal solutions can be downloaded from CVRPLIB and passed with `-f`.
+
+### HLS testbench
+The C testbench of the HLS kernel (`hw/src/hls/processing_node/tb/`) is not part of the Coyote build. To run it in Vitis HLS C simulation, add `processing_node.cpp` as the design source and, with `add_files -tb`, the `tb/` sources, `sw/src/{ga_streaming,problem_parser,cvrp_types,encoding_validator,ga_engine,ga_operators,genome_hash}.cpp` and the `.vrp` files from `problem_instances/`, with `-I` pointing to `sw/src/`. Vitis HLS copies the `.vrp` files into the simulation directory, where the testbench opens them by name.

@@ -44,7 +44,7 @@ int main(int argc, char *argv[]) {
         boost::program_options::options_description runtime_options("Coyote CVRP GA Options");
         runtime_options.add_options()
             (",h", "Produce help message")
-            (",f", boost::program_options::value<std::string>(&config.vrp_file)->default_value("../../problem_instances/P-n40-k5.vrp"), "Path to the CVRP instance file")
+            (",f", boost::program_options::value<std::string>(&config.vrp_file)->default_value("../../problem_instances/rand-n40.vrp"), "Path to the CVRP instance file")
             (",p", boost::program_options::value<std::size_t>(&config.population_size_multiplier)->default_value(20), "Population size multiplier (population_size = dimension * multiplier)")
             (",g", boost::program_options::value<std::size_t>(&config.ga_params.n_generations)->default_value(100), "Number of generations")
             (",e", boost::program_options::value<double>(&config.ga_params.n_best_keep)->default_value(5.0), "Elitism percentage (% of best individuals to keep across generations)")
