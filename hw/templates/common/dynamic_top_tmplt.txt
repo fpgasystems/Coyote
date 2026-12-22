@@ -63,6 +63,12 @@ module design_dynamic_top #(
     AXI4S.m                                     m_axis_card,
         
 {% endif %}
+{% if cnfg.en_aie %}
+    // AXI4S AI Engine
+    AXI4S.s                                     s_axis_aie [N_AIE_CHAN],
+    AXI4S.m                                     m_axis_aie [N_AIE_CHAN],
+
+{% endif %}
 {% if cnfg.en_net %}
     // ARP
     metaIntf.m                                  m_arp_lookup_request,
@@ -495,6 +501,67 @@ module design_dynamic_top #(
     axis_decoupler #(.N_ID(N_REGIONS*N_CARD_AXI)) inst_card_dcpl_out (.decouple(decouple_uclk), .s_axis(axis_card_out_ul), .m_axis(axis_card_out_s5));
 		
 {% endif %}	
+{% if cnfg.en_aie %}
+    // ================-----------------------------------------------------------------
+    // AI ENGINE
+    // ================-----------------------------------------------------------------
+
+    // Slice: the PLIOs are at the top edge of the device
+    // ----------------------------------------------------------------------
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_in_s0 [N_AIE_CHAN] ();
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_out_s0 [N_AIE_CHAN] ();
+
+    for(genvar i = 0; i < N_AIE_CHAN; i++) begin
+        axis_reg_array #(.DATA_BITS(AXI_AIE_BITS), .N_STAGES(N_REG_DYN_AIE)) inst_aie_reg_arr_in  (.aclk(aclk), .aresetn(aresetn), .s_axis(s_axis_aie[i]),     .m_axis(axis_aie_in_s0[i]));
+        axis_reg_array #(.DATA_BITS(AXI_AIE_BITS), .N_STAGES(N_REG_DYN_AIE)) inst_aie_reg_arr_out (.aclk(aclk), .aresetn(aresetn), .s_axis(axis_aie_out_s0[i]), .m_axis(m_axis_aie[i]));
+    end
+
+    // Clock crossing (if enabled)
+    // ----------------------------------------------------------------------
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_in_s1 [N_AIE_CHAN] ();
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_out_s1 [N_AIE_CHAN] ();
+
+{% if cnfg.en_uclk %}
+    for(genvar i = 0; i < N_AIE_CHAN; i++) begin
+        axis_clock_converter_aie inst_aie_ccross_in (
+            .s_axis_aclk(aclk), .s_axis_aresetn(aresetn), .m_axis_aclk(uclk), .m_axis_aresetn(uresetn),
+            .s_axis_tvalid(axis_aie_in_s0[i].tvalid), .s_axis_tready(axis_aie_in_s0[i].tready), .s_axis_tdata(axis_aie_in_s0[i].tdata),
+            .s_axis_tkeep(axis_aie_in_s0[i].tkeep), .s_axis_tlast(axis_aie_in_s0[i].tlast),
+            .m_axis_tvalid(axis_aie_in_s1[i].tvalid), .m_axis_tready(axis_aie_in_s1[i].tready), .m_axis_tdata(axis_aie_in_s1[i].tdata),
+            .m_axis_tkeep(axis_aie_in_s1[i].tkeep), .m_axis_tlast(axis_aie_in_s1[i].tlast)
+        );
+        axis_clock_converter_aie inst_aie_ccross_out (
+            .s_axis_aclk(uclk), .s_axis_aresetn(uresetn), .m_axis_aclk(aclk), .m_axis_aresetn(aresetn),
+            .s_axis_tvalid(axis_aie_out_s1[i].tvalid), .s_axis_tready(axis_aie_out_s1[i].tready), .s_axis_tdata(axis_aie_out_s1[i].tdata),
+            .s_axis_tkeep(axis_aie_out_s1[i].tkeep), .s_axis_tlast(axis_aie_out_s1[i].tlast),
+            .m_axis_tvalid(axis_aie_out_s0[i].tvalid), .m_axis_tready(axis_aie_out_s0[i].tready), .m_axis_tdata(axis_aie_out_s0[i].tdata),
+            .m_axis_tkeep(axis_aie_out_s0[i].tkeep), .m_axis_tlast(axis_aie_out_s0[i].tlast)
+        );
+    end
+
+{% else %}
+    for(genvar i = 0; i < N_AIE_CHAN; i++) begin
+        `AXIS_ASSIGN(axis_aie_in_s0[i],  axis_aie_in_s1[i])
+        `AXIS_ASSIGN(axis_aie_out_s1[i], axis_aie_out_s0[i])
+    end
+
+{% endif %}
+    // Decoupling, by the vFPGA owning the stream
+    // ----------------------------------------------------------------------
+    logic [N_AIE_CHAN-1:0] decouple_aie;
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_in_ul [N_AIE_CHAN] ();
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_out_ul [N_AIE_CHAN] ();
+
+    for(genvar i = 0; i < N_REGIONS; i++) begin
+        for(genvar j = 0; j < N_AIE_AXI; j++) begin
+            assign decouple_aie[i*N_AIE_AXI+j] = decouple_uclk[i];
+        end
+    end
+
+    axis_decoupler #(.DATA_BITS(AXI_AIE_BITS), .N_ID(N_AIE_CHAN)) inst_aie_dcpl_in  (.decouple(decouple_aie), .s_axis(axis_aie_in_s1),  .m_axis(axis_aie_in_ul));
+    axis_decoupler #(.DATA_BITS(AXI_AIE_BITS), .N_ID(N_AIE_CHAN)) inst_aie_dcpl_out (.decouple(decouple_aie), .s_axis(axis_aie_out_ul), .m_axis(axis_aie_out_s1));
+
+{% endif %}
 {% if cnfg.en_net %}
     // ================-----------------------------------------------------------------
     // ARP
@@ -1299,6 +1366,21 @@ module design_dynamic_top #(
         .axis_card_{{j}}_src_tlast      (axis_card_out_ul[{{i}}*N_CARD_AXI+{{j}}].tlast),
         .axis_card_{{j}}_src_tready     (axis_card_out_ul[{{i}}*N_CARD_AXI+{{j}}].tready),
         .axis_card_{{j}}_src_tvalid     (axis_card_out_ul[{{i}}*N_CARD_AXI+{{j}}].tvalid),
+    {% endfor %}
+{% endif %}
+{% if cnfg.en_aie %}
+        // AI ENGINE STREAMS
+    {% for j in range(0, cnfg.n_aie_axi) %}
+        .axis_aie_{{j}}_sink_tdata      (axis_aie_in_ul[{{i}}*N_AIE_AXI+{{j}}].tdata),
+        .axis_aie_{{j}}_sink_tkeep      (axis_aie_in_ul[{{i}}*N_AIE_AXI+{{j}}].tkeep),
+        .axis_aie_{{j}}_sink_tlast      (axis_aie_in_ul[{{i}}*N_AIE_AXI+{{j}}].tlast),
+        .axis_aie_{{j}}_sink_tready     (axis_aie_in_ul[{{i}}*N_AIE_AXI+{{j}}].tready),
+        .axis_aie_{{j}}_sink_tvalid     (axis_aie_in_ul[{{i}}*N_AIE_AXI+{{j}}].tvalid),
+        .axis_aie_{{j}}_src_tdata       (axis_aie_out_ul[{{i}}*N_AIE_AXI+{{j}}].tdata),
+        .axis_aie_{{j}}_src_tkeep       (axis_aie_out_ul[{{i}}*N_AIE_AXI+{{j}}].tkeep),
+        .axis_aie_{{j}}_src_tlast       (axis_aie_out_ul[{{i}}*N_AIE_AXI+{{j}}].tlast),
+        .axis_aie_{{j}}_src_tready      (axis_aie_out_ul[{{i}}*N_AIE_AXI+{{j}}].tready),
+        .axis_aie_{{j}}_src_tvalid      (axis_aie_out_ul[{{i}}*N_AIE_AXI+{{j}}].tvalid),
     {% endfor %}
 {% endif %}
 {% if cnfg.en_rdma %}

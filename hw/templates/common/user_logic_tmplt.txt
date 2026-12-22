@@ -66,6 +66,12 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
     AXI4SR.m                    axis_card_send [N_CARD_AXI],
 
 {% endif %}
+{% if cnfg.en_aie %}
+    // AI ENGINE DATA STREAMS
+    AXI4S.s                     axis_aie_recv [N_AIE_AXI],
+    AXI4S.m                     axis_aie_send [N_AIE_AXI],
+
+{% endif %}
 {% if cnfg.en_rdma %}
     // RDMA DATA STREAMS REQUESTER
     AXI4SR.s                    axis_rreq_recv [N_RDMA_AXI],
@@ -117,6 +123,12 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
 {% for i in range(0, cnfg.n_card_axi) %}
 //always_comb axis_card_recv[{{i}}].tie_off_s();
 //always_comb axis_card_send[{{i}}].tie_off_m();
+{% endfor %}
+{% endif %}
+{% if cnfg.en_aie %}
+{% for i in range(0, cnfg.n_aie_axi) %}
+//always_comb axis_aie_recv[{{i}}].tie_off_s();
+//always_comb axis_aie_send[{{i}}].tie_off_m();
 {% endfor %}
 {% endif %}
 {% if cnfg.en_rdma %}
