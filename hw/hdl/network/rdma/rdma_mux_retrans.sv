@@ -29,9 +29,14 @@
 import lynxTypes::*;
 
 /**
- * @brief   RDMA retrans multiplexer
- * Used for split-up of the interfaces: 1 Interface towards the HLS stack, 2 interfaces exposed to the roce_stack 
+ * @brief   RDMA retransmission multiplexer
  *
+ * Provides the HLS stack with the payload of its read requests, in order:
+ *  - WRITE/SEND: from the user; a copy is kept in the retransmission buffer
+ *  - READ response: from the user, requested through m_req_user
+ *  - Retransmission: from the retransmission buffer
+ *
+ * The buffer (URAM) has one slot of PMTU_RDMA bytes per offs, assigned by rdma_flow.
  */
 module rdma_mux_retrans (
     input  logic            aclk,
@@ -41,138 +46,52 @@ module rdma_mux_retrans (
     metaIntf.m              m_req_user, // Outgoing read requests to the roce_stack
     AXI4S.s                 s_axis_user_req, // Incoming data (rd_req) from the roce_stack
     AXI4S.s                 s_axis_user_rsp, // Incoming data (rd_rsp) from the roce_stack 
-    AXI4S.m                 m_axis_net, // Outgoing data to the HLS-stack 
-
-    metaIntf.m              m_req_ddr_rd, // Outgoing read commands to the roce_stack
-    metaIntf.m              m_req_ddr_wr, // Outgoing write commands to the roce_stack
-    metaIntf.s              s_ddr_wr_sts, // Incoming write status (one per completed write command)
-    AXI4S.s                 s_axis_ddr, // Incoming data (mem_rd) from the roce_stack 
-    AXI4S.m                 m_axis_ddr // Outgoing data (mem_wr) to the roce_stack 
-
-    // Write data from the HLS-stack to the roce_stack are directly forwarded, as well as WRITE-requests / commands 
+    AXI4S.m                 m_axis_net // Outgoing data to the HLS-stack 
 );
 
-// Parameter for the number of outstanding bits, with a bit-counter 
-localparam integer RDMA_N_OST = RDMA_N_WR_OUTSTANDING;
-localparam integer RDMA_OST_BITS = $clog2(RDMA_N_OST);
+localparam integer BEATS_BITS = $clog2(PMTU_RDMA) - BEAT_LOG_BITS;
+localparam integer BUFF_LAT = 4;
+localparam integer NET_QUE_THRS = (N_OUTSTANDING * PMTU_RDMA / (AXI_NET_BITS/8)) / 2; // Half of axis_data_fifo_512_rdma
 
-// sink and source signals for requests and commands 
+// --------------------------------------------------------------------------------
+// Mux command
+// --------------------------------------------------------------------------------
+
 logic seq_snk_valid;
 logic seq_snk_ready;
 logic seq_src_valid;
 logic seq_src_ready;
 
-// Signals for 
-logic [LEN_BITS-1:0] len_snk;
 logic [LEN_BITS-1:0] len_next;
-logic actv_snk;
-logic actv_next;
-logic rd_snk;
-logic rd_next;
+logic [OFFS_BITS-1:0] offs_next;
+logic actv_snk, actv_next;
+logic rd_snk, rd_next;
 
-// Write commands that the memory has not completed yet
-logic [15:0] wr_pending;
-logic wr_idle;
-
-// Signals to connect to the queues that lead to the control signals toward the top-level module 
 metaIntf #(.STYPE(req_t)) req_user (.*);
-metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) req_ddr_rd (.*);
-metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) req_ddr_wr (.*);
 
-// --------------------------------------------------------------------------------
-// I/O !!! interface 
-// --------------------------------------------------------------------------------
-
-// Queues for all control interfaces to / from the top-level-design 
 meta_queue #(.DATA_BITS($bits(req_t))) inst_meta_user_q (.aclk(aclk), .aresetn(aresetn), .s_meta(req_user), .m_meta(m_req_user));
-meta_queue #(.DATA_BITS(MEM_CMD_BITS)) inst_meta_ddr_rd_q (.aclk(aclk), .aresetn(aresetn), .s_meta(req_ddr_rd), .m_meta(m_req_ddr_rd));
-meta_queue #(.DATA_BITS(MEM_CMD_BITS)) inst_meta_ddr_wr_q (.aclk(aclk), .aresetn(aresetn), .s_meta(req_ddr_wr), .m_meta(m_req_ddr_wr));
 
-// Get the sink-values from incoming mem-read-command from the HLS-networking stack
-assign len_snk = s_req_net.data.len[LEN_BITS-1:0];
+// actv is 0 for retransmissions
 assign actv_snk = s_req_net.data.actv;
-assign rd_snk = is_opcode_rd_resp(s_req_net.data.opcode);
+assign rd_snk = actv_snk & is_opcode_rd_resp(s_req_net.data.opcode);
 
-// --------------------------------------------------------------------------------
-// Mux command
-// --------------------------------------------------------------------------------
-always_comb begin
-    if(actv_snk) begin
-        // User - action initiated by the active signals set in the s_req_net port, which is connected to the HLS-networking-stack
-        if(rd_snk) begin
-            // Case: READ RESPONSE 
-            seq_snk_valid = seq_snk_ready & req_user.ready & s_req_net.valid;
-            req_user.valid = seq_snk_valid;
-            req_ddr_rd.valid = 1'b0;
-            req_ddr_wr.valid = 1'b0;
+assign s_req_net.ready = seq_snk_ready & (req_user.ready | ~rd_snk);
+assign seq_snk_valid = s_req_net.valid & s_req_net.ready;
+assign req_user.valid = seq_snk_valid & rd_snk;
+assign req_user.data = s_req_net.data;
 
-            s_req_net.ready = seq_snk_ready & req_user.ready;
-        end
-        else begin
-            // case: WRITE (probably? But why do you need to request data for this? Shouldn't it be automatically delivered to the stack?)
-            seq_snk_valid = seq_snk_ready & req_ddr_wr.ready & s_req_net.valid;
-            req_user.valid = 1'b0;
-            req_ddr_rd.valid = 1'b0;
-            req_ddr_wr.valid = seq_snk_valid;
-
-            s_req_net.ready = seq_snk_ready & req_ddr_wr.ready;
-        end
-    end
-    else begin
-        // Retrans - no active signal set in the s_req_net port, indicates a required retransmission
-        // The slot is only read once all earlier payloads have been written to the memory
-        seq_snk_valid = seq_snk_ready & req_ddr_rd.ready & s_req_net.valid & wr_idle;
-        req_user.valid = 1'b0;
-        req_ddr_rd.valid = seq_snk_valid;
-        req_ddr_wr.valid = 1'b0;
-
-        s_req_net.ready = seq_snk_ready & req_ddr_rd.ready & wr_idle;
-    end
-end
-
-// One slot of PMTU_RDMA bytes per (vfid, pid, offs), packed from 2^RDMA_MEM_SHIFT upwards
-logic [63:0] slot_addr;
-assign slot_addr = (64'd1 << RDMA_MEM_SHIFT) |
-                   ({s_req_net.data.vfid, s_req_net.data.pid, s_req_net.data.offs[RDMA_OST_BITS-1:0]} << $clog2(PMTU_RDMA));
-
-assign s_ddr_wr_sts.ready = 1'b1;
-assign wr_idle = (wr_pending == 0);
-
-always_ff @(posedge aclk) begin
-    if(aresetn == 1'b0) begin
-        wr_pending <= 0;
-    end
-    else begin
-        wr_pending <= wr_pending + (req_ddr_wr.valid & req_ddr_wr.ready) - s_ddr_wr_sts.valid;
-    end
-end
-
-// Construct the required control-signals towards the top-level-module from the s_req_net-port that is fed by the HLS-stack
-always_comb begin
-    req_ddr_rd.data = 0;
-    req_ddr_rd.data[0+:64] = slot_addr;
-    req_ddr_rd.data[64+:32] = s_req_net.data.len;
-
-    req_ddr_wr.data = 0;
-    req_ddr_wr.data[0+:64] = slot_addr;
-    req_ddr_wr.data[64+:32] = s_req_net.data.len;
-
-    req_user.data = s_req_net.data;
-end
-
-// Queue for requests with sink and source 
 queue_stream #(
-    .QTYPE(logic [1+1+LEN_BITS-1:0]),
+    .QTYPE(logic [1+1+OFFS_BITS+LEN_BITS-1:0]),
     .QDEPTH(N_OUTSTANDING)
 ) inst_seq_que_snk (
     .aclk(aclk),
     .aresetn(aresetn),
     .val_snk(seq_snk_valid),
     .rdy_snk(seq_snk_ready),
-    .data_snk({rd_snk, actv_snk, len_snk}),
+    .data_snk({rd_snk, actv_snk, s_req_net.data.offs, s_req_net.data.len}),
     .val_src(seq_src_valid),
     .rdy_src(seq_src_ready),
-    .data_src({rd_next, actv_next, len_next})
+    .data_src({rd_next, actv_next, offs_next, len_next})
 );
 
 // --------------------------------------------------------------------------------
@@ -185,16 +104,25 @@ logic [0:0] state_C, state_N;
 
 logic rd_C, rd_N;
 logic actv_C, actv_N;
-logic [LEN_BITS-BEAT_LOG_BITS:0] cnt_C, cnt_N, cnt_ddr_wr;
+logic [OFFS_BITS-1:0] offs_C, offs_N;
+logic [LEN_BITS-BEAT_LOG_BITS:0] cnt_C, cnt_N;
 
+logic beat_req, beat_rsp, beat_buff;
+logic beat_done;
 logic tr_done; 
+logic user_ready;
+
+// Retransmission buffer
+(* ram_style = "ultra" *) logic [AXI_NET_BITS/8+AXI_NET_BITS-1:0] buff [2**(OFFS_BITS+BEATS_BITS)];
+logic buff_we;
+logic [OFFS_BITS+BEATS_BITS-1:0] buff_addr;
+logic [AXI_NET_BITS/8+AXI_NET_BITS-1:0] buff_in;
+logic [BUFF_LAT-1:1][AXI_NET_BITS/8+AXI_NET_BITS-1:0] buff_out;
+logic [BUFF_LAT-1:0] buff_valid, buff_last;
+
+logic [$clog2(NET_QUE_THRS)+2:0] net_que_cnt; // Beats in the output queue or on their way to it
 
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_net (.*);
-AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_ddr_wr (.*);
-
-// --------------------------------------------------------------------------------
-// I/O !!! interface 
-// --------------------------------------------------------------------------------
 
 // Queue for data towards the HLS-stack 
 axis_data_fifo_512_rdma inst_data_que_net (
@@ -212,23 +140,7 @@ axis_data_fifo_512_rdma inst_data_que_net (
     .m_axis_tlast (m_axis_net.tlast)
 );
 
-// Queue for data towards the top-level module 
-axis_data_fifo_512_rdma inst_data_que_ddr (
-    .s_axis_aresetn(aresetn),
-    .s_axis_aclk(aclk),
-    .s_axis_tvalid(axis_ddr_wr.tvalid),
-    .s_axis_tready(axis_ddr_wr.tready),
-    .s_axis_tdata (axis_ddr_wr.tdata),
-    .s_axis_tkeep (axis_ddr_wr.tkeep),
-    .s_axis_tlast (axis_ddr_wr.tlast),
-    .m_axis_tvalid(m_axis_ddr.tvalid),
-    .m_axis_tready(m_axis_ddr.tready),
-    .m_axis_tdata (m_axis_ddr.tdata),
-    .m_axis_tkeep (m_axis_ddr.tkeep),
-    .m_axis_tlast (m_axis_ddr.tlast)
-);
-
-// REG - move on states of the FSM according 
+// REG
 always_ff @(posedge aclk) begin: PROC_REG
     if (aresetn == 1'b0) begin
         state_C <= ST_IDLE;
@@ -236,25 +148,31 @@ always_ff @(posedge aclk) begin: PROC_REG
         cnt_C <= 0;
         actv_C <= 'X;
         rd_C <= 'X;
+        offs_C <= 'X;
+
+        buff_valid <= 0;
+        net_que_cnt <= 0;
     end
     else begin
         state_C <= state_N;
         cnt_C <= cnt_N;
         actv_C <= actv_N;
         rd_C <= rd_N;
+        offs_C <= offs_N;
+
+        buff_valid <= {buff_valid[BUFF_LAT-2:0], beat_buff};
+        net_que_cnt <= net_que_cnt + beat_done - (m_axis_net.tvalid & m_axis_net.tready);
     end
 end
 
-// NSL - state transition function 
+// NSL
 always_comb begin: NSL
 	state_N = state_C;
 
 	case(state_C)
-        // If there's a valid request coming from the source, switch to MUX-state
 		ST_IDLE: 
 			state_N = (seq_src_valid) ? ST_MUX : ST_IDLE;
 
-        // If done, switch back to IDLE 
         ST_MUX:
             state_N = tr_done ? (seq_src_valid ? ST_MUX : ST_IDLE) : ST_MUX;
 
@@ -262,123 +180,63 @@ always_comb begin: NSL
 end
 
 // DP
+assign tr_done = beat_done && (cnt_C == 0);
+assign seq_src_ready = seq_src_valid & ((state_C == ST_IDLE) | tr_done);
+
 always_comb begin: DP
-    cnt_N = cnt_C;
+    cnt_N = beat_done ? cnt_C - 1 : cnt_C;
     actv_N = actv_C;
     rd_N = rd_C;
-    
-    // Transfer done if the counter-value is at 0 and interfaces are ready 
-    tr_done = (cnt_C == 0) && 
-        (actv_C ? 
-            (rd_C ? (s_axis_user_rsp.tvalid & s_axis_user_rsp.tready) : 
-                    (s_axis_user_req.tvalid & s_axis_user_req.tready) ) :
-            (s_axis_ddr.tvalid & s_axis_ddr.tready) );
+    offs_N = offs_C;
 
-    seq_src_ready = 1'b0;
-
-    case(state_C)
-        ST_IDLE: begin
-            // Get the values for the counter etc. from the sink/source-queue 
-            if(seq_src_valid) begin
-                seq_src_ready = 1'b1;
-                rd_N = rd_next;
-                actv_N = actv_next;
-                cnt_N = (len_next[BEAT_LOG_BITS-1:0] != 0) ? len_next[LEN_BITS-1:BEAT_LOG_BITS] : len_next[LEN_BITS-1:BEAT_LOG_BITS] - 1;
-            end
-        end
-            
-        ST_MUX: begin
-            if(tr_done) begin
-                // If done, set the counter next to 0 
-                cnt_N = 0;
-                // Get the next values from the sink/source-queue
-                if(seq_src_valid) begin
-                    seq_src_ready = 1'b1;
-                    rd_N = rd_next;
-                    actv_N = actv_next;
-                    cnt_N = (len_next[BEAT_LOG_BITS-1:0] != 0) ? len_next[LEN_BITS-1:BEAT_LOG_BITS] : len_next[LEN_BITS-1:BEAT_LOG_BITS] - 1;
-                end
-            end
-            else begin
-                // If not done, decrement the counter according to transmission state on the data-ports 
-                cnt_N = actv_C ? 
-                   (rd_C ? ( (s_axis_user_rsp.tvalid & s_axis_user_rsp.tready ? cnt_C - 1 : cnt_C) ) : 
-                           ( (s_axis_user_req.tvalid & s_axis_user_req.tready ? cnt_C - 1 : cnt_C) ) ) :
-                   ( (s_axis_ddr.tvalid & s_axis_ddr.tready ? cnt_C - 1 : cnt_C) );
-            end
-        end
-
-    endcase
+    if(seq_src_ready) begin
+        rd_N = rd_next;
+        actv_N = actv_next;
+        offs_N = offs_next;
+        cnt_N = (len_next[BEAT_LOG_BITS-1:0] != 0) ? len_next[LEN_BITS-1:BEAT_LOG_BITS] : len_next[LEN_BITS-1:BEAT_LOG_BITS] - 1;
+    end
 end
 
-// Counting the outgoing data transmissions to the retrans buffer 
-always_ff @ (posedge aclk) begin 
+// User data waits until the retransmitted beats ahead of it have left the buffer
+assign user_ready = (state_C == ST_MUX) & actv_C & axis_net.tready & (buff_valid == 0);
+assign s_axis_user_req.tready = user_ready & ~rd_C;
+assign s_axis_user_rsp.tready = user_ready & rd_C;
 
-    if(aresetn == 1'b0) begin 
-        cnt_ddr_wr <= 1'b0; 
-    end else begin 
-        if(s_req_net.valid) begin 
-            // Once a new command comes in, set the transmission counter to the length transmitted via the command interface 
-            cnt_ddr_wr <= s_req_net.data.len[LEN_BITS-1:0]/64; 
-        end else begin
-            // Decrement the counter with every successfull write to the retrans-memory 
-            cnt_ddr_wr <= (axis_ddr_wr.tvalid & axis_ddr_wr.tready) ? (cnt_ddr_wr-1) : cnt_ddr_wr; 
-        end 
-    end 
-end 
+assign beat_req = s_axis_user_req.tvalid & s_axis_user_req.tready;
+assign beat_rsp = s_axis_user_rsp.tvalid & s_axis_user_rsp.tready;
+assign beat_buff = (state_C == ST_MUX) & ~actv_C & (net_que_cnt < NET_QUE_THRS);
+assign beat_done = beat_req | beat_rsp | beat_buff;
+
+// Retransmission buffer
+always_ff @(posedge aclk) begin
+    buff_we <= beat_req;
+    buff_addr <= {offs_C, cnt_C[BEATS_BITS-1:0]};
+    buff_in <= {s_axis_user_req.tkeep, s_axis_user_req.tdata};
+
+    if(buff_we)
+        buff[buff_addr] <= buff_in;
+    else
+        buff_out[1] <= buff[buff_addr];
+    
+    for(int i = 2; i < BUFF_LAT; i++)
+        buff_out[i] <= buff_out[i-1];
+
+    buff_last <= {buff_last[BUFF_LAT-2:0], cnt_C == 0};
+end
 
 // Mux
 always_comb begin
-    if(state_C == ST_MUX) begin
-        if(actv_C) begin
-            if(rd_C) begin
-                s_axis_user_req.tready = 1'b0;
-                s_axis_user_rsp.tready = axis_net.tready;
-                s_axis_ddr.tready = 1'b0;
-
-                axis_net.tvalid = s_axis_user_rsp.tvalid;
-                axis_ddr_wr.tvalid = 1'b0;
-            end
-            else begin
-                s_axis_user_req.tready = axis_net.tready & axis_ddr_wr.tready;
-                s_axis_user_rsp.tready = 1'b0;
-                s_axis_ddr.tready = 1'b0;
-
-                axis_net.tvalid = s_axis_user_req.tvalid & s_axis_user_req.tready;
-                axis_ddr_wr.tvalid = s_axis_user_req.tvalid & s_axis_user_req.tready;
-            end
-        end
-        else begin
-            s_axis_user_req.tready = 1'b0;
-            s_axis_user_rsp.tready = 1'b0;
-            s_axis_ddr.tready = axis_net.tready;
-
-            axis_net.tvalid = s_axis_ddr.tvalid;
-            axis_ddr_wr.tvalid = 1'b0;
-        end
+    if(buff_valid[BUFF_LAT-1]) begin
+        axis_net.tvalid = 1'b1;
+        {axis_net.tkeep, axis_net.tdata} = buff_out[BUFF_LAT-1];
+        axis_net.tlast = buff_last[BUFF_LAT-1];
     end
     else begin
-        s_axis_user_req.tready = 1'b0;
-        s_axis_user_rsp.tready = 1'b0;
-        s_axis_ddr.tready = 1'b0;
-
-        axis_net.tvalid = 1'b0;
-        axis_ddr_wr.tvalid = 1'b0;
+        axis_net.tvalid = beat_req | beat_rsp;
+        axis_net.tdata = rd_C ? s_axis_user_rsp.tdata : s_axis_user_req.tdata;
+        axis_net.tkeep = rd_C ? s_axis_user_rsp.tkeep : s_axis_user_req.tkeep;
+        axis_net.tlast = rd_C ? s_axis_user_rsp.tlast : s_axis_user_req.tlast;
     end
 end
-
-// MUX: Decide which data is forwarded towards the HLS-networking-stack 
-assign axis_net.tdata = actv_C ? (rd_C ? s_axis_user_rsp.tdata : s_axis_user_req.tdata) : s_axis_ddr.tdata;
-assign axis_net.tkeep = actv_C ? (rd_C ? s_axis_user_rsp.tkeep : s_axis_user_req.tkeep) : s_axis_ddr.tkeep;
-assign axis_net.tlast = actv_C ? (rd_C ? s_axis_user_rsp.tlast : s_axis_user_req.tlast) : s_axis_ddr.tlast;
-
-// Data-loop? Not exactly what this is for. Seems to loop data back from the top-level module to the top-level module 
-assign axis_ddr_wr.tdata = s_axis_user_req.tdata;
-assign axis_ddr_wr.tkeep = s_axis_user_req.tkeep;
-assign axis_ddr_wr.tlast = (cnt_C == 0);
-
-//
-// DEBUG
-//
 
 endmodule

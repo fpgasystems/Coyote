@@ -75,7 +75,7 @@ shell_top
 | `N_REGIONS` (`n_reg`, max 15) | #vFPGAs: `axi_ctrl[i]`, `axim_ctrl[i]`, `dyn_crossbar_i`, `cnfg_slave[_avx]` i, `design_user_wrapper_i`, BSCAN masters. Limit 15 because `usr_irq` is 15 bits and IRQ vector 15 is the PR/reconfig IRQ |
 | `EN_STRM` (`en_strm`), `N_STRM_AXI` | host streaming path in dynamic_top; `m_host_dma_*`, `axis_host`; channel index `STRM_CHAN` (0 if enabled) |
 | `EN_MEM` (`en_mem`), `N_CARD_AXI` | card path (cdma, stripe, `m_axi_ddr[1+N_REGIONS*N_CARD_AXI]`); channel `CARD_CHAN` (0 or 1); needs `EN_CARD` (HBM/DDR) |
-| `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_HOST_NETWORKING`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces and host-networking streams through dynamic_top, `net_stats`, per-stack DDR/HBM AXI (`axi_ddr_rdma/tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). Versal: DCMAC on QSFP 0 only, no `vio_shell_nstats` |
+| `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_HOST_NETWORKING`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces and host-networking streams through dynamic_top, `net_stats`, TCP DDR/HBM AXI (`axi_ddr_tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). Versal: DCMAC on QSFP 0 only, no `vio_shell_nstats` |
 | `EN_AVX` (`en_avx`) | `axim_ctrl` ports on `design_ctrl`/dynamic_top; `mmu_top` uses `cnfg_slave_avx`; `axi_ctrl_cnfg` of the crossbar is tied off |
 | `EN_WB` (`en_wb`), `N_WBS` (2, or 4 with RDMA) | writeback FIFOs in `cnfg_slave*`, `m_wback` through `shell_data_cc` to static layer (host-memory completion counters) |
 | `EN_PR` (`en_pr`) | vFPGA decoupling is meaningful; `CLOCK_BUFFER_TYPE NONE` on user `aclk` ([user_clk](../../../hw/templates/common/user_clk_tmplt.txt)); Versal: debug hub goes to vFPGA instead of shell |
@@ -156,19 +156,18 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
 | 34 (0x110) | `TCP_OFFS_REG` | RW | DDR/HBM offset for TCP buffers -> `m_ddr_offset_addr_tcp` | `tcp_offs` |
-| 35 (0x118) | `RDMA_OFFS_REG` | RW | same for RDMA -> `m_ddr_offset_addr_rdma` | `rdma_offs` |
 | 64/65/66 (0x200..) | `HDMA_STAT_0_{BPSS,CMPL,AXIS}` | R | `{c2h[31:0], h2c[31:0]}` req / completion / AXIS-beat counters of `dma_stats` ch0 (EN_STATS+EN_XCH_0) | `hdma_debug[0..2]`; sysfs `cyt_attr_hstats`, `IOCTL_SHELL_HDMA_STATS` |
 | 67/68/69 | `HDMA_STAT_1_*` | R | same for ch1 (EN_XCH_1) | `hdma_debug[3..5]` |
 | 96..104 (0x300..) | `NET_STAT_{PKG,ARP,ICMP,TCP,RDMA,IBV,DROP,SESS,DOWN}_REG` | R | `{tx,rx}` packet counters per protocol; DROP = `{retrans, psn_drop}`; SESS = TCP sessions [31:0]; DOWN = `axis_stream_down` [0] (EN_STATS+EN_NET) | `net_debug[0..8]`; sysfs `cyt_attr_nstats`, `IOCTL_SHELL_NET_STATS` |
 
-Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET[63:32] <= 1'b1`, i.e. just bit 32 (`shell_slave.sv` reset block), and RDMA/TCP offsets=0 are defined); the decouple bits rely on the driver (or synthesis don't-care) before first write. `N_HDMA_STAT_REGS`/`N_NET_STAT_REGS` in the driver are 12 / 10 slots (padded: `reserved_3[32-12]`, index 105 not implemented in RTL).
+Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET[63:32] <= 1'b1`, i.e. just bit 32 (`shell_slave.sv` reset block), and the TCP offset=0 are defined); the decouple bits rely on the driver (or synthesis don't-care) before first write. `N_HDMA_STAT_REGS`/`N_NET_STAT_REGS` in the driver are 12 / 10 slots (padded: `reserved_3[32-12]`, index 105 not implemented in RTL).
 
 Aliasing: `shell_slave` decodes only `ADDR_MSB = log2(128)` index bits (1 KB) of the 32 KB `axi_cnfg` aperture, so offsets repeat every 0x400. Stats-ioctl mismatch: `IOCTL_SHELL_HDMA_STATS` copies `n_fpga_chan * N_HDMA_STAT_CH_REGS` words, and `N_HDMA_STAT_CH_REGS = 12/XDMA_MAX_NUM_CHANNELS(3) = 4`, but RTL/sysfs ([coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), `cyt_attr_hstats_show`) use **3 regs per channel**, so ioctl channel 1 data is shifted by one register.
 
 ### 3.1 How to add a shell-level register
-1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..10, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
+1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..10, 32..34, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `TCP_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
 2. Wire the new port in [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) `shell_slave inst_shell_slave (...)` (guard with `{% if cnfg.en_* %}` and mirror with `` `ifdef`` in the module).
-3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 11..31 = `reserved_0[21]`, 36..63 = `reserved_2[28]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
+3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 11..31 = `reserved_0[21]`, 35..63 = `reserved_2[29]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
 4. Rebuild shell *and* driver; bump `SHELL_PROBE` if the driver must reject old shells.
 
 ---

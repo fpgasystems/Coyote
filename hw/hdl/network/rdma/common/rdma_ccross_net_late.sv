@@ -52,13 +52,6 @@ module rdma_ccross_net_late #(
     AXI4S.s                 s_axis_rdma_rd_rsp_aclk,
     AXI4S.m                 m_axis_rdma_wr_aclk,
 
-    metaIntf.s              s_rdma_mem_rd_cmd_nclk,
-    metaIntf.s              s_rdma_mem_wr_cmd_nclk,
-    metaIntf.m              m_rdma_mem_rd_sts_nclk,
-    metaIntf.m              m_rdma_mem_wr_sts_nclk,
-    AXI4S.m                 m_axis_rdma_mem_rd_nclk,
-    AXI4S.s                 s_axis_rdma_mem_wr_nclk, 
-
     // NCLK
     metaIntf.m              m_rdma_qp_interface_nclk,
     metaIntf.m              m_rdma_conn_interface_nclk,
@@ -71,13 +64,6 @@ module rdma_ccross_net_late #(
     AXI4S.m                 m_axis_rdma_rd_req_nclk,
     AXI4S.m                 m_axis_rdma_rd_rsp_nclk,
     AXI4S.s                 s_axis_rdma_wr_nclk,
-
-    metaIntf.m              m_rdma_mem_rd_cmd_aclk,
-    metaIntf.m              m_rdma_mem_wr_cmd_aclk,
-    metaIntf.s              s_rdma_mem_rd_sts_aclk,
-    metaIntf.s              s_rdma_mem_wr_sts_aclk,
-    AXI4S.s                 s_axis_rdma_mem_rd_aclk,
-    AXI4S.m                 m_axis_rdma_mem_wr_aclk,
 
     input  wire             aclk,
     input  wire             aresetn,
@@ -219,92 +205,6 @@ if(ENABLED == 1) begin
         .m_axis_tlast(m_axis_rdma_wr_aclk.tlast)
     );
 
-    //
-    // Memory
-    //
-
-    axis_data_fifo_rdma_ccross_96 inst_rdma_mem_cmd_rd(
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_rdma_mem_rd_cmd_nclk.valid),
-        .s_axis_tready(s_rdma_mem_rd_cmd_nclk.ready),
-        .s_axis_tdata (s_rdma_mem_rd_cmd_nclk.data),
-        .m_axis_tvalid(m_rdma_mem_rd_cmd_aclk.valid),
-        .m_axis_tready(m_rdma_mem_rd_cmd_aclk.ready),
-        .m_axis_tdata (m_rdma_mem_rd_cmd_aclk.data)
-    );
-
-    axis_data_fifo_rdma_ccross_96 inst_rdma_mem_cmd_wr(
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_rdma_mem_wr_cmd_nclk.valid),
-        .s_axis_tready(s_rdma_mem_wr_cmd_nclk.ready),
-        .s_axis_tdata (s_rdma_mem_wr_cmd_nclk.data),
-        .m_axis_tvalid(m_rdma_mem_wr_cmd_aclk.valid),
-        .m_axis_tready(m_rdma_mem_wr_cmd_aclk.ready),
-        .m_axis_tdata (m_rdma_mem_wr_cmd_aclk.data)
-    );
-
-    // Mem status
-    axis_data_fifo_rdma_ccross_8 inst_rdma_mem_sts_rd(
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_rdma_mem_rd_sts_aclk.valid),
-        .s_axis_tready(s_rdma_mem_rd_sts_aclk.ready),
-        .s_axis_tdata (s_rdma_mem_rd_sts_aclk.data),
-        .m_axis_tvalid(m_rdma_mem_rd_sts_nclk.valid),
-        .m_axis_tready(m_rdma_mem_rd_sts_nclk.ready),
-        .m_axis_tdata (m_rdma_mem_rd_sts_nclk.data)
-    );
-
-    axis_data_fifo_rdma_ccross_8 inst_rdma_mem_sts_wr(
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_rdma_mem_wr_sts_aclk.valid),
-        .s_axis_tready(s_rdma_mem_wr_sts_aclk.ready),
-        .s_axis_tdata (s_rdma_mem_wr_sts_aclk.data),
-        .m_axis_tvalid(m_rdma_mem_wr_sts_nclk.valid),
-        .m_axis_tready(m_rdma_mem_wr_sts_nclk.ready),
-        .m_axis_tdata (m_rdma_mem_wr_sts_nclk.data)
-    );
-
-    // Mem data
-    axis_data_fifo_rdma_ccross_data_512 inst_mem_rd_data (
-        .m_axis_aclk(nclk),
-        .s_axis_aclk(aclk),
-        .s_axis_aresetn(aresetn),
-        .s_axis_tvalid(s_axis_rdma_mem_rd_aclk.tvalid),
-        .s_axis_tready(s_axis_rdma_mem_rd_aclk.tready),
-        .s_axis_tdata (s_axis_rdma_mem_rd_aclk.tdata),
-        .s_axis_tkeep (s_axis_rdma_mem_rd_aclk.tkeep),
-        .s_axis_tlast (s_axis_rdma_mem_rd_aclk.tlast),
-        .m_axis_tvalid(m_axis_rdma_mem_rd_nclk.tvalid),
-        .m_axis_tready(m_axis_rdma_mem_rd_nclk.tready),
-        .m_axis_tdata (m_axis_rdma_mem_rd_nclk.tdata),
-        .m_axis_tkeep (m_axis_rdma_mem_rd_nclk.tkeep),
-        .m_axis_tlast (m_axis_rdma_mem_rd_nclk.tlast)
-    );
-
-    axis_data_fifo_rdma_ccross_data_512 inst_mem_wr_data (
-        .m_axis_aclk(aclk),
-        .s_axis_aclk(nclk),
-        .s_axis_aresetn(nresetn),
-        .s_axis_tvalid(s_axis_rdma_mem_wr_nclk.tvalid),
-        .s_axis_tready(s_axis_rdma_mem_wr_nclk.tready),
-        .s_axis_tdata (s_axis_rdma_mem_wr_nclk.tdata),
-        .s_axis_tkeep (s_axis_rdma_mem_wr_nclk.tkeep),
-        .s_axis_tlast (s_axis_rdma_mem_wr_nclk.tlast),
-        .m_axis_tvalid(m_axis_rdma_mem_wr_aclk.tvalid),
-        .m_axis_tready(m_axis_rdma_mem_wr_aclk.tready),
-        .m_axis_tdata (m_axis_rdma_mem_wr_aclk.tdata),
-        .m_axis_tkeep (m_axis_rdma_mem_wr_aclk.tkeep),
-        .m_axis_tlast (m_axis_rdma_mem_wr_aclk.tlast)
-    );
-
 end
 else begin
 
@@ -428,85 +328,6 @@ else begin
         .m_axis_tkeep(m_axis_rdma_wr_aclk.tkeep),
         .m_axis_tlast(m_axis_rdma_wr_aclk.tlast)
     );
-
-    //
-    // Memory
-    //
-    axis_data_fifo_rdma_96 inst_rdma_reg_mem_cmd_rd(
-            .s_axis_aclk(aclk),
-            .s_axis_aresetn(aresetn),
-            .s_axis_tvalid(s_rdma_mem_rd_cmd_nclk.valid),
-            .s_axis_tready(s_rdma_mem_rd_cmd_nclk.ready),
-            .s_axis_tdata (s_rdma_mem_rd_cmd_nclk.data),
-            .m_axis_tvalid(m_rdma_mem_rd_cmd_aclk.valid),
-            .m_axis_tready(m_rdma_mem_rd_cmd_aclk.ready),
-            .m_axis_tdata (m_rdma_mem_rd_cmd_aclk.data)
-        );
-
-        axis_data_fifo_rdma_96 inst_rdma_reg_mem_cmd_wr(
-            .s_axis_aclk(aclk),
-            .s_axis_aresetn(aresetn),
-            .s_axis_tvalid(s_rdma_mem_wr_cmd_nclk.valid),
-            .s_axis_tready(s_rdma_mem_wr_cmd_nclk.ready),
-            .s_axis_tdata (s_rdma_mem_wr_cmd_nclk.data),
-            .m_axis_tvalid(m_rdma_mem_wr_cmd_aclk.valid),
-            .m_axis_tready(m_rdma_mem_wr_cmd_aclk.ready),
-            .m_axis_tdata (m_rdma_mem_wr_cmd_aclk.data)
-        );
-
-        // Mem status
-        axis_data_fifo_rdma_8 inst_rdma_reg_mem_sts_rd(
-            .s_axis_aclk(aclk),
-            .s_axis_aresetn(aresetn),
-            .s_axis_tvalid(s_rdma_mem_rd_sts_aclk.valid),
-            .s_axis_tready(s_rdma_mem_rd_sts_aclk.ready),
-            .s_axis_tdata (s_rdma_mem_rd_sts_aclk.data),
-            .m_axis_tvalid(m_rdma_mem_rd_sts_nclk.valid),
-            .m_axis_tready(m_rdma_mem_rd_sts_nclk.ready),
-            .m_axis_tdata (m_rdma_mem_rd_sts_nclk.data)
-        );
-
-        axis_data_fifo_rdma_8 inst_rdma_reg_mem_sts_wr(
-            .s_axis_aclk(aclk),
-            .s_axis_aresetn(aresetn),
-            .s_axis_tvalid(s_rdma_mem_wr_sts_aclk.valid),
-            .s_axis_tready(s_rdma_mem_wr_sts_aclk.ready),
-            .s_axis_tdata (s_rdma_mem_wr_sts_aclk.data),
-            .m_axis_tvalid(m_rdma_mem_wr_sts_nclk.valid),
-            .m_axis_tready(m_rdma_mem_wr_sts_nclk.ready),
-            .m_axis_tdata (m_rdma_mem_wr_sts_nclk.data)
-        );
-
-        // Mem data
-        axis_data_fifo_rdma_512 inst_reg_mem_rd_data (
-            .s_axis_aclk(aclk),
-            .s_axis_aresetn(aresetn),
-            .s_axis_tvalid(s_axis_rdma_mem_rd_aclk.tvalid),
-            .s_axis_tready(s_axis_rdma_mem_rd_aclk.tready),
-            .s_axis_tdata (s_axis_rdma_mem_rd_aclk.tdata),
-            .s_axis_tkeep (s_axis_rdma_mem_rd_aclk.tkeep),
-            .s_axis_tlast (s_axis_rdma_mem_rd_aclk.tlast),
-            .m_axis_tvalid(m_axis_rdma_mem_rd_nclk.tvalid),
-            .m_axis_tready(m_axis_rdma_mem_rd_nclk.tready),
-            .m_axis_tdata (m_axis_rdma_mem_rd_nclk.tdata),
-            .m_axis_tkeep (m_axis_rdma_mem_rd_nclk.tkeep),
-            .m_axis_tlast (m_axis_rdma_mem_rd_nclk.tlast)
-        );
-
-        axis_data_fifo_rdma_512 inst_reg_mem_wr_data (
-            .s_axis_aclk(aclk),
-            .s_axis_aresetn(aresetn),
-            .s_axis_tvalid(s_axis_rdma_mem_wr_nclk.tvalid),
-            .s_axis_tready(s_axis_rdma_mem_wr_nclk.tready),
-            .s_axis_tdata (s_axis_rdma_mem_wr_nclk.tdata),
-            .s_axis_tkeep (s_axis_rdma_mem_wr_nclk.tkeep),
-            .s_axis_tlast (s_axis_rdma_mem_wr_nclk.tlast),
-            .m_axis_tvalid(m_axis_rdma_mem_wr_aclk.tvalid),
-            .m_axis_tready(m_axis_rdma_mem_wr_aclk.tready),
-            .m_axis_tdata (m_axis_rdma_mem_wr_aclk.tdata),
-            .m_axis_tkeep (m_axis_rdma_mem_wr_aclk.tkeep),
-            .m_axis_tlast (m_axis_rdma_mem_wr_aclk.tlast)
-        );
 
 end
 

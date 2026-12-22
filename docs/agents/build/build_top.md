@@ -122,11 +122,11 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `HBM_IMPL` | `unified` | `unified`/`block` | Versal HBM mapping (NoC). `unified` also enables Coyote stripe module | Versal only (ignored on US+) |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
-| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
+| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
-| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Versal: no retransmission (NET-20) |
+| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_WBS`=4 | |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
 | `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | Versal: accepted, not known to be built |
 | `N_TCP_AXI` | 1 | >=1 | TCP streams/vFPGA | |
@@ -166,10 +166,10 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `DDR_SIZE`/`HBM_SIZE` (log2 bytes) | u55c: 0/34 (16 GiB HBM); u250, u200: 34/0 (1 DDR chan); u280: 34/33 (HBM used, `AV_DDR=0`); v80: 0/35 (32 GiB HBM) |
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944) |
 | `AV_DDR`/`AV_HBM` | `DDR_DEV`={u200,u250}; `HBM_DEV`={u55c,u280,v80} |
-| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; DDR device -> `EN_DCARD`, HBM device -> `EN_HCARD` |
+| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`; DDR device -> `EN_DCARD`, HBM device -> `EN_HCARD` |
 | `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal with `HBM_IMPL=unified` |
 | `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_STRM + EN_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
-| `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
+| `N_TCP_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
 | `PCIE_GT_BITS` | 16 (US+, V80 Gen4), 8 (V80 Gen5) |
 
