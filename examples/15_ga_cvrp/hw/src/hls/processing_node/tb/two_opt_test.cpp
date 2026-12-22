@@ -57,7 +57,7 @@ static ProblemInstance make_problem() {
 
     std::mt19937 gen(seed);
     std::uniform_int_distribution<std::size_t> dist(0, (1 << COORD_BITS) - 1);
-    
+
     for (int city = 0; city < kNumCities; ++city) {
         problem.nodes[city] = ProblemNode{city, dist(gen), dist(gen), dist(gen) % (kVehicleCapacity + 1)};
     }
@@ -181,9 +181,9 @@ int run_two_opt_test() {
 
     hls::stream_of_blocks<IndividualAsBeats> input;
     hls::stream_of_blocks<IndividualAsBeats> output;
-    
+
     const ProblemInstance problem = make_problem();
-    
+
     std::vector<Individual> input_population = build_population(problem, tours, 0);
     // Subtours of length 5
     for (auto &ind : input_population) {
@@ -209,11 +209,11 @@ int run_two_opt_test() {
     tb_push_individuals(input, problem, input_population);
 
     const uint32_t seed_two_opt = 42;
-    
+
     two_opt(input, output, kNumIndividuals, CityIndex(kNumCities), CityIndex(kTwoOptK), false, cache, seed_two_opt);
 
     const std::vector<Individual> result = tb_pull_individuals(output, problem, kNumIndividuals);
-    
+
     std::vector<Individual> expected_population = input_population;
     std::vector<xoroshiro128plusplus> sw_rngs(N_TWO_OPT_WORKERS);
     for (int w = 0; w < N_TWO_OPT_WORKERS; ++w) {

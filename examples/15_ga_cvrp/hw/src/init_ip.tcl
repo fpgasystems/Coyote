@@ -26,7 +26,7 @@
 
 # Initialize vFPGA ILA with the correct configuration
 # Important parameters that need to be set:
-#   1. The number of probes 
+#   1. The number of probes
 #   2. Width of each probe, if different than 1
 # NOTE: On Versal architecture, the IP is called axis_ila instead of ila
 # if {$cfg(fpga_arch) eq "ultrascale_plus"} {

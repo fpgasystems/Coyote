@@ -78,7 +78,7 @@ bool check_population_equal(const std::string &test_name,
                       << ": actual fitness=" << actual[i].fitness
                       << ", expected fitness=" << expected[i].fitness << "\n";
             match = false;
-        } else if (actual[i].bytes != expected[i].bytes && 
+        } else if (actual[i].bytes != expected[i].bytes &&
             !(actual[i].bytes != nullptr && expected[i].bytes != nullptr && *actual[i].bytes == *expected[i].bytes)) {
             std::cerr << "FAIL [" << test_name << "]: mismatch at index " << i
                       << ": actual bytes=" << static_cast<const void*>(actual[i].bytes);

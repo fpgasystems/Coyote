@@ -44,7 +44,7 @@ set(EN_MEM 0)
 # Number of vFPGAs (user applications)
 set(N_REGIONS 2)
 
-# Since timing closure with HBM can be difficult, run place and route with optimizations 
+# Since timing closure with HBM can be difficult, run place and route with optimizations
 set(BUILD_OPT 1)
 
 # Confirm that the selected options are allowed

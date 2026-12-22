@@ -125,7 +125,7 @@ void update_population(
         i_new_pop++;
         last_ind = new_generation[i];
     }
-    
+
     // Fill the rest of the new population with individuals from the old population eliminating duplicates
     int new_pop_ge_index = n_keep_actual;
     for (int i = i_pop; i < population.size() && i_new_pop < population.size(); i++) {

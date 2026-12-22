@@ -48,7 +48,7 @@ inline void stream_reversed_slice(
 ) {
     OX_STREAM_REVERSED_LOOP: for (int i = start_end_data.end_beat; i >= (int)start_end_data.start_beat; --i) {
         #pragma HLS PIPELINE II=1
-        Beat pb = p[i]; 
+        Beat pb = p[i];
 
         CityIndex low_city = (i == start_end_data.start_beat) ? start_end_data.start_city : get_first_city_index();
         CityIndex high_city = (i == start_end_data.end_beat) ? start_end_data.end_city : get_last_city_index(num_cities, i);

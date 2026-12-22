@@ -100,7 +100,7 @@ int run_mutate_test() {
     std::cout << "Reading children from block streams..." << std::endl;
     const std::vector<Individual> child_0 = tb_pull_individuals(out0, problem, kNumIndividuals);
     const std::vector<Individual> exp_child_0 = build_population(problem, kExpChildTours, kFitness0Base);
-    
+
     std::cout << "Verifying Outputs..." << std::endl;
     int errors = 0;
     for (std::size_t i = 0; i < kNumIndividuals; ++i) {

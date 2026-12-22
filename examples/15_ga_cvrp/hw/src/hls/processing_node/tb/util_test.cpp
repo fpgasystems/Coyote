@@ -74,7 +74,7 @@ static int test1(){
 
     init_all_0(dst_ind);
 
-    int dst_start_idx = 2; 
+    int dst_start_idx = 2;
     int n_cities_to_copy = 5;
     int dst_end_idx = dst_start_idx + n_cities_to_copy - 1;
 
@@ -135,7 +135,7 @@ static int test2(){
     int dst_start_idx = HW_CITIES_PER_BEAT - 2; // Start at the second last city of the first beat
     int n_cities_to_copy = 5; // This will require reading from two packets
     int dst_end_idx = dst_start_idx + n_cities_to_copy - 1;
-        
+
     int num_cities = std::ceil(n_cities_to_copy / HW_CITIES_PER_BEAT) * HW_CITIES_PER_BEAT * 2;
 
     // Populate mock stream packets using city-setting utilities
@@ -188,10 +188,10 @@ static int test3(){
 
     init_all_0(dst_ind);
 
-    int n_cities_to_copy = 5; 
+    int n_cities_to_copy = 5;
     int num_cities = std::ceil(n_cities_to_copy / (double) HW_CITIES_PER_BEAT) * HW_CITIES_PER_BEAT; // 8 cities total (2 beats)
     // Start at second-to-last city of the individual (index 6)
-    int dst_start_idx = num_cities - 2; 
+    int dst_start_idx = num_cities - 2;
     int dst_end_idx = (dst_start_idx + n_cities_to_copy - 1) % num_cities;
 
     // Populate mock stream packets using city-setting utilities
@@ -276,7 +276,7 @@ static void print_packet_diff(
     for (size_t i = 0; i < expected.size() || i < received.size(); ++i) {
         if (i < expected.size() && i < received.size()) {
             if (expected[i] != received[i]) {
-                std::cout << "  Packet " << i << " mismatch: Expected (n=" << expected[i].first << ", beat=" << std::hex << expected[i].second 
+                std::cout << "  Packet " << i << " mismatch: Expected (n=" << expected[i].first << ", beat=" << std::hex << expected[i].second
                           << "), got (n=" << received[i].first << ", beat=" << received[i].second << ")" << std::endl;
             }
         } else if (i < expected.size()) {

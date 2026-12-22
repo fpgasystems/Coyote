@@ -67,7 +67,7 @@ inline void find_unsued_cities(
                 NodeId id = get_node_id(c);
                 ap_uint<1> is_valid;
                 is_valid = !taken[id];
-                
+
                 if (is_valid) {
                     append_city(out_state, c);
                 }

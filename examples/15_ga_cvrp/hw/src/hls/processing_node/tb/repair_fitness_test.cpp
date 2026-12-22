@@ -57,7 +57,7 @@ static ProblemInstance make_problem() {
 
     std::mt19937 gen(seed);
     std::uniform_int_distribution<std::size_t> dist(0, (1 << COORD_BITS) - 1);
-    
+
     for (int city = 0; city < kNumCities; ++city) {
         problem.nodes[city] = ProblemNode{city, dist(gen), dist(gen), dist(gen) % (kVehicleCapacity + 1)};
     }
@@ -129,7 +129,7 @@ static ProblemInstance make_problem_border_cases() {
 
     std::mt19937 gen(seed);
     std::uniform_int_distribution<std::size_t> dist(0, (1 << COORD_BITS) - 1);
-    
+
     for (int city = 0; city < kNumCities_border_cases; ++city) {
         problem.nodes[city] = ProblemNode{city, dist(gen), dist(gen), dist(gen) % (kVehicleCapacity_border_cases + 1)};
     }

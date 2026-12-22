@@ -87,10 +87,10 @@ void print_beat_markers(const std::string &label, const std::uint8_t *beat_bytes
             // End of city boundary (|)
             if (bit_in_city == CITY_BITS - 1) {
                 std::printf("|");
-            } 
+            }
             // Sub-field boundaries inside city (-)
             else {
-                if (bit_in_city == NODE_ID_BITS - 1 || 
+                if (bit_in_city == NODE_ID_BITS - 1 ||
                     bit_in_city == DEPOT_FLAG_OFFSET) {
                     std::printf("-");
                 }

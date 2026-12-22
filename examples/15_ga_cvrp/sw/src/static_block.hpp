@@ -2,7 +2,7 @@
  * @file static_block.hpp
  *
  * @brief An implementation of a Java-style static block, in C++ (and potentially a
- * GCC/clang extension to avoid warnings). 
+ * GCC/clang extension to avoid warnings).
  *
  * @note Partially inspired by Andrei Alexandrescu's Scope Guard and
  * discussions on stackoverflow.com

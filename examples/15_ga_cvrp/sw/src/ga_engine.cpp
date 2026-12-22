@@ -289,7 +289,7 @@ GASummary run_ga(const ProblemInstance& problem, GAParams& params, std::function
         population_to_buffer(parents1, buffer_src_0, problem.dimension);
         population_to_buffer(parents2, buffer_src_1, problem.dimension);
         auto t1 = std::chrono::steady_clock::now();
-        
+
         create_new_generation();
         auto t2 = std::chrono::steady_clock::now();
 

@@ -100,7 +100,7 @@ void make_individual_beats(const ProblemInstance &problem, const Individual &ind
     set_fitness(out, Fitness(individual.fitness), num_cities);
 }
 
-Individual decode_individual(const ProblemInstance &problem, const IndividualAsBeats &ind, int num_cities) {   
+Individual decode_individual(const ProblemInstance &problem, const IndividualAsBeats &ind, int num_cities) {
     Individual individual;
     individual.fitness = static_cast<uint32_t>(get_fitness(ind, num_cities));
 
@@ -146,7 +146,7 @@ std::vector<Individual> build_population(const ProblemInstance &problem,
     for (std::size_t i = 0; i < tours.size(); ++i) {
         out[i].fitness = fitness_base + static_cast<std::uint32_t>(i);
         out[i].tour.reserve(tours[i].size());
-        for (int node_id : tours[i]) {            
+        for (int node_id : tours[i]) {
             out[i].tour.push_back(TourGene{node_id, false});
         }
     }
