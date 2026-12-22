@@ -1060,6 +1060,12 @@ proc cr_bd_design_static { parentCell } {
   # EOS
   connect_bd_net [get_bd_pins versal_cips_0/eos] [get_bd_ports eos_pmc]
 
+  # AI Engine (VCK5000)
+  if {$cnfg(en_aie) eq 1} {
+    source "$::hw_dir/bd/versal/cr_aie.tcl" -notrace
+    create_aie
+  }
+
 ########################################################################################################
 # Create address segments
 ########################################################################################################
