@@ -67,6 +67,14 @@ if lsmod | grep -q "^ami"; then
   sudo rmmod ami
 fi
 
+# Also, remove the XRT drivers (user function first, then management), in case the node's FPGAs were used with XRT
+if lsmod | grep -q "^xocl "; then
+  sudo rmmod xocl
+fi
+if lsmod | grep -q "^xclmgmt "; then
+  sudo rmmod xclmgmt
+fi
+
 # Bitstream loading
 echo "** Programming the FPGA with $BITSTREAM_PATH"
 $CLI_PATH/hdev program vivado -b $BITSTREAM_PATH -d $DEVICE
