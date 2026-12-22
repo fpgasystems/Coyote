@@ -421,6 +421,11 @@ uint64_t cThread::getCSR(uint32_t offs) const {
     return result;
 }
 
+volatile uint64_t* cThread::mapCSRToGpu() {
+    ASSERT("GPU access to the user control registers not implemented in simulation target")
+    return nullptr;
+}
+
 void cThread::invoke(CoyoteOper oper, syncSg sg) {
     DEBUG("cThread: Call invoke for a sync/offload operation with address " << sg.addr << ", length " << sg.len)
     

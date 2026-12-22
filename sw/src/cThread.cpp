@@ -43,6 +43,10 @@
 #include <sys/eventfd.h>
 #include <linux/mman.h>
 
+#ifdef EN_CUDA
+#include <cuda_runtime.h>
+#endif
+
 namespace coyote {
 
 /// Event handler function which processes user interrupts in a dedicated thread
@@ -465,6 +469,20 @@ void cThread::munmapFpga() noexcept {
 	}
     #endif
 
+	// GPU mapping of the user CSRs, see mapCSRToGpu
+	if (gpu_ctrl_reg != 0) {
+        #if defined(EN_ROCM)
+            if (hipHostUnregister((void*)ctrl_reg_p2p) != hipSuccess) {
+                std::cerr << "ERROR: cThread::munmapFpga() - hipHostUnregister failed" << std::endl;
+            }
+            munmap((void*)ctrl_reg_p2p, CTRL_REGION_SIZE);
+        #elif defined(EN_CUDA)
+            if (cudaHostUnregister((void*)ctrl_reg) != cudaSuccess) {
+                std::cerr << "ERROR: cThread::munmapFpga() - cudaHostUnregister failed" << std::endl;
+            }
+        #endif
+    }
+
 	// User CSRs
 	if (ctrl_reg != 0) {
         munmap((void*)ctrl_reg, CTRL_REGION_SIZE);
@@ -482,6 +500,8 @@ void cThread::munmapFpga() noexcept {
     #endif
 	cnfg_reg = 0;
 	ctrl_reg = 0;
+	ctrl_reg_p2p = 0;
+	gpu_ctrl_reg = 0;
 	wback = 0;
 }
 
@@ -889,6 +909,57 @@ void cThread::setCSR(uint64_t val, uint32_t offs) {
 
 uint64_t cThread::getCSR(uint32_t offs) const {
     return ctrl_reg[offs];
+}
+
+volatile uint64_t* cThread::mapCSRToGpu() {
+    if (gpu_ctrl_reg != 0) {
+        return gpu_ctrl_reg;
+    }
+
+    void *gpu_ptr = nullptr;
+    #if defined(EN_ROCM)
+        // AMD GPUs cannot register the PFN mapping of MMAP_CTRL; map the same registers with P2PDMA pages
+        void *p2p = mmap(NULL, CTRL_REGION_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, MMAP_CTRL_P2P);
+        if (p2p == MAP_FAILED) {
+            throw std::runtime_error(
+                "ERROR: cThread::mapCSRToGpu() - mmap of MMAP_CTRL_P2P failed (" + std::string(strerror(errno)) +
+                "); the driver needs a kernel with CONFIG_PCI_P2PDMA, see dmesg"
+            );
+        }
+
+        hipError_t err = hipHostRegister(p2p, CTRL_REGION_SIZE, hipHostRegisterMapped);
+        if (err == hipSuccess) {
+            err = hipHostGetDevicePointer(&gpu_ptr, p2p, 0);
+            if (err != hipSuccess && hipHostUnregister(p2p) != hipSuccess) {
+                std::cerr << "ERROR: cThread::mapCSRToGpu() - hipHostUnregister failed" << std::endl;
+            }
+        }
+        if (err != hipSuccess) {
+            munmap(p2p, CTRL_REGION_SIZE);
+            throw std::runtime_error("ERROR: cThread::mapCSRToGpu() - GPU registration failed: " + std::string(hipGetErrorString(err)));
+        }
+        ctrl_reg_p2p = (volatile uint64_t*) p2p;
+
+    #elif defined(EN_CUDA)
+        // NVIDIA GPUs register the PFN mapping of MMAP_CTRL as I/O memory
+        cudaError_t err = cudaHostRegister((void*) ctrl_reg, CTRL_REGION_SIZE, cudaHostRegisterMapped | cudaHostRegisterIoMemory);
+        if (err == cudaSuccess) {
+            err = cudaHostGetDevicePointer(&gpu_ptr, (void*) ctrl_reg, 0);
+            if (err != cudaSuccess && cudaHostUnregister((void*) ctrl_reg) != cudaSuccess) {
+                std::cerr << "ERROR: cThread::mapCSRToGpu() - cudaHostUnregister failed" << std::endl;
+            }
+        }
+        if (err != cudaSuccess) {
+            throw std::runtime_error("ERROR: cThread::mapCSRToGpu() - GPU registration failed: " + std::string(cudaGetErrorString(err)));
+        }
+
+    #else
+        throw std::runtime_error("ERROR: cThread::mapCSRToGpu() - GPU support not enabled; please compile the software with -DEN_ROCM=1 or -DEN_CUDA=1");
+    #endif
+
+    gpu_ctrl_reg = (volatile uint64_t*) gpu_ptr;
+    DBG1("cThread: mapped user CSRs into the GPU at: " << std::hex << reinterpret_cast<uint64_t>(gpu_ctrl_reg) << std::dec);
+    return gpu_ctrl_reg;
 }
 
 void cThread::invoke(CoyoteOper oper, syncSg sg) {
