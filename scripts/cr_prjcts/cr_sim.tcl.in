@@ -33,6 +33,11 @@ unset ::env(PYTHONHOME)
 
 source "${CMAKE_BINARY_DIR}/base.tcl"
 
+# The simulation has no model of the AI Engine (docs/agents/services/aie.md)
+if {$cfg(en_aie) eq 1} {
+    error "EN_AIE is not supported in simulation; test the AI Engine graph with x86simulator or aiesimulator"
+}
+
 ${APPS_ALL}
 
 # This hardcodes the use of vFPGA configuration 0 region 0
