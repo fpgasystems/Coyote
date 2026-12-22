@@ -8,7 +8,7 @@ RDMA is the RoCEv2 ("BALBOA") stack. TCP/IP (TOE) uses the generic vFPGA interfa
 | Path | Role |
 |---|---|
 | [network_top.sv](../../../hw/hdl/network/stack/network_top.sv) | Top of the network service: MAC module (CMAC or DCMAC, `` `ifdef NET_DCMAC ``) + early CDC (CMAC only) + stack + late CDC (nclk -> aclk) + slicing + card-memory AXI masters |
-| [network_module_cmac.sv](../../../hw/hdl/network/stack/network_module_cmac.sv) | CMAC wrapper + RX FIFO, TX frame padding (HLS) + packet FIFO |
+| [network_module_cmac.sv](../../../hw/hdl/network/stack/network_module_cmac.sv) | CMAC wrapper + RX FIFO (drops whole packets when nearly full), TX frame padding (HLS) + packet FIFO |
 | [network_module_dcmac.sv](../../../hw/hdl/network/stack/network_module_dcmac.sv), [cr_dcmac.tcl](../../../hw/bd/versal/cr_dcmac.tcl), [hw/hdl/network/dcmac/](../../../hw/hdl/network/dcmac/) | V80: TX frame padding + BD `dcmac_versal_axis_wrapper` (DCMAC, GTs, segmented-AXIS converters, CDC to nclk); see [2.3](#23-dcmac-v80) |
 | [host_networking_prefilter.sv](../../../hw/hdl/network/stack/host_networking_prefilter.sv), [host_networking/common/](../../../hw/hdl/network/host_networking/common/) | Host networking: RX split between the offloaded stacks and the host stream, CDC/slices; see [5.2](#52-host-networking-en_host_networking) |
 | [cmac_uplus_axis_wrapper.sv](../../../hw/hdl/network/cmac/cmac_uplus_axis_wrapper.sv) | Module `cmac_axis_wrapper`: UltraScale+ CMAC (`cmac_usplus_axis_0`) bring-up FSMs, GT ports, `usr_clk` = `gt_txusrclk2` (322 MHz) |
