@@ -638,6 +638,9 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
         goto err_mask;
     }
 
+    // P2PDMA pages for the vFPGA user registers (optional)
+    alloc_p2p_pages(bd_data);
+
     // DMA engine registers; the BAR is already mapped by map_bars and unmapped by unmap_bars
     bd_data->dma_cnfg = bd_data->bar[BAR_DMA_CONFIG];
 
@@ -744,6 +747,7 @@ err_read_shell_cnfg:
 err_engines:
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
+    free_p2p_pages(bd_data);
 err_mask:
     unmap_bars(bd_data, pdev);
 err_map:
@@ -786,6 +790,9 @@ void pci_remove(struct pci_dev *pdev) {
     // Unmap ioremap'd register windows
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
+
+    // Release the P2PDMA pages before the BARs go
+    free_p2p_pages(bd_data);
 
     // Unmap XDMA BARs
     unmap_bars(bd_data, pdev);

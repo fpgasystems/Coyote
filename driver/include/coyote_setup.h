@@ -45,6 +45,15 @@ int allocate_card_resources(struct bus_driver_data *data);
 /// Releases metadata structs used for managing card memory, if enabled; opposite of allocate_card_resources
 void free_card_resources(struct bus_driver_data *data);
 
+/**
+ * @brief Backs the start of the shell BAR (P2P_SHELL_SIZE) with P2PDMA pages, so that the vFPGA user registers
+ * can be mapped with MMAP_CTRL_P2P and registered with AMD GPUs; optional, leaves p2p_shell NULL if not available
+ */
+void alloc_p2p_pages(struct bus_driver_data *data);
+
+/// Releases the P2PDMA pages; opposite of alloc_p2p_pages; all user mappings of them must be gone
+void free_p2p_pages(struct bus_driver_data *data);
+
 /// Initialize general (not used by individual vFPGAs) spin locks used in Coyote; used to protect shared resources and ensure safe access
 void init_spin_locks(struct bus_driver_data *data);
 

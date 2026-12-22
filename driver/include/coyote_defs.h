@@ -48,6 +48,7 @@
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
 #include <linux/memremap.h>
+#include <linux/pci-p2pdma.h>
 #include <linux/sched/mm.h>
 #include <linux/highmem.h>
 #include <linux/version.h>
@@ -363,6 +364,9 @@ extern bool en_hmm;
 #define MAX_N_MAP_PAGES 256  
 #define MAX_N_MAP_HUGE_PAGES 256
 #define MAX_N_REGIONS 16
+
+// Start of the shell BAR that is backed by P2PDMA pages: shell registers and the control regions of all vFPGAs, 2 MB aligned
+#define P2P_SHELL_SIZE ALIGN(VFPGA_CTRL_OFFS + MAX_N_REGIONS * VFPGA_CTRL_SIZE, SZ_2M)
 #define BUFF_NEEDS_EXP_SYNC_RET_CODE 99
 
 // Reconfiguration constants
@@ -405,6 +409,7 @@ extern bool en_hmm;
 #define MMAP_CNFG 0x1
 #define MMAP_CNFG_AVX 0x2
 #define MMAP_CTRL 0x3
+#define MMAP_CTRL_P2P 0x4
 #define MMAP_RECONFIG 0x100
 
 // vFPGA IOCTL calls; see vfpga_ops.c for more details
@@ -1157,6 +1162,7 @@ struct bus_driver_data {
     void *__iomem bar[CYT_BARS];            /* The BARs that are mapped to the kernel space*/
     unsigned long bar_phys_addr[CYT_BARS];  /* Physical address of each BAR */
     unsigned long bar_len[CYT_BARS];        /* Size (in bytes) of each BAR; determined by the QDMA/XDMA configuration; see cr_pci.tcl for more details */
+    void *p2p_shell;                        /* Start of the shell BAR backed by P2PDMA pages (P2P_SHELL_SIZE); NULL if not available */
 
     #ifdef PLATFORM_ULTRASCALE_PLUS
     // XDMA engines metadata

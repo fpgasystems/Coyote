@@ -248,6 +248,51 @@ void free_card_resources(struct bus_driver_data *data) {
     }
 }
 
+void alloc_p2p_pages(struct bus_driver_data *data) {
+    int ret_val = -ENODEV;
+    struct pci_dev *pdev = data->pci_dev;
+
+    // bar[] skips absent BARs, so look up the PCI resource index of the shell BAR
+    for (int i = 0; i < MAX_NUM_BARS; i++) {
+        if (pci_resource_start(pdev, i) == data->bar_phys_addr[BAR_SHELL_CONFIG]) {
+            ret_val = pci_p2pdma_add_resource(pdev, i, P2P_SHELL_SIZE, 0);
+            break;
+        }
+    }
+
+    // Allocate all pages, so that the driver owns them and the kernel never hands them out
+    if (!ret_val) {
+        data->p2p_shell = pci_alloc_p2pmem(pdev, P2P_SHELL_SIZE);
+        if (!data->p2p_shell) { ret_val = -ENOMEM; }
+    }
+    if (ret_val) {
+        pr_info("no P2PDMA pages for the vFPGA user registers (%d), MMAP_CTRL_P2P disabled\n", ret_val);
+        return;
+    }
+
+    // Since Linux 6.15, free P2PDMA pages have a reference count of 0; hold one reference per page,
+    // as the kernel does for the pages it maps to user space, so that unmapping never frees a page
+    #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+        for (unsigned long offs = 0; offs < P2P_SHELL_SIZE; offs += PAGE_SIZE) {
+            set_page_count(virt_to_page(data->p2p_shell + offs), 1);
+        }
+    #endif
+    dbg_info("P2PDMA pages for the vFPGA user registers allocated\n");
+}
+
+void free_p2p_pages(struct bus_driver_data *data) {
+    if (!data->p2p_shell) { return; }
+
+    #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+        for (unsigned long offs = 0; offs < P2P_SHELL_SIZE; offs += PAGE_SIZE) {
+            set_page_count(virt_to_page(data->p2p_shell + offs), 0);
+        }
+    #endif
+    pci_free_p2pmem(data->pci_dev, data->p2p_shell, P2P_SHELL_SIZE);
+    data->p2p_shell = NULL;
+    dbg_info("P2PDMA pages for the vFPGA user registers released\n");
+}
+
 void init_spin_locks(struct bus_driver_data *data) {
     spin_lock_init(&data->card_lock);
     spin_lock_init(&data->stat_lock);

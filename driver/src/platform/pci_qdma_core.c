@@ -383,6 +383,9 @@ int pci_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
         goto err_mask;
     }
 
+    // P2PDMA pages for the vFPGA user registers (optional)
+    alloc_p2p_pages(bd_data);
+
     // Memory map registers into the kernel space
     bd_data->stat_cnfg = ioremap(bd_data->bar_phys_addr[BAR_STAT_CONFIG] + FPGA_STAT_CNFG_OFFS, FPGA_STAT_CNFG_SIZE);
     bd_data->shell_cnfg = ioremap(bd_data->bar_phys_addr[BAR_SHELL_CONFIG] + FPGA_SHELL_CNFG_OFFS, FPGA_SHELL_CNFG_SIZE);
@@ -509,6 +512,7 @@ err_read_shell_cnfg:
 err_queues:
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
+    free_p2p_pages(bd_data);
 err_mask:
     unmap_bars(bd_data, pdev);
 err_map:
@@ -558,6 +562,9 @@ void pci_remove(struct pci_dev *pdev) {
     // Unmap ioremap'd register windows
     if (bd_data->stat_cnfg) { iounmap((void __iomem *)bd_data->stat_cnfg); }
     if (bd_data->shell_cnfg) { iounmap((void __iomem *)bd_data->shell_cnfg); }
+
+    // Release the P2PDMA pages before the BARs go
+    free_p2p_pages(bd_data);
 
     // Unmap QDMA BARs
     unmap_bars(bd_data, pdev);

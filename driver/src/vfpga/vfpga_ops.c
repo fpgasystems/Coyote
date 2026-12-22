@@ -646,6 +646,38 @@ int vfpga_dev_mmap(struct file *file, struct vm_area_struct *vma) {
 
     vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 
+    // Memory map the same user registers with P2PDMA pages instead of a raw PFN mapping, so that AMD GPUs
+    // can register the mapping (hipHostRegister); the driver holds a reference to each page (see alloc_p2p_pages)
+    if (vma->vm_pgoff == MMAP_CTRL_P2P) {
+        void *kaddr;
+        unsigned long i, n_pages;
+        int ret_val;
+
+        if (!device->bd_data->p2p_shell) {
+            return -EOPNOTSUPP;
+        }
+
+        kaddr = device->bd_data->p2p_shell + VFPGA_CTRL_OFFS + device->id * VFPGA_CTRL_SIZE + VFPGA_CTRL_USER_OFFS;
+        n_pages = min_t(unsigned long, vma->vm_end - vma->vm_start, VFPGA_CTRL_USER_SIZE) >> PAGE_SHIFT;
+        dbg_info("fpga dev. %d, memory mapping user ctrl region with P2PDMA pages, %lu pages\n", device->id, n_pages);
+
+        // As set by remap_pfn_range for MMAP_CTRL; in particular, core dumps must not read the registers
+        #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+            vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
+        #else
+            vma->vm_flags |= VM_DONTEXPAND | VM_DONTDUMP;
+        #endif
+
+        for (i = 0; i < n_pages; i++) {
+            ret_val = vm_insert_page(vma, vma->vm_start + (i << PAGE_SHIFT), virt_to_page(kaddr + (i << PAGE_SHIFT)));
+            if (ret_val) {
+                pr_warn("vm_insert_page failed for user ctrl region, ret_val: %d\n", ret_val);
+                return ret_val;
+            }
+        }
+        return 0;
+    }
+
     // Memory map user registers (CSR) in vFPGAs; the ones parsed from axi_ctrl interface in the vFPGA
     if (vma->vm_pgoff == MMAP_CTRL) {
         dbg_info(
