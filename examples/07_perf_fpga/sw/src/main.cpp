@@ -34,7 +34,6 @@
 #include <coyote/cThread.hpp>
 
 // Constants
-#define CLOCK_PERIOD_NS 4
 #define DEFAULT_VFPGA_ID 0
 
 #define N_LATENCY_REPS 1
@@ -62,7 +61,7 @@ enum class BenchmarkOperation: uint8_t {
 // the thread object which can lead to undefined behaviour and bugs. 
 double run_bench(
     coyote::cThread &coyote_thread, unsigned int size, int *mem, 
-    unsigned int transfers, unsigned int n_runs, BenchmarkOperation oper
+    unsigned int transfers, unsigned int n_runs, BenchmarkOperation oper, double clock_period_ns
 ) {
     // Randomly initialise the data
     for (int i = 0; i < size / sizeof(int); i++) {
@@ -86,7 +85,7 @@ double run_bench(
         while (!coyote_thread.getCSR(static_cast<uint32_t>(BenchmarkRegisters::DONE_REG))) {}
 
         // Read from time register and convert to ns
-        return (double) coyote_thread.getCSR(static_cast<uint32_t>(BenchmarkRegisters::TIMER_REG)) * (double) CLOCK_PERIOD_NS;
+        return (double) coyote_thread.getCSR(static_cast<uint32_t>(BenchmarkRegisters::TIMER_REG)) * clock_period_ns;
     };
 
     // Run benchmark
@@ -103,13 +102,15 @@ int main(int argc, char *argv[]) {
     // CLI arguments
     bool operation;
     unsigned int n_runs, min_size, max_size;
+    double clock_mhz;
 
     boost::program_options::options_description runtime_options("Coyote Perf FPGA Options");
     runtime_options.add_options()
         ("operation,o", boost::program_options::value<bool>(&operation)->default_value(false), "Benchmark operation: READ(0) or WRITE(1)")
         ("runs,r", boost::program_options::value<unsigned int>(&n_runs)->default_value(50), "Number of times to repeat the test")
         ("min_size,x", boost::program_options::value<unsigned int>(&min_size)->default_value(64), "Starting (minimum) transfer size")
-        ("max_size,X", boost::program_options::value<unsigned int>(&max_size)->default_value(4 * 1024 * 1024), "Ending (maximum) transfer size");
+        ("max_size,X", boost::program_options::value<unsigned int>(&max_size)->default_value(4 * 1024 * 1024), "Ending (maximum) transfer size")
+        ("clock,c", boost::program_options::value<double>(&clock_mhz)->default_value(250), "Frequency of the vFPGA clock (ACLK_F) in MHz, to convert the timer to ns");
     boost::program_options::variables_map command_line_arguments;
     boost::program_options::store(boost::program_options::parse_command_line(argc, argv, runtime_options), command_line_arguments);
     boost::program_options::notify(command_line_arguments);
@@ -119,7 +120,8 @@ int main(int argc, char *argv[]) {
     std::cout << "Benchmark operation: " << (operation ? "WRITE" : "READ") << std::endl;
     std::cout << "Number of test runs: " << n_runs << std::endl;
     std::cout << "Starting transfer size: " << min_size << std::endl;
-    std::cout << "Ending transfer size: " << max_size << std::endl << std::endl;
+    std::cout << "Ending transfer size: " << max_size << std::endl;
+    std::cout << "vFPGA clock: " << clock_mhz << " MHz" << std::endl << std::endl;
 
     // Create Coyote thread and allocate memory for the transfer
     coyote::cThread coyote_thread(DEFAULT_VFPGA_ID, getpid());
@@ -136,12 +138,12 @@ int main(int argc, char *argv[]) {
         std::cout << "Size: " << std::setw(8) << curr_size << "; ";
         
         // Run throughput test
-        double throughput_time = run_bench(coyote_thread, curr_size, mem, N_THROUGHPUT_REPS, n_runs, oper);
+        double throughput_time = run_bench(coyote_thread, curr_size, mem, N_THROUGHPUT_REPS, n_runs, oper, 1000.0 / clock_mhz);
         double throughput = ((double) N_THROUGHPUT_REPS * (double) curr_size) / (1024.0 * 1024.0 * throughput_time * 1e-9);
         std::cout << "Average throughput: " << std::setw(8) << throughput << " MB/s; ";
         
         // Run latency test
-        double latency_time = run_bench(coyote_thread, curr_size, mem, N_LATENCY_REPS, n_runs, oper);
+        double latency_time = run_bench(coyote_thread, curr_size, mem, N_LATENCY_REPS, n_runs, oper, 1000.0 / clock_mhz);
         std::cout << "Average latency: " << std::setw(8) << latency_time / 1e3 << " us" << std::endl;
 
         // Update size and proceed to next iteration
