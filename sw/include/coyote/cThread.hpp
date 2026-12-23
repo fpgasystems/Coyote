@@ -107,6 +107,12 @@ protected:
 	/// User-defined control registers, which can be parsed using axi_ctrl in the vFPGA
 	volatile uint64_t *ctrl_reg = { 0 };
 
+	/// User-defined control registers mapped with P2PDMA pages (MMAP_CTRL_P2P), registered with AMD GPUs in mapCSRToGpu
+	volatile uint64_t *ctrl_reg_p2p = { 0 };
+
+	/// GPU pointer to the user-defined control registers, set by mapCSRToGpu
+	volatile uint64_t *gpu_ctrl_reg = { 0 };
+
 	/// Pointer to writeback region, if enabled
 	volatile uint32_t *wback = { 0 };
 
@@ -320,6 +326,19 @@ protected:
 	 * @return Value of the register at the specified offset
 	 */
 	uint64_t getCSR(uint32_t offs) const ;
+
+	/**
+	 * @brief Maps the user control registers (see setCSR and getCSR) into the current GPU, so that GPU kernels can access them
+	 *
+	 * Requires the software to be compiled with EN_ROCM or EN_CUDA; the current GPU is selected with hipSetDevice or cudaSetDevice.
+	 * AMD GPUs register the driver's MMAP_CTRL_P2P mapping, which needs a kernel with CONFIG_PCI_P2PDMA;
+	 * NVIDIA GPUs register the MMAP_CTRL mapping as I/O memory. The GPU mapping stays valid until the cThread is destroyed;
+	 * further calls return the same pointer. Writes from the GPU are not guaranteed to reach the vFPGA in program order,
+	 * so use __threadfence_system() before a write that must follow earlier ones (e.g., a start bit).
+	 *
+	 * @return GPU pointer to the user control registers, indexed like setCSR and getCSR
+	 */
+	volatile uint64_t* mapCSRToGpu();
 	
 	// The following functions are various implementation of the invoke function, which are used to trigger data movement operations
 	// There are different implementation for the different types of operations (sync, local, rdma, tcp) to ensure type safety at compile-time

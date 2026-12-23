@@ -211,7 +211,7 @@ Consequences:
 
 ## Driver & software interaction
 
-The static layer has **no direct user-space access**: user space never `mmap`s BAR0 (`MMAP_*` in [coyote_defs.h](../../../driver/include/coyote_defs.h) are `MMAP_WB`/`MMAP_CNFG`/`MMAP_CNFG_AVX`/`MMAP_CTRL` for vFPGAs and `MMAP_RECONFIG` for bitstream buffers). All static-register access is from kernel code via `bd_data->stat_cnfg` (`ioremap` of BAR0, set in `pci_probe`).
+The static layer has **no direct user-space access**: user space never `mmap`s BAR0 (`MMAP_*` in [coyote_defs.h](../../../driver/include/coyote_defs.h) are `MMAP_WB`/`MMAP_CNFG`/`MMAP_CNFG_AVX`/`MMAP_CTRL`/`MMAP_CTRL_P2P` for vFPGAs and `MMAP_RECONFIG` for bitstream buffers). All static-register access is from kernel code via `bd_data->stat_cnfg` (`ioremap` of BAR0, set in `pci_probe`).
 
 Forward path (SW -> HW), PR as the main user:
 

@@ -66,9 +66,9 @@ Members ([cThread.hpp](../../sw/include/coyote/cThread.hpp)): `fd`, `vfid`, `cti
 6. If `fcnfg.en_rdma`: `IOCTL_GET_IP_ADDRESS`; init local `ibvQ`: GID from IP, `qpn = ((vfid & 0xf) << 6) | (ctid & 0x3f)`, random 24-bit `psn`, `rkey = 0`.
 7. `mmapFpga()`, `clearCompleted()`.
 
-**Destructor** ([cThread.cpp](../../sw/src/cThread.cpp), `cThread::~cThread`): unlock `vlock` if held; `freeMem` every mapped buffer; `munmapFpga`; if event thread (`efd != -1`): `IOCTL_UNREGISTER_EVENTFD`, write `terminate_efd`, join, close fds; then `IOCTL_UNREGISTER_CTID` (after the event thread, as another cThread could otherwise reuse the `ctid`); `closeConn()` if RDMA connected; `close(fd)`.
+**Destructor** ([cThread.cpp](../../sw/src/cThread.cpp), `cThread::~cThread`): unlock `vlock` if held; `freeMem` every mapped buffer; `munmapFpga` (also unregisters the GPU mapping of `mapCSRToGpu`); if event thread (`efd != -1`): `IOCTL_UNREGISTER_EVENTFD`, write `terminate_efd`, join, close fds; then `IOCTL_UNREGISTER_CTID` (after the event thread, as another cThread could otherwise reuse the `ctid`); `closeConn()` if RDMA connected; `close(fd)`.
 
-**Access levels** ([cThread.hpp](../../sw/include/coyote/cThread.hpp)): all members, `mmapFpga/munmapFpga`, `postCmd`, `sendAck/readAck`, `avxRegs` are `protected`; from the `public:` section: ctor/dtor, `doArpLookup`, `writeQpContext`, `userMap/userUnmap`, `getMem/freeMem`, `setCSR/getCSR`, `invoke` x5, `checkCompleted/clearCompleted`, `connSync`, `initRDMA/closeConn`, `lock/unlock`, getters `getVfid/getCtid/getHpid/getQpair`, `printDebug`. Registers can only be reached through these (subclass to access more).
+**Access levels** ([cThread.hpp](../../sw/include/coyote/cThread.hpp)): all members, `mmapFpga/munmapFpga`, `postCmd`, `sendAck/readAck`, `avxRegs` are `protected`; from the `public:` section: ctor/dtor, `doArpLookup`, `writeQpContext`, `userMap/userUnmap`, `getMem/freeMem`, `setCSR/getCSR`, `mapCSRToGpu`, `invoke` x5, `checkCompleted/clearCompleted`, `connSync`, `initRDMA/closeConn`, `lock/unlock`, getters `getVfid/getCtid/getHpid/getQpair`, `printDebug`. Registers can only be reached through these (subclass to access more).
 
 **`mmapFpga`** ([cThread.cpp](../../sw/src/cThread.cpp)) - offsets are `index << PAGE_SHIFT` ([cDefs.hpp](../../sw/include/coyote/cDefs.hpp), `MMAP_*` constants) -> driver `vm_pgoff` ([driver.md](driver.md#device-nodes-ioctls-and-mmap)):
 
@@ -77,6 +77,7 @@ Members ([cThread.hpp](../../sw/include/coyote/cThread.hpp)): `fd`, `vfid`, `cti
 | `cnfg_reg_avx` | `EN_AVX` build and `fcnfg.en_avx` | `MMAP_CNFG_AVX` (2) | 256 KB |
 | `cnfg_reg` | otherwise | `MMAP_CNFG` (1) | 64 KB |
 | `ctrl_reg` | always | `MMAP_CTRL` (3) | 64 KB |
+| `ctrl_reg_p2p` | `mapCSRToGpu` in an `EN_ROCM` build | `MMAP_CTRL_P2P` (4) | 64 KB |
 | `wback` | `fcnfg.en_wb` | `MMAP_WB` (0) | `4*64*4` B |
 
 **Register indices** (`CnfgAvxRegs` / `CnfgLegRegs` in [cDefs.hpp](../../sw/include/coyote/cDefs.hpp)): `CnfgAvxRegs` index = 256-bit register number (byte `32*n`); `CnfgLegRegs` index = 64-bit register number (byte `8*n`). For registers 0-15 they address the **same byte layout** (`vfpga_cnfg_regs` in [driver.md](driver.md#core-data-structures); AVX reg `n` = legacy reg `4n`): e.g. `CTRL_REG`: Avx 0 / Leg 0; `ISR_REG`: 1 / 4; `STAT_REG_0`: 2 / 8-11; `OFFLOAD_CTRL_REG`: 5 / 20; `NET_ARP_REG`: 9 / 36; `RDMA_CTX_REG`: 10 / 40-42; `RDMA_CONN_REG`: 11 / 44-46; `TCP_*`: 12-15 / 48,52,56,60. **The completion-counter windows do not share a layout**: AVX `STAT_DMA_REG`=64 is 256-bit reg `64+ctid` at byte `2048+32*ctid` (4 lanes: local rd/wr, remote rd/wr); legacy `STAT_DMA_REG`=64 is at byte `512+8*ctid` (local rd low32 / wr high32) and `STAT_RDMA_REG`=128 at byte `1024+8*ctid` (remote rd/wr) (`STAT_DMA_REG` in [cnfg_slave.sv](../../hw/hdl/shell/cnfg_slave.sv), [cnfg_slave_avx.sv](../../hw/hdl/shell/cnfg_slave_avx.sv)). RTL: [cnfg_slave_avx.sv](../../hw/hdl/shell/cnfg_slave_avx.sv), [cnfg_slave.sv](../../hw/hdl/shell/cnfg_slave.sv).
@@ -98,6 +99,8 @@ Members ([cThread.hpp](../../sw/include/coyote/cThread.hpp)): `fd`, `vfid`, `cti
 `clearCompleted()` zeroes the writeback slots and writes `CTRL_CLR_STAT | ctid<<10` to both command words (AVX: lanes 0 and 2 in one store). **Not** safe to call while operations are outstanding.
 
 **CSRs**: `setCSR(val, offs)` / `getCSR(offs)` -> `ctrl_reg[offs]` (64-bit slots = vFPGA `axi_ctrl`; direct mmap access, no ioctl; offset is a register *index*).
+
+**GPU access to CSRs**: `mapCSRToGpu()` returns a GPU pointer (`gpu_ctrl_reg`) to the same 64-bit slots for the current GPU (`hipSetDevice`/`cudaSetDevice`); repeated calls return it, `munmapFpga` unregisters it. `EN_ROCM`: `mmap(MMAP_CTRL_P2P)` -> `hipHostRegister(Mapped)` -> `hipHostGetDevicePointer`; `EN_CUDA`: `cudaHostRegister(ctrl_reg, Mapped|IoMemory)` -> `cudaHostGetDevicePointer`; otherwise it throws (sim: `ASSERT`). Why two mappings: [driver.md](driver.md#gpu-access-to-user-csrs). GPU stores may reach the vFPGA out of program order: `__threadfence_system()` before a start bit. Example [17_gpu_csr](../../examples/17_gpu_csr/).
 
 **Event thread** (`eventHandler` in [cThread.cpp](../../sw/src/cThread.cpp)): `epoll` on `efd` and `terminate_efd` (`MAX_EVENTS`=1). On `efd`: `eventfd_read` -> `IOCTL_GET_NOTIFICATION_VALUE{ctid}` -> `uisr(value)` -> `IOCTL_SET_NOTIFICATION_PROCESSED{ctid}`. `uisr` runs on the event thread (must be thread-safe); an exception there terminates the process.
 

@@ -113,6 +113,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+, VCK5000) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
 | [14_denim](../../examples/14_denim/) | Drop/delay/ECN-mark incoming RoCEv2 packets by rule (US+) | `EN_DENIM`, `DENIM_VFPGA_ID`, `EN_RDMA`, [services/network.md](services/network.md#71-denim) |
+| [17_gpu_csr](../../examples/17_gpu_csr/) | GPU kernel programs vFPGA registers (starts FPGA DMA, polls completion) | sw only; reuses 07 bitstream; `cThread::mapCSRToGpu`, `EN_ROCM`/`EN_CUDA` |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 

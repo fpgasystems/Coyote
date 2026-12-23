@@ -77,6 +77,8 @@ Coyote currently includes thirteen examples, covering the following concepts:
 
 **Example 14: DENIM network impairment [ADVANCED]:** Shows an in-path service that drops, delays or ECN-marks incoming RoCEv2 packets matching rules set from host software, for testing congestion control and loss recovery.
 
+**Example 17: GPU control of a vFPGA:** How a GPU kernel can write and read the registers of a vFPGA directly, to start FPGA data movement and wait for its completion without involving the CPU.
+
 Be sure to check out the accompanying README.md, in **Coyote/examples**, to get started with these examples and deploy them on your FPGA set-up.
 
 The above-mentioned examples include software examples in C++ as well as hardware examples in HLS and RTL. However, Coyote can also be used with Python via the pyCoyote library.
