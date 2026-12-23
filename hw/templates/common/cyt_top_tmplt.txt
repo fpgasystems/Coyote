@@ -395,8 +395,12 @@ module cyt_top (
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) axi_debug_hub_st2sh_1 ();
 {% endif %}
 {% if cnfg.en_aie %}
+{% set aie_xclk = cnfg.aclk_f|float == cnfg.sclk_f|float
+    and (not cnfg.en_net or not cnfg.en_nclk or cnfg.nclk_f|float == cnfg.sclk_f|float)
+    and (not cnfg.en_uclk or cnfg.uclk_f|float == cnfg.sclk_f|float) %}
 
     // AI Engine streams (static layer, cr_aie.tcl), at the shell clock
+    // If all shell clocks are xclk (use_single_clk in cr_ctrl.tcl), the static layer takes xclk directly, not looped through the shell
     wire aie_aclk;
     AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_sh2st [N_AIE_CHAN] ();
     AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_st2sh [N_AIE_CHAN] ();
@@ -478,7 +482,7 @@ module cyt_top (
 
     {% if cnfg.en_aie %}
         // AI Engine
-        .aie_aclk(aie_aclk),
+        .aie_aclk({% if aie_xclk %}xclk{% else %}aie_aclk{% endif %}),
         .s_axis_aie(axis_aie_sh2st),
         .m_axis_aie(axis_aie_st2sh),
 
