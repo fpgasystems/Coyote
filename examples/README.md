@@ -176,4 +176,6 @@ The following table shows the status of each example on Coyote-supported platfor
 | 12 Spinal HDL       	    |  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
 | 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 15 Multi-vFPGA GA-CVRP   	|  ✅  	|   ✅  	|   -  	|   -  	|   -  	| ❌          	|
-| 16 AI Engine (VCK5000 only) 	|  ❌  	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
+| 16 AI Engine (VCK5000 only) 	|  -  	|   -  	|   -  	|   -  	|   -  	| ❌          	|
+
+Example 16 uses the AI Engine, which only the VCK5000 has; see its [README](16_aie_matmul/README.md).

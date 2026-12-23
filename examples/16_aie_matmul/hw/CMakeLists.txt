@@ -43,7 +43,7 @@ set(N_STRM_AXI 2)
 set(EN_AIE 1)
 set(N_AIE_AXI 2)
 
-# The default placer leaves hold violations on the CPM4 (PCIe) crossing of the static layer; Explore removes them
+# Better timing closure
 set(PLACE_DIRECTIVE "Explore")
 
 # Confirm that the selected options are allowed
