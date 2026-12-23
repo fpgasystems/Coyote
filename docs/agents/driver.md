@@ -299,7 +299,7 @@ Directory `/sys/kernel/coyote_sysfs_<dev_id>/` created by `create_sysfs_entry` (
 
 ### GPU access to user CSRs
 
-GPU kernels write and read the user CSRs through a host mapping that is registered with the GPU (`cThread::mapCSRToGpu`, example [16_gpu_csr](../../examples/16_gpu_csr/)). The two vendors need opposite mappings:
+GPU kernels write and read the user CSRs through a host mapping that is registered with the GPU (`cThread::mapCSRToGpu`, example [17_gpu_csr](../../examples/17_gpu_csr/)). The two vendors need opposite mappings:
 - NVIDIA (`cudaHostRegisterIoMemory`) only accepts `VM_IO|VM_PFNMAP` mappings, i.e. `MMAP_CTRL` (`remap_pfn_range`), and refuses P2PDMA pages.
 - AMD (`hipHostRegister`, a KFD userptr resolved with `hmm_range_fault`) refuses `VM_IO|VM_PFNMAP` and needs struct pages, i.e. `MMAP_CTRL_P2P`.
 

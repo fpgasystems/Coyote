@@ -26,7 +26,7 @@
 
 # CMake configuration
 cmake_minimum_required(VERSION 3.16)
-project(example_16_gpu_csr)
+project(example_17_gpu_csr)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -43,7 +43,7 @@ endif()
 
 add_subdirectory(../../../sw ${CMAKE_BINARY_DIR}/coyote)
 
-message("*** Coyote Example 16: GPU Control of a vFPGA [Software] ***")
+message("*** Coyote Example 17: GPU Control of a vFPGA [Software] ***")
 
 # The source contains a GPU kernel: with ROCm it is compiled by hipcc (CXX=hipcc), with CUDA by nvcc
 if(EN_CUDA)

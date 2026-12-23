@@ -157,7 +157,7 @@ Three type of system requirements exist for Coyote:
     
     * All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
 
-* GPUs: When targeting GPU-FPGA P2P DMA (Example 6), Coyote supports AMD Instinct GPUs via ROCm >= 6.0 and NVIDIA GPUs via CUDA >= 12.2 with the open-source driver (required for DMA-Buf export support). Both require Linux >= 6.2. When GPU kernels access the registers of a vFPGA (Example 16), AMD GPUs require a Linux kernel with ``CONFIG_PCI_P2PDMA=y``.
+* GPUs: When targeting GPU-FPGA P2P DMA (Example 6), Coyote supports AMD Instinct GPUs via ROCm >= 6.0 and NVIDIA GPUs via CUDA >= 12.2 with the open-source driver (required for DMA-Buf export support). Both require Linux >= 6.2. When GPU kernels access the registers of a vFPGA (Example 17), AMD GPUs require a Linux kernel with ``CONFIG_PCI_P2PDMA=y``.
 
 **Does Coyote work on the AMD Alveo V80?** 
 
