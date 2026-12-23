@@ -29,6 +29,7 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
 | [scripts/unit_test/__init__.in.py](../../scripts/unit_test/__init__.in.py) | Template -> `<build>/coyote_test/__init__.py`; injects CMake values into `constants` |
 | [scripts/cr_prjcts/cr_sim.tcl.in](../../scripts/cr_prjcts/cr_sim.tcl.in) | Creates the xsim Vivado project (`<build>/sim/<proj>.xpr`) |
 | [sim/vl/](../../sim/vl/) | Verilator flow without Vivado: `configure.sh`, `build.sh`, `install_verilator.sh`, `verilator.env` (the pin), `models/` (Verilog models of Xilinx IP). See "Mode C" |
+| [sim/shell/rdma_meta_tx_arbiter/](../../sim/shell/rdma_meta_tx_arbiter/) | Standalone xsim testbench of one shell module, outside the vFPGA flow: `rdma_meta_tx_arbiter` with three vFPGAs (a READ takes no payload turn). `run.sh` renders `lynx_pkg.sv` without Vivado; `axis_fifo_models.sv` stands in for the two Xilinx FIFO IPs |
 | [cmake/FindCoyoteHW.cmake](../../cmake/FindCoyoteHW.cmake) | `sim` target (`add_custom_target(sim ...)`, `sim_dpi_c` dep), cache vars `UNIT_TEST_DIR`, `SIM_DPI_LIB_NAME`, `SIM_CLOCK_PERIOD` |
 | [hw/templates/common/user_logic_tmplt.txt](../../hw/templates/common/user_logic_tmplt.txt), [lynx_pkg_tmplt.txt](../../hw/templates/common/lynx_pkg_tmplt.txt) | Rendered into `<build>/sim/user_logic_c0_0.sv` / `lynx_pkg.sv` (DUT wrapper, `CLK_PERIOD`, `BUILD_DIR`, `N_*_AXI`, `EN_*`) |
 
