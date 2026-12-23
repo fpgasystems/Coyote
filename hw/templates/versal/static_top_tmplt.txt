@@ -56,6 +56,13 @@ module static_top (
     // Writeback interface
     metaIntf.s                              s_wback,
 
+{% if cnfg.en_aie %}
+    // AI Engine streams, into (s_axis_aie) and out of (m_axis_aie) the array, at aie_aclk (cr_aie.tcl)
+    input  logic                            aie_aclk,
+    AXI4S.s                                 s_axis_aie [N_AIE_CHAN],
+    AXI4S.m                                 m_axis_aie [N_AIE_CHAN],
+
+{% endif %}
 {% if cnfg.pcie_bifurcated %}
     // Second QDMA (PCIe bifurcation) and its shell
     output logic                            xresetn_1,
@@ -638,6 +645,17 @@ module static_top (
         .eos_resetn_1(eos_resetn_1),
         .xclk_1(xclk_1),
         .xresetn_1(xresetn_1),
+
+{% endif %}
+{% if cnfg.en_aie %}
+        // AI Engine streams
+    {% for k in range(0, cnfg.n_reg * cnfg.n_aie_axi) %}
+    {% for sig in ['tdata', 'tkeep', 'tlast', 'tready', 'tvalid'] %}
+        .axis_aie_in_{{ k }}_{{ sig }}(s_axis_aie[{{ k }}].{{ sig }}),
+        .axis_aie_out_{{ k }}_{{ sig }}(m_axis_aie[{{ k }}].{{ sig }}),
+    {% endfor %}
+    {% endfor %}
+        .aie_aclk(aie_aclk),
 
 {% endif %}
         // Clocks, resets

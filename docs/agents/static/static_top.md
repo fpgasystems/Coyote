@@ -11,6 +11,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | [static_top_tmplt.txt (Versal)](../../../hw/templates/versal/static_top_tmplt.txt) | Jinja template of `static_top` for V80 (QDMA, `pr_ctrl_versal`) |
 | [cr_pci.tcl (US+)](../../../hw/bd/ultrascale_plus/cr_pci.tcl) | Block design `design_static`: XDMA, clk_wiz, reset controllers, address segments |
 | [cr_pci.tcl (Versal)](../../../hw/bd/versal/cr_pci.tcl) | Block design `design_static`: CIPS (CPM5 QDMA), AXI NoC, smartconnects, clk_wizard |
+| [cr_aie.tcl](../../../hw/bd/versal/cr_aie.tcl) | VCK5000 with `EN_AIE`: `ai_engine_0` in `design_static`, configured from the PMC through `axi_noc_0/M04_AXI` (`0x200_0000_0000`), `N_REGIONS * N_AIE_AXI` streams `axis_aie_in/out_<k>` at the input clock `aie_aclk` ([aie.md](../services/aie.md)) |
 | [static_slave.sv](../../../hw/hdl/static/static_slave.sv) | Static AXI4-Lite register file (PR control, DMA stats, QDMA prefetch tag) |
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv) | Selects decouple/eos_resetn source: SW register vs VIO |
 | [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Register slicing + decoupling of all static<->shell interfaces; instantiates `wback_dma` |

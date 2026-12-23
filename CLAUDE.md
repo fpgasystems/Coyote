@@ -42,11 +42,12 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - When editing software files, ensure the driver compiles without any new warnings or errors. 
 
 ### Examples
-- Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6) and reconfiguration (Example 5) are unsupported in sim.
+- Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6), reconfiguration (Example 5) and the AI Engine (Example 16) are unsupported in sim.
 
 ## Gotchas
 - The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`. The VCK5000 has no prebuilt static layer: static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`).
 - Networking (`EN_RDMA`/`EN_TCP`/`EN_SNIFFER`) is a CMake fatal error on the V80. The sniffer needs `EN_RDMA`.
+- AI Engine (`EN_AIE`, VCK5000 only): never place PLIOs by hand, see [aie.md](docs/agents/services/aie.md).
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.
 - In the app flow (`BUILD_APP`), shell parameters from `export.cmake` override any `-D` you pass.
 - `N_REGIONS` ≤ 15: MSI-X vector 15 is reserved for reconfiguration.

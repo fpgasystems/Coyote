@@ -44,6 +44,7 @@ Code is the source of truth: everything below was derived from `hw/constraints/*
   dynamic/impl/<board>_shell_{hbm,ddr_N,net_N,burn}.xdc   # board pins for shell-owned I/O (HBM refclk, DDR4, QSFP)
   dynamic/ddr/<board>_shell_ddr_N.xdc     # Versal only: DDR4 pins, added only when en_dcard
   dynamic/net/<board>_shell_mrmac.xdc     # VCK5000 only: QSFP reference clock and MRMAC timing, added only when en_net
+  (generated) <build>/aie/aie_pins.xdc    # VCK5000 with EN_AIE: LOC/BEL of the PLIOs (comp_aie.tcl, services/aie.md), added by link.tcl
   fplan/<board>_static_floorplan.xdc      # pblock_inst_shell (shell pblock). NOT the vFPGA pblocks
 ```
 

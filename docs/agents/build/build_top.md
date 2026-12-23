@@ -17,7 +17,7 @@
 | [scripts/impl/](../../../scripts/impl/) | `link.tcl.in`, `pnr_shell.tcl.in`, `bitgen.tcl.in`, `fix_bif.py.in` |
 | [scripts/dyn/](../../../scripts/dyn/) | `flow_dyn_ultrascale_plus.tcl.in`, `flow_dyn_versal.tcl.in`, `flow_app.tcl.in` (per-vFPGA-config PnR for PR) |
 | [scripts/ip_inst/](../../../scripts/ip_inst/) | `*_infrastructure.tcl`: Vivado IP instantiation (sourced by `cr_*`) |
-| [scripts/apps/](../../../scripts/apps/) | `comp_hls.tcl.in`, `comp_spinal.tcl.in`, `build.sbt` (user HLS / SpinalHDL kernels) |
+| [scripts/apps/](../../../scripts/apps/) | `comp_hls.tcl.in`, `comp_spinal.tcl.in`, `build.sbt` (user HLS / SpinalHDL kernels), `comp_aie.tcl.in` (AI Engine graph, [aie.md](../services/aie.md)) |
 | [hw/templates/](../../../hw/templates/) | Jinja `*_tmplt.txt` (common / ultrascale_plus / versal), see [README](../../../hw/templates/README.md) |
 | [hw/checkpoints/](../../../hw/checkpoints/) | Pre-routed, locked static checkpoints (`static_routed_locked_{u55c,u280,u250,u200}.dcp`, `..._v80_gen{4,5}.dcp`, `static_synthed_v80_gen{4,5}.dcp`) |
 | [hw/bd/](../../../hw/bd/) | Block-design Tcl (`cr_pci`, `cr_ctrl`, `cr_hbm`, `cr_ddr`, ...), sourced from `cr_static/cr_shell` |
@@ -125,7 +125,7 @@ Notes:
 ### Flow per target (what each stage runs)
 
 ```
-make project   [services?] [comp_hls.tcl] [comp_spinal.tcl] [cr_static.tcl] cr_shell.tcl cr_user.tcl      (static: all; shell: no cr_static; app: only cr_user, no services)
+make project   [services?] [comp_hls.tcl] [comp_spinal.tcl] [comp_aie.tcl] [cr_static.tcl] cr_shell.tcl cr_user.tcl      (static: all; shell: no cr_static; app: only cr_user, no services; comp_aie: EN_AIE only)
 make synth     [synth_static] -> [synth_shell] -> synth_user      (app flow: synth_user only)
 make link      link.tcl        -> checkpoints/shell_linked.dcp
 make shell     pnr_shell.tcl   -> shell_opted/placed/phys_opted/routed.dcp (+ static_routed_locked.dcp if static flow)
@@ -169,6 +169,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
+| `EN_AIE`, `N_AIE_AXI`, `AIE_F`, `NR_AIE` | 0, 1, 1000, 6 | 0/1, `N_REGIONS*N_AIE_AXI` 1..8, MHz, stages | AI Engine streams `axis_aie_send/recv[N_AIE_AXI]`, graphs from the apps' `aie/` folders ([aie.md](../services/aie.md)) | VCK5000 only; needs `aiecompiler` on the `PATH` |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
 | `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not V80 (fatal) |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
@@ -234,6 +235,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1, vck5000: 4), not a user parameter.
+- `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell.
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
@@ -318,8 +320,9 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `flow_dyn_versal.tcl` | `app` (PR, Versal) | No subdivide/recombine: loads `static_synthed_<dev>_gen<N>.dcp` (scoped `inst_static`; static flow: this build's `static_synthed.dcp`, unscoped as in `link.tcl`), `shell_synthed.dcp`, user dcps + `FPLAN_PATH`; PnR each config; config 0 also saved as `shell_{linked,opted,placed,phys_opted,routed}.dcp`. Requires `FPLAN_PATH`, `EN_SHELL_PBLOCK=0`. `PCIE_BIFURCATED`: also `static/bifurcated`, shell 1's netlist and user dcps (suffix `_1`) and its `cfg(n_reg_1)` wrappers as further reconfig partitions |
 | `flow_app.tcl` | `app` (app flow) | Per config: link user dcps against `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` and PnR |
 | `bitgen.tcl` | `bitgen` | Non-PR: open `shell_routed.dcp`; PR: open each `config_<i>/shell_routed_c<i>.dcp` for the vFPGA partials, then (shell/static flow) US+ nested: open `shell_recombined.dcp` -> `shell_top.bin` + `cyt_top.bit`; US+ `EN_SHELL_PBLOCK=0` and Versal: reopen `shell_routed.dcp` (saved from config 0 by `flow_dyn`) -> `cyt_top.*` only; writes `.ltx` probes. Every image is written once per enabled variant (`variants`, see `COMPRESSED_BITSTREAM`) |
-| `fix_bif.py` | `bitgen` (Versal) | Inserts `boot_device { pcie }` into the `.bif` after `bitstream_master:` `id =`; then `bootgen -arch versal` regenerates `cyt_top.pdi` so it can be loaded through PCIe |
+| `fix_bif.py` | `bitgen` (Versal) | Inserts `boot_device { pcie }` into the `.bif` after `bitstream_master:` `id =`; with a second argument (`EN_AIE`, static flow without PR) appends the AI Engine graph as `aie_image`; then `bootgen -arch versal` regenerates `cyt_top.pdi` so it can be loaded through PCIe |
 | `comp_hls.tcl` | `project` | For each `hls/<kernel>/` dir: copies sources, `csynth_design`, `export_design -ipname <kernel>_hls_ip -vendor user.org -version 1.0`, copies to `iprepo/<kernel>_hls_ip`. Clock = `UCLK_P` if `EN_UCLK` else `ACLK_P`, uncertainty `HLS_CLOCK_UNCERTAINTY`%. Top function name must equal directory/file name `<kernel>` |
+| `comp_aie.tcl` | `project` (`EN_AIE`) | PLIO placement per vFPGA band; writes `<build>/aie/aie_pins.xdc` (added by `link.tcl`), `coyote_plio.h`, `aie_top.cpp` (the vFPGAs' `aie/graph.h`), runs `aiecompiler` into `<build>/aie/Work` (skipped without graphs); see [aie.md](../services/aie.md) |
 | `comp_spinal.tcl` | `project` | For each `spinal/<kernel>/*.scala`: copies [build.sbt](../../../scripts/apps/build.sbt) (SpinalHDL 1.14.2, Scala 2.13.18), `sbt "runMain <kernel>Verilog"`, expects `gen/*.v`; needs `sbt` + JDK >= 11; exits silently if no spinal kernels |
 
 ### IP instantiation scripts ([scripts/ip_inst/](../../../scripts/ip_inst/))
@@ -327,7 +330,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | Script | Sourced by | IPs created (versions: `xilinx.com:ip:<name>`) |
 |---|---|---|
 | `pci_infrastructure.tcl` | `cr_static` | `axi_register_slice` 2.1, `axis_register_slice` 1.1 (static 512/32/req 96), PR path (`pr_clock_converter`, `pr_dwidth_converter`, `pr_reg_slice`), data FIFOs (WB, slave); US+: `debug_bridge_static`, `debug_hub_static`, VIOs; Versal: QDMA register slices, `ecc` (`qdma_ecc`). XDMA/QDMA/CIPS themselves come from the BD `hw/bd/<arch>/cr_pci.tcl` |
-| `shell_infrastructure.tcl` | `cr_shell` | `proc_sys_reset` x3 (a/n/u), HBM/stripe `axis_data_fifo`s, TLB/cch FIFOs; US+: `debug_bridge_dynamic`, VIOs, `axi_crossbar` `dyn_crossbar_<i>` per region (Versal uses SmartConnect BD `cr_xbar.tcl` instead) |
+| `shell_infrastructure.tcl` | `cr_shell` | `proc_sys_reset` x3 (a/n/u), HBM/stripe `axis_data_fifo`s, TLB/cch FIFOs; US+: `debug_bridge_dynamic`, VIOs, `axi_crossbar` `dyn_crossbar_<i>` per region (Versal uses SmartConnect BD `cr_xbar.tcl` instead); `axis_register_slice_128` with `EN_AIE`, `axis_clock_converter_aie` (128 bits) with `EN_AIE` and `EN_UCLK` |
 | `common_infrastructure.tcl` | `cr_shell`, `cr_user`, `cr_sim` | register slices, clock converters (`axil_clock_converter`; Versal: SmartConnect BD), `axis_clock_converter`s, `axis_data_fifo`s for meta/req queues; data FIFOs sized by `PMTU_BYTES` x `N_OUTSTANDING` |
 | `memory_infrastructure.tcl` | `cr_shell` if `EN_CARD` | Versal HBM: `clk_wizard` `clk_gen_hbm`; DDR4 IPs for u200/u250/u280 |
 | `network_infrastructure.tcl` | `cr_shell` if `EN_NET` | VIOs, `cmac_usplus_axis_0` (per device/QSFP; needs CMAC license), CC/FIFO/slices for RDMA/TCP, HLS IPs `rocev2_ip` 0.82 (RDMA), `toe_ip` 1.6 + `hash_table_ip` 1.0 (TCP), `ethernet_frame_padding_512_ip` |
@@ -346,6 +349,7 @@ Build dir layout (`<build>` = cmake binary dir):
 | `checkpoints/{static,shell,config_<i>}/`, `checkpoints/*.dcp` | `*_synthed.dcp`, `shell_{linked,opted,placed,phys_opted,routed}.dcp`, `shell_subdivided/recombined/routed_locked.dcp`, `static_routed_locked.dcp` (static flow) |
 | `reports/`, `logs/` | utilization/timing/DRC per stage and config |
 | `bitstreams/` | Final images, below |
+| `aie/` | `EN_AIE`: `comp_aie.tcl` outputs (`aie_pins.xdc`, `coyote_plio.h`, `aie_top.cpp`, `aiecompiler.log`, `Work/` with the CDOs for `bitgen`) |
 | `*_1`, `*_1.tcl`, `iprepo_1/` | `PCIE_BIFURCATED`: shell 1's scripts, projects, HLS IPs, netlists and reports, named as shell 0's with `_1` appended (§2.1) |
 
 | Flow / arch | File | Use |

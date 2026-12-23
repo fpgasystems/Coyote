@@ -394,6 +394,17 @@ module cyt_top (
     // Debug hub of the second shell
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) axi_debug_hub_st2sh_1 ();
 {% endif %}
+{% if cnfg.en_aie %}
+{% set aie_xclk = cnfg.aclk_f|float == cnfg.sclk_f|float
+    and (not cnfg.en_net or not cnfg.en_nclk or cnfg.nclk_f|float == cnfg.sclk_f|float)
+    and (not cnfg.en_uclk or cnfg.uclk_f|float == cnfg.sclk_f|float) %}
+
+    // AI Engine streams (static layer, cr_aie.tcl), at the shell clock
+    // If all shell clocks are xclk (use_single_clk in cr_ctrl.tcl), the static layer takes xclk directly, not looped through the shell
+    wire aie_aclk;
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_sh2st [N_AIE_CHAN] ();
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_st2sh [N_AIE_CHAN] ();
+{% endif %}
 
 {% if cnfg.fdev == 'u280' or cnfg.fdev == 'u50d'%}
     // The notorius D32 pin
@@ -469,6 +480,13 @@ module cyt_top (
         // Writeback
         .s_wback(wback_sh2st),
 
+    {% if cnfg.en_aie %}
+        // AI Engine
+        .aie_aclk({% if aie_xclk %}xclk{% else %}aie_aclk{% endif %}),
+        .s_axis_aie(axis_aie_sh2st),
+        .m_axis_aie(axis_aie_st2sh),
+
+    {% endif %}
     {% if cnfg.pcie_bifurcated %}
         // Second QDMA and shell
         .xclk_1(xclk_1),
@@ -711,6 +729,15 @@ module cyt_top (
         .c{{ i }}_ddr4_reset_n(c{{ i }}_ddr4_reset_n),
         .c{{ i }}_sys_clk_p(c{{ i }}_sys_clk_p),
         .c{{ i }}_sys_clk_n(c{{ i }}_sys_clk_n),
+    {% endfor %}
+    {% endif %}
+    {% if cnfg.en_aie %}
+        .aie_aclk(aie_aclk),
+    {% for k in range(0, cnfg.n_reg * cnfg.n_aie_axi) %}
+    {% for sig in ['tdata', 'tkeep', 'tlast', 'tready', 'tvalid'] %}
+        .m_axis_aie_{{ k }}_{{ sig }}(axis_aie_sh2st[{{ k }}].{{ sig }}),
+        .s_axis_aie_{{ k }}_{{ sig }}(axis_aie_st2sh[{{ k }}].{{ sig }}),
+    {% endfor %}
     {% endfor %}
     {% endif %}
     {% if cnfg.fdev == 'vcu118' %}

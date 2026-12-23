@@ -229,6 +229,7 @@ proc cr_bd_design_ctrl { parentCell } {
 
   # When all shell clocks run at sclk, drive them straight from xclk (no clock wizard)
   # A cascaded MMCM adds skew to the static-to-shell crossing; nclk is ignored without networking
+  # Same condition as aie_xclk in cyt_top_tmplt.txt
   set use_single_clk [expr {
     $cnfg(aclk_f) == $cnfg(sclk_f) &&
     ($cnfg(en_net) == 0 || $cnfg(en_nclk) == 0 || $cnfg(nclk_f) == $cnfg(sclk_f)) &&

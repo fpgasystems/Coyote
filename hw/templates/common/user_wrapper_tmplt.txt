@@ -126,6 +126,24 @@ module design_user_wrapper_{{ c_reg }} (
     (* io_buffer_type = "none" *) output logic                                axis_card_{{i}}_src_tvalid,
     {% endfor %}
 {% endif %}
+{% if cnfg.en_aie %}
+
+    {% for i in range(0, cnfg.n_aie_axi) %}
+    // AXI4S AI ENGINE SINK
+    (* io_buffer_type = "none" *) input  logic[AXI_AIE_BITS-1:0]              axis_aie_{{i}}_sink_tdata,
+    (* io_buffer_type = "none" *) input  logic[AXI_AIE_BITS/8-1:0]            axis_aie_{{i}}_sink_tkeep,
+    (* io_buffer_type = "none" *) input  logic                                axis_aie_{{i}}_sink_tlast,
+    (* io_buffer_type = "none" *) output logic                                axis_aie_{{i}}_sink_tready,
+    (* io_buffer_type = "none" *) input  logic                                axis_aie_{{i}}_sink_tvalid,
+
+    // AXI4S AI ENGINE SOURCE
+    (* io_buffer_type = "none" *) output logic[AXI_AIE_BITS-1:0]              axis_aie_{{i}}_src_tdata,
+    (* io_buffer_type = "none" *) output logic[AXI_AIE_BITS/8-1:0]            axis_aie_{{i}}_src_tkeep,
+    (* io_buffer_type = "none" *) output logic                                axis_aie_{{i}}_src_tlast,
+    (* io_buffer_type = "none" *) input  logic                                axis_aie_{{i}}_src_tready,
+    (* io_buffer_type = "none" *) output logic                                axis_aie_{{i}}_src_tvalid,
+    {% endfor %}
+{% endif %}
 
 {% if cnfg.en_rdma %}
     // RDMA DESCRIPTORS
@@ -492,6 +510,26 @@ module design_user_wrapper_{{ c_reg }} (
     assign axis_card_{{i}}_src_tlast            = axis_card_src[{{i}}].tlast;
     assign axis_card_{{i}}_src_tvalid           = axis_card_src[{{i}}].tvalid;
     assign axis_card_src[{{i}}].tready          = axis_card_{{i}}_src_tready;
+
+{% endfor %}
+{% endif %}
+{% if cnfg.en_aie %}
+    // AI Engine streams, to the user logic as they are
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_sink [N_AIE_AXI] (.*);
+    AXI4S #(.AXI4S_DATA_BITS(AXI_AIE_BITS)) axis_aie_src [N_AIE_AXI] (.*);
+
+{% for i in range(0, cnfg.n_aie_axi) %}
+    assign axis_aie_sink[{{i}}].tdata           = axis_aie_{{i}}_sink_tdata;
+    assign axis_aie_sink[{{i}}].tkeep           = axis_aie_{{i}}_sink_tkeep;
+    assign axis_aie_sink[{{i}}].tlast           = axis_aie_{{i}}_sink_tlast;
+    assign axis_aie_sink[{{i}}].tvalid          = axis_aie_{{i}}_sink_tvalid;
+    assign axis_aie_{{i}}_sink_tready           = axis_aie_sink[{{i}}].tready;
+
+    assign axis_aie_{{i}}_src_tdata             = axis_aie_src[{{i}}].tdata;
+    assign axis_aie_{{i}}_src_tkeep             = axis_aie_src[{{i}}].tkeep;
+    assign axis_aie_{{i}}_src_tlast             = axis_aie_src[{{i}}].tlast;
+    assign axis_aie_{{i}}_src_tvalid            = axis_aie_src[{{i}}].tvalid;
+    assign axis_aie_src[{{i}}].tready           = axis_aie_{{i}}_src_tready;
 
 {% endfor %}
 {% endif %}
@@ -1274,6 +1312,10 @@ module design_user_wrapper_{{ c_reg }} (
     {% if cnfg.en_mem %}
         .axis_card_recv(axis_card_recv_int),
         .axis_card_send(axis_card_send_int),
+    {% endif %}
+    {% if cnfg.en_aie %}
+        .axis_aie_recv(axis_aie_sink),
+        .axis_aie_send(axis_aie_src),
     {% endif %}
     {% if cnfg.en_rdma %}
         .axis_rreq_recv(axis_rdma_resp_int),
