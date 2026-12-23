@@ -60,6 +60,7 @@ Scope limits (verified in code): single vFPGA (config 0, region 0), no network (
 - Mailboxes: `ctrl_mbx`, `ack_mbx`, per-stream `host_{recv,send}_mbx[N_STRM_AXI]`, `card_*[N_CARD_AXI]`, `rdma_{rrsp,rreq}_{recv,send}_mbx[N_RDMA_AXI]`.
 - DUT port wiring: `rq_rd` only under `EN_RDMA`, `rq_wr` only under `EN_NET` (the drivers always exist).
 - "recv" = vFPGA receives data (`axis_*_recv`, driven by TB = sq_rd/LOCAL_READ path); "send" = vFPGA sends (`axis_*_send`, consumed by TB = sq_wr/LOCAL_WRITE path).
+- `EN_AIE`: not supported (`make sim` stops with an error), see [aie.md](services/aie.md#7-simulation).
 - `tb_user` has TCP port hooks but no TCP simulation (`//TODO: TCP Simulation`). `EN_VAR_DUMP` define adds `$dumpvars` to `dump.vcd` (separate from the Tcl-driven VCD).
 - `env_threads()` forks `ctrl_sim.run`, `notify_sim.run`, `mem_sim.run_sq_rd_recv/run_sq_wr_recv/run_ack`, `gen.run_gen`, and `*_mem_mock.run()` (per-stream `run_read_queue`/`run_write_queue`; `host_mem_mock.run()` only under `EN_STRM`, card under `EN_MEM`, RDMA under `EN_RDMA`).
 

@@ -40,6 +40,7 @@ FPGA
 | Shell / dynamic | [hw/templates/common/](../../hw/templates/common/) (`shell_top`, `shell_ctrl`, `dynamic_top`, `cyt_top`, `lynx_pkg`), [hw/hdl/shell/](../../hw/hdl/shell/), `cr_ctrl.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_ctrl.tcl), [Versal](../../hw/bd/versal/cr_ctrl.tcl)) | [shell/shell_top.md](shell/shell_top.md) |
 | Service: memory virtualization | [hw/hdl/mmu/](../../hw/hdl/mmu/) | [services/mmu.md](services/mmu.md) |
 | Service: card memory | `cr_hbm.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_hbm.tcl), [Versal](../../hw/bd/versal/cr_hbm.tcl)), `cr_ddr.tcl` ([US+](../../hw/bd/ultrascale_plus/cr_ddr.tcl), [Versal](../../hw/bd/versal/cr_ddr.tcl)), [hw/hdl/stripe/](../../hw/hdl/stripe/), [hw/hdl/cdma/](../../hw/hdl/cdma/) | [services/memory.md](services/memory.md) |
+| Service: AI Engine (VCK5000) | [cr_aie.tcl](../../hw/bd/versal/cr_aie.tcl), [comp_aie.tcl.in](../../scripts/apps/comp_aie.tcl.in), [dynamic_top_tmplt.txt](../../hw/templates/common/dynamic_top_tmplt.txt) (`AI ENGINE`) | [services/aie.md](services/aie.md) |
 | Service: networking | [hw/hdl/network/](../../hw/hdl/network/), [hw/services/network/](../../hw/services/network/) (HLS; git submodule, `git submodule update --init`) | [services/network.md](services/network.md) |
 | Application (vFPGA) | [user_wrapper_tmplt.txt](../../hw/templates/common/user_wrapper_tmplt.txt), [user_logic_tmplt.txt](../../hw/templates/common/user_logic_tmplt.txt), [hw/hdl/user/](../../hw/hdl/user/) | [user/user_top.md](user/user_top.md) |
 | Driver | [driver/](../../driver/) | [driver.md](driver.md) |
@@ -74,10 +75,11 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
 | Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only); `PCIE_BIFURCATED`: one HBM stack per shell; VCK5000: four DDR4 controllers, one block each ([memory.md](services/memory.md)) |
 | Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | V80: DCMAC 200G on QSFP port 0, static flow only, no RDMA retransmission (NET-22); VCK5000: MRMAC 100G on QSFP port 0 ([network.md](services/network.md#ultrascale-vs-versal)) |
+| AI Engine | none | VCK5000: `EN_AIE`, AIE array in the static BD, 128-bit streams per vFPGA, graphs loaded with the device image ([aie.md](services/aie.md)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400; VCK5000: static on the 250 MHz user clock of the CPM4 |
 | Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`); VCK5000: none, static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`, `PCIE_GEN=4`) |
 | Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma_core.c`; queue setup in `pci_qdma_cpm5_ext.c` or `pci_qdma_cpm4_ext.c`, selected at probe) |
-| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); V80 networking: 2025.1 or newer (DCMAC); VCK5000: 2022.2 to 2026.1 (static flow) |
+| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); V80 networking: 2025.1 or newer (DCMAC); VCK5000: 2022.2 to 2026.1 (static flow); `EN_AIE` verified with 2025.2 only, with `aiecompiler` of the same release |
 
 Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ultrascale_plus,versal}/`, `{% if cnfg.fpga_arch == ... %}` blocks in common templates, and `#ifdef PLATFORM_*` in the driver.
 
@@ -86,7 +88,7 @@ Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ul
 |---|---|
 | Flow | `FDEV_NAME`, `BUILD_STATIC` / `BUILD_SHELL` (default) / `BUILD_APP`; `SHELL_IDX` + `save_shell_config()` (per-shell configuration with `PCIE_BIFURCATED`) |
 | Regions / PR | `N_REGIONS` (≤15), `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `EN_SHELL_PBLOCK` |
-| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP`, `EN_SNIFFER` (needs `EN_RDMA`), `EN_NET_0/1` (QSFP, one at a time) |
+| Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_AIE`/`N_AIE_AXI` (VCK5000), `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP`, `EN_SNIFFER` (needs `EN_RDMA`), `EN_NET_0/1` (QSFP, one at a time) |
 | Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `SCLK_F`/`PCIE_GEN`/`PCIE_BIFURCATED` (Versal) |
 | Features | `EN_AVX`, `EN_WB`, `EN_STATS`, `HBM_SPLIT` (US+), `HBM_IMPL`/`HBM_ADDR_MAP` (Versal), `TLBS_*`/`TLBL_*` (TLB sizes) |
 
@@ -112,6 +114,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [10_app_reconfiguration](../../examples/10_app_reconfiguration/) | App reconfiguration + background service | `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `cService`, `cFunc`, `cConn` |
 | [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+, VCK5000) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
+| [16_aie_matmul](../../examples/16_aie_matmul/) | Matrix multiplication on the AI Engine (VCK5000) | `EN_AIE`, `axis_aie_*`, `aie/graph.h` ([aie.md](services/aie.md)) |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 
