@@ -73,10 +73,6 @@ module network_top #(
     AXI4S.s                     s_axis_rdma_rd_req,
     AXI4S.s                     s_axis_rdma_rd_rsp,
     AXI4S.m                     m_axis_rdma_wr,
-
-    // RDMA memory
-    input logic [63:0]          s_ddr_offset_addr_rdma,
-    AXI4.m                      m_axi_rdma_ddr,                   
 `endif
 
 `ifdef EN_TCP
@@ -262,24 +258,6 @@ AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_rdma_rd_req_aclk (.*);
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_rdma_rd_rsp_aclk (.*);
 AXI4S #(.AXI4S_DATA_BITS(AXI_NET_BITS)) axis_rdma_wr_aclk (.*);
 
-// RDMA memory
-metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) rdma_mem_rd_cmd_n_clk (.aclk(n_clk), .aresetn(n_resetn));
-metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) rdma_mem_wr_cmd_n_clk (.aclk(n_clk), .aresetn(n_resetn));
-metaIntf #(.STYPE(logic[MEM_STS_BITS-1:0])) rdma_mem_rd_sts_n_clk (.aclk(n_clk), .aresetn(n_resetn));
-metaIntf #(.STYPE(logic[MEM_STS_BITS-1:0])) rdma_mem_wr_sts_n_clk (.aclk(n_clk), .aresetn(n_resetn));
-AXI4S #(.AXI4S_DATA_BITS(AXI_DDR_BITS)) axis_rdma_mem_rd_n_clk (.aclk(n_clk), .aresetn(n_resetn));
-AXI4S #(.AXI4S_DATA_BITS(AXI_DDR_BITS)) axis_rdma_mem_wr_n_clk (.aclk(n_clk), .aresetn(n_resetn));
-
-metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) rdma_mem_rd_cmd_aclk (.*);
-metaIntf #(.STYPE(logic[MEM_CMD_BITS-1:0])) rdma_mem_wr_cmd_aclk (.*);
-metaIntf #(.STYPE(logic[MEM_STS_BITS-1:0])) rdma_mem_rd_sts_aclk (.*);
-metaIntf #(.STYPE(logic[MEM_STS_BITS-1:0])) rdma_mem_wr_sts_aclk (.*);
-AXI4S #(.AXI4S_DATA_BITS(AXI_DDR_BITS)) axis_rdma_mem_rd_aclk (.*);
-AXI4S #(.AXI4S_DATA_BITS(AXI_DDR_BITS)) axis_rdma_mem_wr_aclk (.*);
-
-logic [N_REG_NET_S0:0][63:0] ddr_offset_addr_rdma;
-AXI4 axi_rdma_ddr_slice ();
-
 // TCP/IP
 metaIntf #(.STYPE(tcp_listen_req_t)) tcp_listen_req_n_clk (.aclk(n_clk), .aresetn(n_resetn));
 metaIntf #(.STYPE(tcp_listen_rsp_t)) tcp_listen_rsp_n_clk (.aclk(n_clk), .aresetn(n_resetn));
@@ -353,12 +331,6 @@ network_stack inst_network_stack (
     .s_axis_rdma_rd_rsp(axis_rdma_rd_rsp_n_clk),
     .m_axis_rdma_wr(axis_rdma_wr_n_clk),
 
-    .m_rdma_mem_rd_cmd(rdma_mem_rd_cmd_n_clk),
-    .m_rdma_mem_wr_cmd(rdma_mem_wr_cmd_n_clk),
-    .s_rdma_mem_rd_sts(rdma_mem_rd_sts_n_clk),
-    .s_rdma_mem_wr_sts(rdma_mem_wr_sts_n_clk),
-    .s_axis_rdma_mem_rd(axis_rdma_mem_rd_n_clk),
-    .m_axis_rdma_mem_wr(axis_rdma_mem_wr_n_clk),
 `endif 
 
 `ifdef EN_TCP
@@ -467,12 +439,6 @@ network_slice_array #(
         .m_axis_rdma_rd_rsp_nclk(axis_rdma_rd_rsp_n_clk),
         .s_axis_rdma_wr_nclk(axis_rdma_wr_n_clk),
 
-        .s_rdma_mem_rd_cmd_nclk(rdma_mem_rd_cmd_n_clk),
-        .s_rdma_mem_wr_cmd_nclk(rdma_mem_wr_cmd_n_clk),
-        .m_rdma_mem_rd_sts_nclk(rdma_mem_rd_sts_n_clk),
-        .m_rdma_mem_wr_sts_nclk(rdma_mem_wr_sts_n_clk),
-        .m_axis_rdma_mem_rd_nclk(axis_rdma_mem_rd_n_clk),
-        .s_axis_rdma_mem_wr_nclk(axis_rdma_mem_wr_n_clk),
         
         // User
         .s_rdma_qp_interface_aclk(rdma_qp_interface_aclk_slice),
@@ -486,12 +452,6 @@ network_slice_array #(
         .s_axis_rdma_rd_rsp_aclk(axis_rdma_rd_rsp_aclk),
         .m_axis_rdma_wr_aclk(axis_rdma_wr_aclk),
 
-        .m_rdma_mem_rd_cmd_aclk(rdma_mem_rd_cmd_aclk),
-        .m_rdma_mem_wr_cmd_aclk(rdma_mem_wr_cmd_aclk),
-        .s_rdma_mem_rd_sts_aclk(rdma_mem_rd_sts_aclk),
-        .s_rdma_mem_wr_sts_aclk(rdma_mem_wr_sts_aclk),
-        .s_axis_rdma_mem_rd_aclk(axis_rdma_mem_rd_aclk),
-        .m_axis_rdma_mem_wr_aclk(axis_rdma_mem_wr_aclk),
 
         .nclk(n_clk),
         .nresetn(n_resetn),
@@ -528,41 +488,6 @@ network_slice_array #(
         .aclk(aclk),
         .aresetn(aresetn)
     );
-
-    // RDMA memory
-    net_mem_intf #(
-    `ifdef NET_DCMAC
-        .ENABLE(0),
-    `else
-        .ENABLE(1),
-    `endif
-        .UNALIGNED(1)
-    ) inst_rdma_mem_intf_0 (
-        .aclk(aclk),
-        .aresetn(aresetn),
-        .addr_offset(ddr_offset_addr_rdma[N_REG_NET_S0]),
-        .s_mem_rd_cmd(rdma_mem_rd_cmd_aclk),
-        .s_mem_wr_cmd(rdma_mem_wr_cmd_aclk),
-        .m_mem_rd_sts(rdma_mem_rd_sts_aclk),
-        .m_mem_wr_sts(rdma_mem_wr_sts_aclk),
-        .m_axis_rd_data(axis_rdma_mem_rd_aclk),
-        .s_axis_wr_data(axis_rdma_mem_wr_aclk),
-        .m_axi_mem(axi_rdma_ddr_slice)
-    );
-
-    // Memory commands slicing
-    assign ddr_offset_addr_rdma[0] = s_ddr_offset_addr_rdma;
-
-    always_ff @( posedge  aclk ) begin
-        if(~aresetn)
-            for(int i = 0; i < N_REG_NET_S0; i++)
-                ddr_offset_addr_rdma[i+1] <= 'X;
-        else
-            for(int i = 0; i < N_REG_NET_S0; i++)
-                ddr_offset_addr_rdma[i+1] <= ddr_offset_addr_rdma[i];
-    end    
-
-    axi_reg_array #(.N_STAGES(N_REG_NET_S0)) inst_ddr_rdma_reg (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_rdma_ddr_slice), .m_axi(m_axi_rdma_ddr));
 
 `endif
 

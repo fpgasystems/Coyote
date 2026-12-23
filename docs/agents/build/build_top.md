@@ -119,7 +119,7 @@ Exactly one of `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP` must be 1 (`NN != 1`
 
 Notes:
 - Static checkpoint rule: shell reconfiguration only works if current and new shell were linked against the **same** static checkpoint (PnR is non-deterministic). A static-flow build is therefore only interchangeable with itself ([examples/05_reconfigure_shell/README.md](../../../examples/05_reconfigure_shell/README.md)). See [../static/static_top.md](../static/static_top.md).
-- **App flow** (`validation_checks_hw()` else-branch): `include("${SHELL_PATH}/export.cmake")` re-imports most shell parameters (FDEV_NAME, FPGA_PART/ARCH, N_REGIONS, clocks, EN_*, COMP_CORES, BUILD_OPT, FPLAN_PATH, STATIC_PATH, HLS_CLOCK_UNCERTAINTY, ...) with plain `set()`, which **silently overrides** any `-D` or CMakeLists value for those variables in the app build (including `COMP_CORES`, `BUILD_OPT`, `FPLAN_PATH`). Exception: the `*_DIRECTIVE` variables and `PLACE_SUBDIRECTIVE`, where a non-empty app value wins (§4.4). Not exported (so they take the app build's own value/cache default): `N_CONFIG` (chosen by the app build), `DATA_DEST_BITS`, `VADDR_BITS`, `N_RDMA_CHAN`, `TCP_STACK_EN`/`ROCE_STACK_EN`, `NR_CC`, `SIM_*`, `EN_XTERM` - keep the first two at their shell values or the app's `lynx_pkg` will not match the shell. Consumes `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` (written by `flow_dyn` of the original shell build when `EN_PR=1`). Coyote v2 paper (arXiv:2504.21538, Fig. 7b): app flow cuts build time by ~15-20% vs shell flow on a U250.
+- **App flow** (`validation_checks_hw()` else-branch): `include("${SHELL_PATH}/export.cmake")` re-imports most shell parameters (FDEV_NAME, FPGA_PART/ARCH, N_REGIONS, clocks, EN_*, COMP_CORES, BUILD_OPT, FPLAN_PATH, STATIC_PATH, HLS_CLOCK_UNCERTAINTY, ...) with plain `set()`, which **silently overrides** any `-D` or CMakeLists value for those variables in the app build (including `COMP_CORES`, `BUILD_OPT`, `FPLAN_PATH`). Exception: the `*_DIRECTIVE` variables and `PLACE_SUBDIRECTIVE`, where a non-empty app value wins (§4.4). Not exported (so they take the app build's own value/cache default): `N_CONFIG` (chosen by the app build), `DATA_DEST_BITS`, `VADDR_BITS`, `TCP_STACK_EN`/`ROCE_STACK_EN`, `NR_CC`, `SIM_*`, `EN_XTERM` - keep the first two at their shell values or the app's `lynx_pkg` will not match the shell. Consumes `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` (written by `flow_dyn` of the original shell build when `EN_PR=1`). Coyote v2 paper (arXiv:2504.21538, Fig. 7b): app flow cuts build time by ~15-20% vs shell flow on a U250.
 - **Multiple configs (`N_CONFIG` > 1, needs `EN_PR=1`):** config 0 is placed/routed with the shell and then the shell is locked (`lock_design -level routing`); configs 1..N-1 are PnR'd on the locked shell (fast). Put the most complex app in config 0 (thesis §3.3.5).
 
 ### Flow per target (what each stage runs)
@@ -165,12 +165,12 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_MEM_STRIPE` | *derived* (§4.2) | unset, or `0`; `1` only where the derived value is already 1 (fatal otherwise) | Coyote striping (`axi_stripe`); a user value overrides the derived one, e.g. `0` for Versal `unified` HBM without striping. Stays in the CMake cache: clear with `-UEN_MEM_STRIPE` | Forcing `1` elsewhere (one memory channel, `block` HBM, US+ HBM) would send fragments outside the reachable memory |
 | `STRIPE_FRAG_SIZE` | 1024 | bytes | Striping fragment size | No effect on US+ HBM (RAMA IP) |
 | `DDR_AUTO` | 1 | **must stay 1** | Auto-assign DDR channels `DDR_0..3` (`DDR_0..3` are reset to 0 first; with `DDR_AUTO=0` and `EN_DCARD` the sum check always fatals) | DDR devices (u200, u250) |
-| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP/RDMA) | validation overwrites |
+| `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_AIE`, `N_AIE_AXI`, `AIE_F`, `NR_AIE` | 0, 1, 1000, 6 | 0/1, `N_REGIONS*N_AIE_AXI` 1..8, MHz, stages | AI Engine streams `axis_aie_send/recv[N_AIE_AXI]`, graphs from the apps' `aie/` folders ([aie.md](../services/aie.md)) | VCK5000 only; needs `aiecompiler` on the `PATH` |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
-| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | V80: no retransmission (NET-22) |
+| `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_WBS`=4 | |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
 | `EN_TCP` | 0 | 0/1 | TCP/IP stack (`toe_ip`, `hash_table_ip`) | V80: card memory one block smaller ([memory.md](../services/memory.md)) |
 | `N_TCP_AXI` | 1 | >=1 | TCP streams/vFPGA | |
@@ -214,10 +214,10 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944), with `CARD_MEM=ddr` 32/1/`0x50000000000` |
 | `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 256 MiB (268435456)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/`DDR_SIZE` |
 | `AV_DDR`/`AV_HBM` | from `CARD_MEM`: `hbm` (or `auto`) needs `HBM_SIZE > 0`, `ddr` (or `auto` without HBM) needs `DDR_SIZE > 0`; exactly one is 1 |
-| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`/`EN_RDMA`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
+| `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
 | `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal without DDR card memory and `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
 | `N_HCHAN`=3, `N_SCHAN`=2, `N_CHAN` | host channels (stream, migration, PR/WB); `N_CHAN = EN_STRM + EN_MEM`; `STRM_CHAN`/`CARD_CHAN` indices; `EN_XCH_0/1` |
-| `N_TCP_CHAN`, `N_RDMA_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
+| `N_TCP_CHAN`, `N_NET_CHAN`, `N_WBS` (2, or 4 with RDMA), `TCP_STACK_EN`, `ROCE_STACK_EN` | network channel bookkeeping |
 | `EN_USER_REG`=0, `POL_INV`=0, `ACLK_P..SCLK_P` | constants / periods (`awk`) |
 | `PCIE_GT_BITS` | 16 (US+, V80 Gen4), 8 (V80 Gen5) |
 
@@ -228,7 +228,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
-- Versal: `PCIE_GEN` not 4/5; V80 networking (`EN_NET`) with `EN_NET_1`, without `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no network ports in the prebuilt static layer or the shell pblock), with Vivado older than 2025.1 (DCMAC BD; `vivado -version` is run at configure time), or with `EN_MEM`, HBM and `HBM_IMPL=block` (NET-23); VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- Versal: `PCIE_GEN` not 4/5; V80 networking (`EN_NET`) with `EN_NET_1`, without `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no network ports in the prebuilt static layer or the shell pblock), with Vivado older than 2025.1 (DCMAC BD; `vivado -version` is run at configure time), or with `EN_TCP`, `EN_MEM`, HBM and `HBM_IMPL=block` (NET-23); VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80`, `PCIE_GEN=5` or `BUILD_STATIC=1`, or with `EN_SHELL_PBLOCK`, DDR card memory (`EN_DCARD`) or networking (`EN_NET`). Checked for each shell.
 - Per-shell configuration (§2.1): `SHELL_IDX` not 0/1 or 1 without `PCIE_BIFURCATED=1` or before shell 0 is saved; apps loaded for another `N_REGIONS`; `SHELL_IDX` set but not saved; a per-shell value changed after the last save; a `SHELL_EQUAL_VARS` value differing between the shells; `save_shell_config()` or (with saved shells) `load_apps()` after `validation_checks_hw()`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.

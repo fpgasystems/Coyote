@@ -33,7 +33,7 @@ Coyote system requirements:
 .. note:: V80-specific details can be found on the page :ref:`v80-notes`.
 
 .. note:: The VCK5000 is a Versal card with a CPM4 QDMA (PCIe Gen4x8) and four DDR4 channels (4 GB each). It has no prebuilt static layer and no floorplan, so the design is always built with the static layer and without reconfiguration (``cmake ../ -DFDEV_NAME=vck5000 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0``); the driver is the Versal one (``make TARGET_PLATFORM=versal``).
-    Each DDR channel is one memory block, and card stream ``t = vfid * N_CARD_AXI + dest`` can only access block ``t % 4``: buffers for card stream ``dest`` should be mapped with ``mem_block = dest``. Up to 8 card streams are supported (4 with networking).
+    Each DDR channel is one memory block, and card stream ``t = vfid * N_CARD_AXI + dest`` can only access block ``t % 4``: buffers for card stream ``dest`` should be mapped with ``mem_block = dest``. Up to 8 card streams are supported (4 with TCP).
     Networking uses QSFP port 0 at 100G with RS-FEC and without auto-negotiation, so the switch or NIC port must be set to the same.
 
 Download

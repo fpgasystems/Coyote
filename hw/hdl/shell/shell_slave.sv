@@ -36,10 +36,6 @@ module shell_slave (
   metaIntf.m                m_set_mac_addr,
 `endif
 
-`ifdef EN_RDMA
-  output logic [63:0]       m_ddr_offset_addr_rdma,
-`endif
-
 `ifdef EN_TCP
   output logic [63:0]       m_ddr_offset_addr_tcp,
 `endif
@@ -132,12 +128,9 @@ localparam integer NET_IPADDR_REG         = 32;
 localparam integer NET_MACADDR_REG        = 33;
 // 34 - (RW) : TCP/IP ddr offset
 localparam integer TCP_OFFS_REG           = 34;
-// 35 - (RW) : RDMA ddr offset
-localparam integer RDMA_OFFS_REG          = 35;
 
-// Card memory of the network stacks, below MEM_START (reset values of TCP_OFFS_REG, RDMA_OFFS_REG); 0 on UltraScale+
+// Card memory of the TCP stack, below MEM_START (reset value of TCP_OFFS_REG); 0 on UltraScale+
 localparam logic [63:0] TCP_MEM_OFFS      = MEM_OFFSET;
-localparam logic [63:0] RDMA_MEM_OFFS     = MEM_START - 64'h1000_0000; // 256 MiB below MEM_START
 
 // Host DMA (XDMA/QDMA) STATS
 localparam integer HDMA_STAT_0_BPSS       = 64;
@@ -172,10 +165,6 @@ always_ff @(posedge aclk) begin
     m_set_ip_addr.valid <= 1'b0;
     m_set_mac_addr.valid <= 1'b0;
 `endif
-
-`ifdef EN_RDMA
-    slv_reg[RDMA_OFFS_REG] <= RDMA_MEM_OFFS;
-`endif 
 
 `ifdef EN_TCP
     slv_reg[TCP_OFFS_REG] <= TCP_MEM_OFFS;
@@ -221,15 +210,6 @@ always_ff @(posedge aclk) begin
           end
  `endif
           
-`ifdef EN_RDMA
-        RDMA_OFFS_REG: // RDMA offset
-          for (int i = 0; i < AXIL_DATA_BITS/8; i++) begin
-            if(s_axi_ctrl.wstrb[i]) begin
-              slv_reg[RDMA_OFFS_REG][(i*8)+:8] <= s_axi_ctrl.wdata[(i*8)+:8];
-            end
-          end
-`endif
-
 `ifdef EN_TCP
         TCP_OFFS_REG: // TCP offset
           for (int i = 0; i < AXIL_DATA_BITS/8; i++) begin
@@ -302,11 +282,6 @@ always_ff @(posedge aclk) begin
         MEM_START_REG: // Card memory start address
           axi_rdata <= MEM_START;
 
-`ifdef EN_RDMA
-        RDMA_OFFS_REG: // Offset
-          axi_rdata <= slv_reg[RDMA_OFFS_REG];
-`endif
-
 `ifdef EN_TCP
         TCP_OFFS_REG: // TCP ddr offset
           axi_rdata <= slv_reg[TCP_OFFS_REG];
@@ -368,13 +343,6 @@ end
 // Decoupling
 assign m_decouple = slv_reg[CTRL_DP_REG_SET][0+:N_REGIONS];
 assign m_rst_pr = slv_reg[CTRL_DP_REG_SET][32+:N_REGIONS];
-
-`ifdef EN_RDMA
-
-// RDMA offset
-assign m_ddr_offset_addr_rdma = slv_reg[RDMA_OFFS_REG];
-
-`endif
 
 `ifdef EN_TCP
 

@@ -8,14 +8,14 @@ RDMA is the RoCEv2 ("BALBOA") stack. TCP/IP (TOE) uses the generic vFPGA interfa
 | Path | Role |
 |---|---|
 | [network_top.sv](../../../hw/hdl/network/stack/network_top.sv) | Top of the network service: MAC module (CMAC/MRMAC, or DCMAC with `` `ifdef NET_DCMAC ``) + early CDC (not with the DCMAC) + stack + late CDC (nclk -> aclk) + slicing + card-memory AXI masters |
-| [network_module_cmac.sv](../../../hw/hdl/network/stack/network_module_cmac.sv) | CMAC wrapper + RX FIFO, TX frame padding (HLS) + packet FIFO |
+| [network_module_cmac.sv](../../../hw/hdl/network/stack/network_module_cmac.sv) | CMAC wrapper + RX FIFO (drops whole packets when nearly full), TX frame padding (HLS) + packet FIFO |
 | [network_module_dcmac.sv](../../../hw/hdl/network/stack/network_module_dcmac.sv), [cr_dcmac.tcl](../../../hw/bd/versal/cr_dcmac.tcl), [hw/hdl/network/dcmac/](../../../hw/hdl/network/dcmac/) | V80: TX frame padding + BD `dcmac_versal_axis_wrapper` (DCMAC, GTs, segmented-AXIS converters, CDC to `n_clk`); see [2.3](#23-dcmac-v80) |
 | [cmac_uplus_axis_wrapper.sv](../../../hw/hdl/network/cmac/cmac_uplus_axis_wrapper.sv) | Module `cmac_axis_wrapper`: UltraScale+ CMAC (`cmac_usplus_axis_0`) bring-up FSMs, GT ports, `usr_clk` = `gt_txusrclk2` (322 MHz) |
 | [hw/hdl/network/mrmac/](../../../hw/hdl/network/mrmac/), [cr_mrmac.tcl](../../../hw/bd/versal/cr_mrmac.tcl) | VCK5000: replaces `hw/hdl/network/cmac` (`cr_shell.tcl.in`); `mrmac_axis_wrapper.sv` is a `cmac_axis_wrapper` around `design_mrmac` (MRMAC, GTY quad and clocks), `network_ip_versal.sv` replaces IPs that don't exist on Versal |
 | [network_stack.sv](../../../hw/hdl/network/stack/network_stack.sv) | L2/L3 plumbing: sniffer, `ip_handler`, ARP, ICMP, `mac_ip_encode`, merge of TX streams, instantiates `roce_stack` / `tcp_stack`, stats counters, IP/MAC registers |
 | [network_packet_sniffer.sv](../../../hw/hdl/network/stack/network_packet_sniffer.sv) | `packet_filter` + `packet_sniffer` (RX/TX tap, header-only truncation) |
 | [network_ccross_early.sv](../../../hw/hdl/network/stack/network_ccross_early.sv), [common/network_ccross_late.sv](../../../hw/hdl/network/stack/common/network_ccross_late.sv) | CDC 322 MHz -> nclk (early) and nclk -> aclk (late, control/stats) |
-| [net_mem_intf.sv](../../../hw/hdl/network/stack/net_mem_intf.sv) | AXI datamover wrapper: stack mem cmds -> AXI4 to card memory (adds `ddr_offset_addr_*`) |
+| [net_mem_intf.sv](../../../hw/hdl/network/stack/net_mem_intf.sv) | AXI datamover wrapper (TCP): stack mem cmds -> AXI4 to card memory (adds `ddr_offset_addr_tcp`) |
 | [roce_stack.sv](../../../hw/hdl/network/rdma/roce_stack.sv) | RoCE wrapper: `rdma_flow`, `rocev2_ip` (HLS), ICRC, ACK gap enforcer, retransmission mux |
 | [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv), [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv), [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv), [ack_gap_enforcer.sv](../../../hw/hdl/network/rdma/ack_gap_enforcer.sv) | RDMA sub-blocks (see below) |
 | [rdma_arbiter.sv](../../../hw/hdl/network/rdma/rdma_arbiter.sv), [rdma_meta_tx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_tx_arbiter.sv), [rdma_meta_rx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_rx_arbiter.sv), [rdma_mux_cmd_rd.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_rd.sv), [rdma_mux_cmd_wr.sv](../../../hw/hdl/network/rdma/rdma_mux_cmd_wr.sv) | Per-vFPGA multiplexing (instantiated from `dynamic_top`) |
@@ -30,14 +30,14 @@ RDMA is the RoCEv2 ("BALBOA") stack. TCP/IP (TOE) uses the generic vFPGA interfa
 | [coyote_driver.c](../../../driver/src/coyote_driver.c) (`ip_addr`/`mac_addr` module params), [coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), [vfpga_ops.c](../../../driver/src/vfpga/vfpga_ops.c), [coyote_setup.c](../../../driver/src/coyote_setup.c) | Driver: `ip_addr`/`mac_addr` params, IP/MAC ioctls, `cyt_attr_nstats` |
 | [09_perf_rdma](../../../examples/09_perf_rdma/), [11_packet_sniffer](../../../examples/11_packet_sniffer/) | Reference designs |
 
-**Related**: [../coyote_top.md](../coyote_top.md), [../shell/shell_top.md](../shell/shell_top.md) (clocks, shell/vFPGA register map), [memory.md](memory.md) (card memory used as retransmission/TOE buffer), [mmu.md](mmu.md) (translation of RDMA-triggered DMA), [../user/user_top.md](../user/user_top.md) (vFPGA ports), [../driver.md#networking](../driver.md#networking), [../software.md#networking](../software.md#networking), [../build/build_top.md](../build/build_top.md), [../build/constraints.md](../build/constraints.md) (QSFP pins/floorplan), [../simulation.md](../simulation.md) (no networking in sim).
+**Related**: [../coyote_top.md](../coyote_top.md), [../shell/shell_top.md](../shell/shell_top.md) (clocks, shell/vFPGA register map), [memory.md](memory.md) (card memory used as TOE buffer), [mmu.md](mmu.md) (translation of RDMA-triggered DMA), [../user/user_top.md](../user/user_top.md) (vFPGA ports), [../driver.md#networking](../driver.md#networking), [../software.md#networking](../software.md#networking), [../build/build_top.md](../build/build_top.md), [../build/constraints.md](../build/constraints.md) (QSFP pins/floorplan), [../simulation.md](../simulation.md) (no networking in sim).
 
 ## 1. What it does
 
 - Terminates one Ethernet port (100G on QSFP0 **or** QSFP1, never both; V80: 200G on QSFP0 only) and exposes it to **all vFPGAs** of the shell through arbiters.
 - Protocols on the wire: ARP, ICMP(v4), IPv4, UDP (RoCEv2 on UDP port 4791 = 0x12B7), TCP (TOE). IPv6/ICMPv6 outputs of `ip_handler` are tied off (`tready=1`, dropped) in [network_stack.sv](../../../hw/hdl/network/stack/network_stack.sv).
 - Services selected at build time: `EN_RDMA`, `EN_TCP`, `EN_SNIFFER` (any of them sets `EN_NET`, see [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `EN_NET`). The IP/MAC/ARP/ICMP infrastructure is always present when `EN_NET=1`.
-- Both RDMA and TCP need **card memory** (HBM/DDR): RDMA for the retransmission buffer, TCP for TX/RX buffers. `EN_TCP`/`EN_RDMA` force-enable the card-memory subsystem and add one memory channel each (`N_NET_CHAN`); see [memory.md](memory.md).
+- TCP needs **card memory** (HBM/DDR) for its TX/RX buffers: `EN_TCP` force-enables the card-memory subsystem and adds one memory channel (`N_NET_CHAN`); see [memory.md](memory.md). RDMA needs none, its retransmission buffer is in URAM.
 
 ## 2. Hierarchy and datapath
 
@@ -59,7 +59,7 @@ network_stack
    v
 network_ccross_late + rdma/tcp_ccross_late_net + *_slice_array_net (nclk -> aclk; N_REG_NET_S0 stages)
    v                                                           aclk domain (shell clock)
-net_mem_intf (RDMA, TCP) -> AXI4 -> axi_stripe -> card memory (shell_top)
+net_mem_intf (TCP) -> AXI4 -> axi_stripe -> card memory (shell_top)
    v
 dynamic_top: rdma_slice_array_dyn -> rdma_arbiter / tcp_port_table, tcp_conn_table, tcp_rx, tcp_tx (N_REGIONS) -> rdma_ccross_ul / tcp_ccross_ul + meta_ccross (aclk->uclk, if EN_UCLK)
           -> *_slice_array_ul -> decouplers -> design_user_wrapper_i -> credits/muxes -> vFPGA (rq_rd, rq_wr, axis_rreq_*, axis_rrsp_*, axis_tcp_*)
@@ -75,7 +75,7 @@ Instantiation: `inst_network_top` in [shell_top_tmplt.txt](../../../hw/templates
 
 ### 2.2 `network_stack` details
 - IP/MAC registers: reset to `DEF_IP_ADDRESS` (`0xD1D4010B`) / `DEF_MAC_ADDRESS` (`0xE59D02350A00`), updated by `s_set_ip_addr`/`s_set_mac_addr` with **byte reversal** (register value `0B01D4D1` -> internal `D1D4010B`; i.e. the driver parameter is the natural-order hex of the dotted quad, 11.1.212.209). Subnet mask is fixed `IP_SUBNET_MASK=0x00FFFFFF` (as seen by HLS, i.e. /24), default gateway = `{ip[31:28], 8'h01, ip[23:0]}`; DHCP is compiled out (`DHCP_EN=0`).
-- ARP: `arp_server_subnet_ip` answers requests and keeps a cache; `mac_ip_encode_ip` issues lookups for TX packets. Host side `s_arp_lookup_request` (from `NET_ARP_REG`) is a **prefetch**: its reply output (`m_axis_host_arp_lookup_reply`) is left unconnected, so SW cannot read back the MAC.
+- ARP: `arp_server_subnet_ip` answers requests and keeps a cache without aging; `mac_ip_encode_ip` issues lookups for TX packets, which send a request only on a miss. Host side `s_arp_lookup_request` (from `NET_ARP_REG`, `cThread::doArpLookup` in `initRDMA` on both sides) is a **prefetch** that always sends a request, also on a hit: each connection setup refreshes the entry and makes the peer transmit, so the switches relearn its MAC. Its reply output (`m_axis_host_arp_lookup_reply`) is left unconnected, so SW cannot read back the MAC.
 - Stats: counters in `net_stat_t` ([lynx_pkg_tmplt.txt](../../../hw/templates/common/lynx_pkg_tmplt.txt)) incremented at stream boundaries (`rx/tx_pkg`, `arp`, `icmp`, `tcp`, `roce`; `ibv_*`, `psn_drop`, `retrans` come from `rocev2_ip`; `axis_stream_down` is high while `s_axis_net.tvalid && !tready` has persisted for `NET_STRM_DOWN_THRS=256` cycles; the counter restarts whenever `tready` is seen high, so it is a live indicator, but in practice it means the RX path is stuck). Delayed by `NET_STATS_DELAY` stages, crossed to aclk. Only built with `EN_STATS`.
 - Unused leftover: `rdma_mux_cmd_sink.sv` is an empty file.
 
@@ -84,9 +84,9 @@ Instantiation: `inst_network_top` in [shell_top_tmplt.txt](../../../hw/templates
 - BD `dcmac_versal_axis_wrapper`: DCMAC at `DCMAC_X1Y1`, 4 GT lanes, 322.265625 MHz refclk (`gt0_refclk_p`; pins and clock in [v80_shell_net_0.xdc](../../../hw/constraints/v80/dynamic/net/v80_shell_net_0.xdc)), 200G settings from `dcmac200g_ctl_port`. Its AXIS side runs at 390.625 MHz with 1024-bit segmented data: `axis_to_dcmac_seg` (TX) and `axis_seg_to_unseg_converter` (RX) convert to plain AXIS, and a 1024<->512 width converter and an async FIFO cross to the BD port `aclk` = `n_clk`. Hence no early CDC on this path.
 - `network_module_dcmac` adds only the HLS TX frame padding and a 2-stage register slice per direction; the CMAC store-and-forward packet FIFO is not used.
 - [network_infrastructure.tcl](../../../scripts/ip_inst/network_infrastructure.tcl) builds `axis_interconnect_512_{2,4}to1` as small BDs around `axis_switch` (arbitration on `tlast`) instead of the `axis_interconnect` IP, with lower-case port names (hence the `` `ifdef NET_DCMAC `` port lists in `network_stack.sv`); `vio_ip` is left out.
-- Build: static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`; the prebuilt static checkpoints and the shell pblock have no network ports), Vivado >= 2025.1 (DCMAC 3.0 on 2025.1, 3.1 from 2025.2, `dcmac_vlnv`), QSFP 0 only; all CMake `FATAL_ERROR`s. Without networking, the V80 has no `gt0_*` ports. With `EN_MEM` and HBM, `HBM_IMPL=block` is a `FATAL_ERROR` too (NET-23).
+- Build: static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`; the prebuilt static checkpoints and the shell pblock have no network ports), Vivado >= 2025.1 (DCMAC 3.0 on 2025.1, 3.1 from 2025.2, `dcmac_vlnv`), QSFP 0 only; all CMake `FATAL_ERROR`s. Without networking, the V80 has no `gt0_*` ports. With `EN_TCP`, `EN_MEM` and HBM, `HBM_IMPL=block` is a `FATAL_ERROR` too (NET-23).
 - Line rate: the stack is 512 bit at `n_clk`, so 200G needs `NCLK_F` (or `ACLK_F` with `EN_NCLK=0`) of about 391 MHz; the default 250 MHz gives at most 128 Gbit/s. The DCMAC is configured for 200G only, so the link partner must run 200G.
-- RDMA retransmission is tied off (`net_mem_intf` `ENABLE(0)` in `network_top.sv`): NET-22. The TCP buffers sit in the first card-memory block, below `MEM_START` ([memory.md](memory.md)).
+- The TCP buffers sit in the first card-memory block, below `MEM_START` ([memory.md](memory.md)).
 
 ## 3. HLS service cores and how they are built
 
@@ -146,9 +146,9 @@ Both are posted by writing the last of three 64-bit registers (`RDMA_CTX_REG_2`,
 1. A request comes either from the host (`cThread::invoke` -> `cnfg_slave` -> `host_sq_remote`) or from the vFPGA (`sq_rd/sq_wr` with `strm=STRM_RDMA`). [host_req_mux.sv](../../../hw/hdl/user/mux_init/host_req_mux.sv) / `user_req_mux` classify as remote when `strm` is not host/card.
 2. `dreq_t` = `{req_1 (rd/local), req_2 (wr/remote)}`. For remote WRITE/SEND, [dreq_rdma_parser_wr.sv](../../../hw/hdl/user/dreq/dreq_rdma_parser_wr.sv) splits into PMTU-sized segments; [remote_credits_wr_rdma.sv](../../../hw/hdl/user/credits/remote_credits_wr_rdma.sv) / [remote_credits_rd.sv](../../../hw/hdl/user/credits/remote_credits_rd.sv) apply per-destination credits and pair descriptors with the data stream `axis_rreq_send[dest]` (payload for WRITE/SEND).
 3. [rdma_meta_tx_arbiter.sv](../../../hw/hdl/network/rdma/rdma_meta_tx_arbiter.sv) round-robins across vFPGAs (`MULT_REGIONS`) and muxes the payload stream in descriptor order (sequence queue of `{vfid,len}`).
-4. [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv): per `(is_read, vfid, pid)` window of `RDMA_N_WR_OUTSTANDING=16` (used for reads too; `RDMA_N_RD_OUTSTANDING=8` is used by the vFPGA-side [dreq_credits_rd.sv](../../../hw/hdl/user/credits/dreq_credits_rd.sv)). Tags the descriptor with `offs = head` = retransmission-buffer slot, and queues ACKs (`ack_que_in`) so the vFPGA/host see completions only for `last` ACKs.
+4. [rdma_flow.sv](../../../hw/hdl/network/rdma/rdma_flow.sv): per `(is_read, vfid, pid)` window of `RDMA_N_WR_OUTSTANDING` (16, V80: 32; used for reads too; `RDMA_N_RD_OUTSTANDING` is used by the vFPGA-side [dreq_credits_rd.sv](../../../hw/hdl/user/credits/dreq_credits_rd.sv)). Tags a WRITE/SEND with a free slot of the shared retransmission buffer (`offs`, from `free_slots`) and returns the slot when its ACK arrives (`held_slots`); a request waits while its window is full or no slot is free. Queues ACKs (`ack_que_in`) so the vFPGA/host see completions only for `last` ACKs.
 5. `rocev2_ip` builds BTH (+RETH/AETH/IMM), emits packets; payload comes from `m_axis_mem_read_data` <- `rdma_mux_retrans.m_axis_net`.
-6. [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv): for `actv=1` WRITE/SEND data it **copies the payload to card memory** (`m_req_ddr_wr` + `m_axis_ddr`) while forwarding to the stack; for `actv=0` read commands (= retransmission) it **reads payload back from card memory** (`m_req_ddr_rd`). READ RESPONSE payloads (`actv=1`, read-response opcodes) come from the responder-side vFPGA stream `axis_rrsp_send` and are *not* buffered. Buffer address = `{vfid, pid, slot(offs)}` (each field shifted by the preceding widths, zeros below `offs << log2(PMTU)`) then `<< RDMA_MEM_SHIFT` (27 on UltraScale+, 0 on Versal, where the NoC decodes all address bits), + `ddr_offset_addr_rdma` (shell reg `RDMA_OFFS_REG`, reset to `RDMA_MEM_OFFS` = `MEM_START` - 256 MiB, i.e. 0 on UltraScale+).
+6. [rdma_mux_retrans.sv](../../../hw/hdl/network/rdma/rdma_mux_retrans.sv): for `actv=1` WRITE/SEND data it **copies the payload to the retransmission buffer** (`buff`, URAM) while forwarding to the stack; for `actv=0` read commands (= retransmission) it reads the payload back at line rate. READ RESPONSE payloads (`actv=1`, read-response opcodes) come from the responder-side vFPGA stream `axis_rrsp_send` and are *not* buffered. The buffer holds `2^OFFS_BITS` packets of `PMTU_RDMA` (256 x 4 KiB = 1 MiB, 32 URAMs) and is shared by all QPs, because the data in flight is bounded by the link and not by the number of QPs.
 7. TX: a READ_REQUEST leaves `rocev2_ip` as a single 56 B beat (`generate_exh`); [icrc.sv](../../../hw/hdl/network/rdma/icrc.sv) masks the variable header fields, computes a CRC-32 per 64 B beat (a partial last beat is zero-padded and corrected by a per-tail-length `UNSHIFT` matrix, so no stall) and appends the real ICRC; after a full last beat the ICRC needs its own beat, so the input takes one bubble.
 
 ### 4.5 Response path (responder) and ACKs
@@ -165,7 +165,7 @@ Both are posted by writing the last of three 64-bit registers (`RDMA_CTX_REG_2`,
 | PMTU | `PMTU_BYTES` (CMake, default 4096) = HLS `PMTU` = split size of `dreq_rdma_parser_wr` = retrans slot size. Peer QP MTU/jumbo frames must match | [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), [rocev2_config.hpp.in](../../../hw/services/network/hls/rocev2/rocev2_config.hpp.in) |
 | Outstanding window | 16 requests per `(vfid,pid)` and direction in `rdma_flow`; 32 per QP in HLS `flow_control` | `rdma_flow.sv`, `flow_control.hpp` |
 | Credits (vFPGA side) | per `axis_*[dest]` credit counters before a descriptor is issued/data accepted | `hw/hdl/user/credits/remote_*.sv` |
-| Retransmission | timer per QP (up to 12 retries) + NAK; payload re-read from card memory; counter `retrans_count` (`Retrans cnt`). Not on the V80: the card-memory path is tied off (NET-22) | `transport_timer.hpp`, `retransmitter/`, `rdma_mux_retrans.sv`, `net_mem_intf.sv` (`ENABLE`) |
+| Retransmission | timer per QP (up to 12 retries, NET-25) + NAK, go-back-N from the retransmitter's list; the retransmitter decides whether an ACK or read response matches an outstanding request (`retrans2rx_rsp`) and reports one `ackMeta` per released WRITE/SEND; inserts go before ACKs and walks, and `tx2retrans_insertMeta`/`insertAddrLen` hold every request queued during a walk (`tx_appMetaFifo` + `tx_ibhMetaFifo`), otherwise TX deadlocks; setting up a QP releases its old requests (`qpi2timer_flush`); payload re-read from the URAM buffer; counter `retrans_count` (`Retrans cnt`) | `transport_timer.hpp`, `retransmitter/`, `rdma_mux_retrans.sv` |
 | Completion to SW | per-pid counters in `cnfg_slave` (separate RD/WR RDMA counters, optional writeback blocks `RD_RDMA_WBACK=2`, `WR_RDMA_WBACK=3`) | `cnfg_slave.sv` (`inst_cmplt_rdma_q`) |
 
 ### 4.7 Message flow: `REMOTE_RDMA_WRITE` from `cThread::invoke` to the wire and back
@@ -179,7 +179,7 @@ invoke(REMOTE_RDMA_WRITE, rdmaSg)
                          user_wrapper: host_req_mux -> remote_sq_wr -> remote_credits_wr_rdma
                            [also a local READ of the buffer -> axis_host_recv[local_dest] -> vFPGA kernel -> axis_rreq_send[local_dest]]
                          rdma_arbiter/meta_tx_arbiter -> (CDC) -> rdma_flow -> rocev2_ip
-                         rdma_mux_retrans: payload -> network AND copy -> card memory
+                         rdma_mux_retrans: payload -> network AND copy -> URAM buffer
                          icrc -> mac_ip_encode -> CMAC  ========= RoCEv2 WRITE FIRST/MIDDLE/LAST|ONLY =========>  CMAC -> ip_handler -> roce_stack
                                                                                                                   rocev2_ip: QP/PSN check
                                                                                                                   rq_wr (+payload) -> vFPGA
@@ -278,8 +278,8 @@ Set before `find_package(CoyoteHW)`/`validation_checks_hw()` in the example `CMa
 
 | Knob | Default | Effect |
 |---|---|---|
-| `EN_RDMA` | 0 | Build `rocev2`, `roce_stack`, per-vFPGA RDMA ports, 4 writeback blocks (`N_WBS=4`), adds card-memory channel |
-| `EN_TCP` | 0 | Build `toe`+`hash_table`, TCP ports |
+| `EN_RDMA` | 0 | Build `rocev2`, `roce_stack`, per-vFPGA RDMA ports, 4 writeback blocks (`N_WBS=4`) |
+| `EN_TCP` | 0 | Build `toe`+`hash_table`, TCP ports, adds card-memory channel |
 | `TCP_RX_QUEUE_BYTES` | 262080 | Per-vFPGA TCP RX queue and initial TOE RX credit (multiple of 64, <= 4095 x 64); sets the TOE's `TCP_STACK_RX_QUEUE_SIZE`; caps one vFPGA's RX at this size per RTT |
 | `EN_SNIFFER`, `SNIFFER_VFPGA_ID` | 0, 0 | Sniffer RTL and ports on one vFPGA |
 | `EN_NET_0` / `EN_NET_1` | 1 / 0 | QSFP port (GT quad) for the single MAC; both set = fatal error; VCK5000 and V80: `EN_NET_1` = fatal error. Reported to SW via `rdma_cnfg[1]`/`tcp_cnfg[1]` -> `qsfp` |
@@ -304,7 +304,7 @@ Runtime IP/MAC must differ per node and the peer must be on the same /24 (subnet
 | 8 | `TCP_CNFG_REG` | RO | `[0]` TCP_FLOW, `[1]` QSFP |
 | 32 | `NET_IPADDR_REG` | W | `[31:0]` IP (-> `s_set_ip_addr` pulse on write, byte-wise strobes). Reads back 0 (driver keeps a cached copy) |
 | 33 | `NET_MACADDR_REG` | W | `[47:0]` MAC (-> `s_set_mac_addr`) |
-| 34 / 35 | `TCP_OFFS_REG` / `RDMA_OFFS_REG` | RW | 64-bit card-memory base offset added by `net_mem_intf`; reset to `TCP_MEM_OFFS` = `MEM_OFFSET` / `RDMA_MEM_OFFS` = `MEM_START` - 256 MiB (both 0 on UltraScale+); no driver/SW writer exists |
+| 34 | `TCP_OFFS_REG` | RW | 64-bit card-memory base offset added by `net_mem_intf`; reset to `TCP_MEM_OFFS` = `MEM_OFFSET` (0 on UltraScale+); no driver/SW writer exists |
 | 96 | `NET_STAT_PKG` | RO | `{tx_pkg, rx_pkg}` |
 | 97, 98, 99, 100, 101 | `NET_STAT_ARP/ICMP/TCP/RDMA(roce)/IBV` | RO | `{tx, rx}` pairs |
 | 102 | `NET_STAT_DROP` | RO | `{retrans, psn_drop}` |
@@ -368,7 +368,7 @@ Cross-layer summary: [coyote_top.md](../coyote_top.md#ultrascale-vs-versal-summa
 
 | | UltraScale+ | Versal: V80 | Versal: VCK5000 |
 |---|---|---|---|
-| MAC | `cmac_usplus` 4x25G, licensed "UltraScale+ Integrated 100G Ethernet" | DCMAC 200G ([2.3](#23-dcmac-v80)), QSFP port 0 only; static flow, Vivado >= 2025.1; no RDMA retransmission (NET-22) | MRMAC (`design_mrmac`, see below), QSFP port 0 only (`EN_NET_1` is a CMake `FATAL_ERROR`) |
+| MAC | `cmac_usplus` 4x25G, licensed "UltraScale+ Integrated 100G Ethernet" | DCMAC 200G ([2.3](#23-dcmac-v80)), QSFP port 0 only; static flow, Vivado >= 2025.1 | MRMAC (`design_mrmac`, see below), QSFP port 0 only (`EN_NET_1` is a CMake `FATAL_ERROR`) |
 | Debug IPs | `vio_link`, `vio_ip`, `vio_shell_nstats` are instantiated | none (`vio_ip` left out under `NET_DCMAC`) | none (`vio_ip` is a stub in `network_ip_versal.sv`) |
 | HLS cores | arch-independent (HLS part from `FPGA_PART`) | the UltraScale+ ones (RDMA, TCP, sniffer) | the UltraScale+ ones (RDMA, TCP, sniffer) |
 
@@ -376,7 +376,7 @@ VCK5000 MRMAC ([cr_mrmac.tcl](../../../hw/bd/versal/cr_mrmac.tcl), [hw/hdl/netwo
 - `MRMAC_X0Y2` with the GTY quad of bank 203, reference clock 161.13 MHz. It is generated as 4x25GE and switched to 1x100GE with RS-FEC (CL91) at run time by `mrmac_init`; there is no auto-negotiation, hence the partner must use 100G with RS-FEC. `cr_mrmac.tcl` sets `MRMAC_DATA_PATH_INTERFACE_C0` (Vivado 2022.1) and `MRMAC_IS_GT_WIZ_OLD` (2024.1 and later; before the configuration, since setting it resets the MRMAC from 2025.2) only where the IP has them, and uses the shared TX clock buffer of lane 0 that the block automation creates since 2025.2.
 - Link start-up: `mrmac_init` writes the MRMAC registers, resets the transceivers and then checks `STAT_RX_STATUS` (`0x744`) every second; after 10 s without a link, it starts again. No driver or software is involved.
 - Streams: the MRMAC uses 384 bits at 370 MHz; `mrmac_rx`/`mrmac_tx` convert to 512 bits at 250 MHz (`init_clk` = `xclk`). The MRMAC cannot be stalled: if the network stack is too slow, `mrmac_rx` drops whole frames.
-- Pins: `dynamic/impl` (the `gt0` ports exist without networking as well, like on the Alveo boards); MRMAC timing: `dynamic/net`, added only with `EN_NET` ([constraints.md](../build/constraints.md)). Card memory of TCP and RDMA: [memory.md](memory.md) section 5.5.
+- Pins: `dynamic/impl` (the `gt0` ports exist without networking as well, like on the Alveo boards); MRMAC timing: `dynamic/net`, added only with `EN_NET` ([constraints.md](../build/constraints.md)). Card memory of TCP: [memory.md](memory.md) section 5.5.
 
 V80 networking details: [2.3](#23-dcmac-v80); user-facing notes: [v80-notes.rst](../../../docs/source/intro/v80-notes.rst).
 
@@ -387,7 +387,7 @@ V80 networking details: [2.3](#23-dcmac-v80); user-facing notes: [v80-notes.rst]
 - SW handshake: `usleep` after `writeQpContext`/`doArpLookup` is the only synchronisation (`ready` bits are not polled); the server must start first and accepts one connection per `initRDMA` (a server can call `initRDMA` again on the same port, `SO_REUSEADDR`). Server `closeConn` blocks in `read()` until the client sends `DEF_OP_CLOSE_CONN` or disconnects (NET-14).
 - Change HLS sources by committing in the `hw/services/network` submodule and bumping the pointer in the parent repo.
 
-Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MMU-16`, `MEM-12`, `REG-05`, `DOC-03`).
+Known defects in this area: [known_issues.md](../known_issues.md) (`NET-*`, `MMU-16`, `REG-05`, `DOC-03`).
 
 ## How to modify / extend
 

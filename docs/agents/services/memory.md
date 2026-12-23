@@ -26,27 +26,27 @@
 | [driver/src/vfpga/vfpga_gup.c](../../../driver/src/vfpga/vfpga_gup.c) | `tlb_get_user_pages` (card alloc + `mem_block` -> block), `migrate_to_card/host`, `offload_user_pages`, `sync_user_pages` |
 | [driver/include/coyote_defs.h](../../../driver/include/coyote_defs.h) | `MEM_CNFG_REG` masks (`N_MEM_BLOCKS_MASK`, `MEM_BLOCK_BITS_MASK`), `cyt_shell_cnfg_regs.mem_start`, card block fields (`n_mem_blocks`, `mem_block_size`, `mem_start`, `n_small/large_chunks`, `card_lblocks`, `card_sblocks`, `card_huge_offs`, `card_reg_offs`) |
 
-**Related:** [mmu.md](mmu.md) (TLB, page faults, sync/offload) · [network.md](network.md) (RDMA/TCP buffers use memory channels 0..N_NET_CHAN-1) · [../shell/shell_top.md](../shell/shell_top.md) · [../user/user_top.md](../user/user_top.md) (`axis_card_recv/send`) · [../driver.md](../driver.md) · [../software.md](../software.md) · [../build/build_top.md](../build/build_top.md) · [../simulation.md](../simulation.md) · [../coyote_top.md](../coyote_top.md)
+**Related:** [mmu.md](mmu.md) (TLB, page faults, sync/offload) · [network.md](network.md) (TCP buffers use memory channels 0..N_NET_CHAN-1) · [../shell/shell_top.md](../shell/shell_top.md) · [../user/user_top.md](../user/user_top.md) (`axis_card_recv/send`) · [../driver.md](../driver.md) · [../software.md](../software.md) · [../build/build_top.md](../build/build_top.md) · [../simulation.md](../simulation.md) · [../coyote_top.md](../coyote_top.md)
 
 ---
 
 ## 1. What it does
 - Provides **N_MEM_CHAN** 512-bit AXI4 master channels (`axi_mem[N_MEM_CHAN]`, `AXI_DDR_BITS=512`) at `aclk` into the memory BD (`design_ddr` or `design_hbm`).
 - The vFPGA never sees addresses on these buses directly: user logic uses `axis_card_{recv,send}[i]` streams; vFPGA requests carry **virtual** addresses, the MMU translates them to **card physical addresses** (TLB entry with `host=0`), and a CDMA turns `{paddr, len}` into AXI bursts.
-- Memory is only instantiated when `EN_MEM=1` **or** a network stack is on (RDMA/TCP need buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
+- Memory is only instantiated when `EN_MEM=1` **or** `EN_TCP=1` (the TOE needs buffers): `EN_CARD = EN_DCARD | EN_HCARD` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)).
   - One memory type per shell, chosen by `CARD_MEM` (`auto`|`hbm`|`ddr`, default `auto`): `auto` = HBM where the board has it (u55c/u280/v80), else DDR (u200/u250). A board has a memory type if its device block sets a non-zero `HBM_SIZE`/`DDR_SIZE` (u280 and v80: both); a type the board lacks, or both at once, is a CMake `FATAL_ERROR`. DDR -> `AV_DDR` -> `EN_DCARD=1`; HBM -> `AV_HBM` -> `EN_HCARD=1`. The app flow takes `EN_DCARD`/`EN_HCARD` from the shell's `export.cmake`.
 
 ## 2. Memory channel numbering (important)
-`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN + N_RDMA_CHAN`.
+`N_MEM_CHAN = N_NET_CHAN + (EN_MEM ? N_REGIONS*N_CARD_AXI + 1 : 0)` (CMake `N_MEM_CHAN`), `N_NET_CHAN = N_TCP_CHAN`.
 
 | `axi_mem[]` index | Owner | Source |
 |---|---|---|
-| `0 .. N_NET_CHAN-1` | TCP (`axi_ddr_tcp`) then RDMA (`axi_ddr_rdma`), each through its own `axi_stripe` | [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) |
+| `0 .. N_NET_CHAN-1` | TCP (`axi_ddr_tcp`) through its own `axi_stripe` | [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) |
 | `N_NET_CHAN` | **Sync/offload channel** (`inst_cdma_sync` + `inst_strp_sync`) | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) |
 | `N_NET_CHAN + 1 + i*N_CARD_AXI + j` | vFPGA `i`, card stream `j` (`inst_cdma` + `inst_strp`) | dynamic_top_tmplt.txt |
 
 The shell hands `axi_mem[N_NET_CHAN +: 1+N_REGIONS*N_CARD_AXI]` to `design_dynamic_top.m_axi_ddr` (shell_top_tmplt.txt).
-- On the V80 (HBM), `axi_hbm_in_0` is the only NoC **PL** port (see 5.2) and `axi_hbm_in_{k}` (k >= 1) go to HBM NMUs `HBM{k-1}_AXI`. Without RDMA/TCP, channel 0 is the sync/offload channel and vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}`. With RDMA/TCP the network channels come first (as on US+), so the PL port carries a network channel and sync/offload moves to an NMU.
+- On the V80 (HBM), `axi_hbm_in_0` is the only NoC **PL** port (see 5.2) and `axi_hbm_in_{k}` (k >= 1) go to HBM NMUs `HBM{k-1}_AXI`. Without TCP, channel 0 is the sync/offload channel and vFPGA channel `k` (0-based, over all regions) is `axi_hbm_in_{k+1}`. With TCP the network channel comes first (as on US+), so the PL port carries it and sync/offload moves to an NMU.
 - vFPGA-side mapping: `dest` field of `localSg` (SW) -> `axis_card_recv/send[dest]` and `m_rd/wr_CDMA_card[i*N_CARD_AXI+dest]` in [mmu_top.sv](../../../hw/hdl/mmu/mmu_top.sv) (`inst_ddma_assign_rd/wr`). `CTRL_DEST_MASK=0xf` caps `dest` at 16.
 - `N_CARD_AXI > 1` sets `MULT_CARD_AXI` (more card streams per vFPGA).
 
@@ -155,10 +155,10 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 - **Streams bound to controllers:** card stream `t` (`vfid * N_CARD_AXI + dest`) only reaches controller `t % 4`. The driver allocates its pages in block `t % 4` (`get_card_target_block`, section 8), and `axi_rw_split.v` moves the block to the region of the controller; an address in another block goes to address 0, where the NoC answers with an error. Buffers for card stream `dest` therefore need `mem_block = dest`; with `N_CARD_AXI > 1`, `mem_block = -1` sets no block, so card memory cannot be allocated for an explicit mapping or migration (`alloc_user_card_pages` returns `-EINVAL`). Page faults report the stream (`dest`, `DEST_MISS_OFFS` of the ISR register): `vfpga_pfault_handler` takes the block of the card stream that faulted, also for a buffer without a block, and host-stream faults allocate the card memory lazily; a card-stream fault on a buffer in another block is dropped with a warning (`mmu_handler_gup`). With `N_CARD_AXI = 1`, `-1` is the block of the vFPGA's stream.
 - **Sync channel:** reaches all blocks through its own NoC (`noc_sync`, NMUs `X3Y4` and `X3Y5`) with INI links to the controllers, on MC ports 3 (reads) and 2 (writes). NMU remaps (`CONFIG.REMAPS`) move blocks 1 to 3 to their regions; in Vivado 2022.1, they work toward INI and AXI master ports only, not straight to an MC port, hence the rewrite in `axi_rw_split.v`.
 - **NoC topology:** controller `c` has the NMUs `NOC_NMU512_X{c}Y0..Y3`, two pairs of a read NMU (`LOW_LATENCY`, MC port 0 or 2) and a write NMU (`ISOCHRONOUS`, MC port 1 or 3). Each channel: `axi_rw_split.v` and a SmartConnect per direction. QoS: 10 GB/s per NMU, reads in `sep_rt_group` `Sel1`, writes in `Sel2`, and the first pair of each controller in `excl_group` `G1`.
-- **Network channels:** the TCP and RDMA channels use the NMUs in rows 2-5 of controller 0 (MC ports 2 and 3); their buffers are in the lower 2 GiB of controller 0, below `MEM_START` (`TCP_MEM_OFFS`, `RDMA_MEM_OFFS` in [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)), and the four blocks then have 2 GiB each (`MEM_BLOCK_BITS=31`).
-- **Limits:** at most 8 card streams (`N_REGIONS * N_CARD_AXI`), since a NoC column has room for two read and two write paths; with networking, at most 4 (checked in `FindCoyoteHW.cmake` and `cr_ddr.tcl`).
+- **Network channel:** the TCP channel uses the NMUs in rows 2 and 3 of controller 0 (MC ports 2 and 3); its buffers are in the lower 2 GiB of controller 0, below `MEM_START` (`TCP_MEM_OFFS` in [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv)), and the four blocks then have 2 GiB each (`MEM_BLOCK_BITS=31`). RDMA uses no card memory.
+- **Limits:** at most 8 card streams (`N_REGIONS * N_CARD_AXI`), since a NoC column has room for two read and two write paths; with TCP, at most 4 (checked in `FindCoyoteHW.cmake` and `cr_ddr.tcl`).
 - **Banks:** the controllers use the default address map, `ROW_BANK_COLUMN_BGO` (bank group = address bit 6, bank bits 14 and 15, row bits 16 and up). Two streams of a controller whose buffers start at the same offset in their 2 MiB pages keep switching between rows of one bank, which lowers the bandwidth; offset them, e.g. by 8 KiB per stream.
-- **Every controller needs a NoC connection:** with a controller that has none, the device image does not boot (the PLM takes an exception when it polls the DCI calibration; Vivado reports "PLM stalled during programming"). Without the sync channel (networking only, e.g. example 09), the first network channel therefore gets INI links to controllers 1 to 3, which it does not use (`net_ini`).
+- **Every controller needs a NoC connection:** with a controller that has none, the device image does not boot (the PLM takes an exception when it polls the DCI calibration; Vivado reports "PLM stalled during programming"). Without the sync channel (TCP only), the TCP channel therefore gets INI links to controllers 1 to 3, which it does not use (`net_ini`).
 
 ### 5.6 Summary: US+ vs Versal
 | Aspect | UltraScale+ | Versal (v80) |
@@ -260,7 +260,7 @@ On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the mem
 `PCIE_BIFURCATED=1`: per-shell layout in 5.7.
 
 ## 9. Gotchas
-- **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The same holds on Versal with RDMA/TCP; "channel 0 = sync/offload" holds only without them.
+- **Channel 0 is not always sync/offload.** With TCP, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`; "channel 0 = sync/offload" holds only without TCP.
 - **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
 - **`MEM_START` is only an allocator offset on US+** (it differs from `MEM_OFFSET`=0 and is not used by the address path): the first 256 MiB are never allocated to user buffers.
 - **Stripe fragment must divide transfers sensibly:** requests are split at `STRIPE_FRAG_SIZE`-aligned boundaries; very small `STRIPE_FRAG_SIZE` raises outstanding counts (`NUM_*_OUTSTANDING = N_OUTSTANDING*PMTU/FRAG` on Versal) and FIFO depth.

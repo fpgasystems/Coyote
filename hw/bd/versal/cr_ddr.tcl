@@ -258,8 +258,8 @@ proc cr_bd_design_ddr { parentCell } {
         # every NMU has a single destination. The card memory has one block per controller: card stream t (counted over all vFPGAs)
         # is bound to controller t % 4, and the driver allocates its memory in block t % 4 (get_card_target_block); axi_rw_split.v
         # moves the block to the region of the controller. The sync channel reaches all blocks through INI links and NMU remaps.
-        # The TCP and RDMA buffers are in controller 0, below block 0. The pins are in hw/constraints/vck5000/dynamic/ddr.
-        # Two streams per controller; with networking, one, since the network channels take the place of the second on controller 0
+        # The TCP buffers are in controller 0, below block 0. The pins are in hw/constraints/vck5000/dynamic/ddr.
+        # Two streams per controller; with TCP, one, since the TCP channel takes the place of the second on controller 0
         set n_mc $cnfg(n_ddr_chan)
         set n_net $cnfg(n_net_chan)
         set en_sync [expr {$cnfg(n_mem_chan) > $n_net}]
@@ -269,8 +269,8 @@ proc cr_bd_design_ddr { parentCell } {
             puts "ERROR: The VCK5000 supports up to $max_strm card streams (N_REGIONS * N_CARD_AXI) here, requested $n_strm."
             exit 1
         }
-        # A controller without a NoC connection stops the boot of the device (DCI calibration). Without the sync channel (networking only),
-        # the first network channel therefore has INI links to controllers 1 to 3, which it does not use, since its buffers are in controller 0
+        # A controller without a NoC connection stops the boot of the device (DCI calibration). Without the sync channel (TCP only),
+        # the TCP channel therefore has INI links to controllers 1 to 3, which it does not use, since its buffers are in controller 0
         set net_ini [expr {$n_net && !$en_sync}]
 
         # Block c of the card memory, and its address in the NoC (block 0 is in DDR_LOW1, the region of controller 0)
@@ -280,12 +280,11 @@ proc cr_bd_design_ddr { parentCell } {
 
         # NMUs of each channel: a read and a write NMU in the column of the controller, on their own MC ports.
         # Channel: {controller row read_port write_port block_addr noc_addr}; the sync channel has its own NoC, below.
-        # The network channels (TCP, RDMA) use the NMUs in rows 2 to 5 of controller 0. A route group (Sel1: reads, Sel2: writes) can use
-        # each MC port only once, hence the second network channel reads on MC port 1 and writes on port 0
+        # The TCP channel uses the NMUs in rows 2 and 3 of controller 0, on MC ports 2 (reads) and 3 (writes)
         set chans {}
         for {set k 0} {$k < $cnfg(n_mem_chan)} {incr k} {
             if {$k < $n_net} {
-                lappend chans [list 0 [expr {2 + 2 * $k}] [expr {$k ? 1 : 2}] [expr {$k ? 0 : 3}] $cnfg(mem_offset) $cnfg(mem_offset)]
+                lappend chans [list 0 2 2 3 $cnfg(mem_offset) $cnfg(mem_offset)]
             } elseif {$k == $n_net} {
                 lappend chans {}
             } else {
@@ -377,7 +376,7 @@ proc cr_bd_design_ddr { parentCell } {
         }
 
         # Each channel: axi_rw_split.v and a SmartConnect for each direction. QoS: 10 GB/s per NMU,
-        # reads in the route group Sel1 and writes in Sel2; the first stream pair of each controller is exclusive (excl_group), except on controller 0 with two network channels, which share its MC ports
+        # reads in the route group Sel1 and writes in Sel2; the first stream pair of each controller is exclusive (excl_group)
         set si_idx [lrepeat $n_mc 0]
         for {set k 0} {$k < $cnfg(n_mem_chan)} {incr k} {
             create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 [format "S%02d_AXI" $k]
@@ -410,7 +409,7 @@ proc cr_bd_design_ddr { parentCell } {
             lset si_idx $c [expr {$i + 2}]
             set rd [format "S%02d_AXI" $i]
             set wr [format "S%02d_AXI" [expr {$i + 1}]]
-            set group [expr {$k > $n_net && $row == 0 && !($c == 0 && $n_net > 1) ? "excl_group {G1} " : ""}]
+            set group [expr {$k > $n_net && $row == 0 ? "excl_group {G1} " : ""}]
             lappend busif($c) $rd $wr
             set rd_ini ""
             set wr_ini ""

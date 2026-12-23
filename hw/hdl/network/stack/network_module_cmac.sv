@@ -109,11 +109,26 @@ cmac_axis_wrapper cmac_wrapper_inst (
     //.rx_rst(user_rx_reset)
 );
 
+// The CMAC cannot be stalled: when the FIFO may not hold another packet, drop it as a whole
+logic rx_body, rx_dropping, rx_drop;
+assign rx_drop = rx_body ? rx_dropping : prog_full;
+
+always_ff @(posedge rclk) begin
+    if (rresetn == 1'b0) begin
+        rx_body <= 1'b0;
+        rx_dropping <= 1'b0;
+    end
+    else if (rx_axis.tvalid) begin
+        rx_body <= ~rx_axis.tlast;
+        rx_dropping <= rx_drop;
+    end
+end
+
 // RX Clock crossing (same clock)
 axis_data_fifo_512_cc_rx rx_crossing (
   .s_axis_aresetn(rresetn),
   .s_axis_aclk(rclk),
-  .s_axis_tvalid(rx_axis.tvalid),
+  .s_axis_tvalid(rx_axis.tvalid & ~rx_drop),
   .s_axis_tready(rx_axis.tready),
   .s_axis_tdata(rx_axis.tdata),
   .s_axis_tkeep(rx_axis.tkeep),
