@@ -56,6 +56,12 @@ int main(int argc, char *argv[]) {
     boost::program_options::store(boost::program_options::parse_command_line(argc, argv, runtime_options), command_line_arguments);
     boost::program_options::notify(command_line_arguments);
 
+    // C is the largest transfer, which cannot exceed MAX_TRANSFER_SIZE
+    if (n_matrices == 0 || n_runs == 0 || n_matrices > coyote::MAX_TRANSFER_SIZE / C_BYTES) {
+        std::cerr << "The number of matrices must be between 1 and " << coyote::MAX_TRANSFER_SIZE / C_BYTES << " and the number of runs at least 1; exiting..." << std::endl;
+        return EXIT_FAILURE;
+    }
+
     HEADER("CLI PARAMETERS:");
     std::cout << "Number of matrix multiplications: " << n_matrices << std::endl;
     std::cout << "Number of test runs: " << n_runs << std::endl;
