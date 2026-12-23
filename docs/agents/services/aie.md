@@ -1,6 +1,6 @@
 # AI Engine (VCK5000): the AIE array as an offload target of the vFPGAs
 
-Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every other device). The AIE array (VC1902: 50 columns x 8 rows of VLIW/SIMD cores, connected by an AXI4-Stream switch network) is exposed to the user logic as AXI4-Streams, like the host, card and network streams. Graphs are written in ADF C++ and compiled with AMD's `aiecompiler` by `make project`; the PLM loads them with the device image (boot mode). Loading graphs at run time from Linux on the ARM cores is not implemented (§6).
+Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every other device). The AIE array (VC1902: 50 columns x 8 rows of VLIW/SIMD cores, connected by an AXI4-Stream switch network) is exposed to the user logic as AXI4-Streams, like the host, card and network streams. Graphs are written in ADF C++ and compiled with AMD's `aiecompiler` by `make project`; the PLM loads them with the device image (boot mode). Loading graphs at run time is not implemented (AIE-01).
 
 ## Key files
 
@@ -32,7 +32,7 @@ Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every othe
 - `tlast`: buffer (window) ports of a graph ignore the input `tlast`; aiesimulator shows `TLAST` on the last beat of every output buffer (not checked on hardware). The example counts beats instead.
 - Back-pressure is per stream through the PLIO. The vFPGA must keep reading `axis_aie_recv`, or its graph stalls.
 - Shell path per stream (`dynamic_top`, at `aclk`): `axis_reg_array #(.DATA_BITS(AXI_AIE_BITS))` (`NR_AIE` stages) -> `axis_clock_converter_aie` to `uclk` (only with `EN_UCLK`) -> `axis_decoupler` with the decouple bit of the owning vFPGA (pass-through without `EN_PR`, which the VCK5000 does not support) -> `user_wrapper` (no registers, no credits) -> user logic.
-- Up the hierarchy (`N_AIE_CHAN` streams): `dynamic_top` `s/m_axis_aie[N_AIE_CHAN]` -> `shell_top` flat ports `s/m_axis_aie_<k>_*` and `aie_aclk` (= `aclk`) -> `cyt_top` -> `static_top` `s/m_axis_aie`, `aie_aclk` -> `design_static` ports `axis_aie_in/out_<k>` -> `ai_engine_0` `S<k>_AXIS`/`M<k>_AXIS` (128 bits, `IS_REGISTERED`). The PLIOs run on the shell clock (`ACLK_F`); `aiecompiler --pl-freq=ACLK_F`.
+- Up the hierarchy (`N_AIE_CHAN` streams): `dynamic_top` `s/m_axis_aie[N_AIE_CHAN]` -> `shell_top` flat ports `s/m_axis_aie_<k>_*` and `aie_aclk` (= `aclk`) -> `cyt_top` -> `static_top` `s/m_axis_aie`, `aie_aclk` (`xclk` instead when all shell clocks are `xclk`, `use_single_clk` in `cr_ctrl.tcl`, so that no static clock loops through the shell) -> `design_static` ports `axis_aie_in/out_<k>` -> `ai_engine_0` `S<k>_AXIS`/`M<k>_AXIS` (128 bits, `IS_REGISTERED`). The PLIOs run on the shell clock (`ACLK_F`); `aiecompiler --pl-freq=ACLK_F`.
 - Configuration of the array: `axi_noc_0` `M04_AXI` (category `aie`, clock `ai_engine_0/s00_axi_aclk` on `aclk5`) -> `ai_engine_0/S00_AXI`, reached from `PMC_NOC_AXI_0` at `0x200_0000_0000` (4 GiB, `AIE_ARRAY_0`). GMIOs (`NUM_MI_AXI 0`) and the APU path are not connected.
 
 ## 3. PLIO placement and bands ([comp_aie.tcl.in](../../../scripts/apps/comp_aie.tcl.in))
@@ -48,18 +48,16 @@ The PL interface tiles are columns 6 to 44 (39 sites `AIE_PL_X5Y0`..`AIE_PL_X43Y
 - App folder `aie/` next to `vfpga_top.svh`, with `graph.h` defining `class vfpga_graph : public adf::graph` with `adf::port<adf::input> in[]` and `adf::port<adf::output> out[]`, at most `N_AIE_AXI` each; streams without a port are not connected (the vFPGA ties them off); checked with a `static_assert` against `COYOTE_N_AIE_AXI`. Kernel sources are found through `--include=<app>/aie` (`adf::source(k) = "matmul.cc"`).
 - `comp_aie.tcl` writes `aie_top.cpp`: each distinct app graph is included once with `vfpga_graph` renamed to `vfpga_graph_<j>` (a namespace would also rename the kernel functions, which then do not link); `coyote_aie` creates the PLIOs (`plio_128_bits`, frequency from `--pl-freq`), places them, connects them to `vfpga_<r>.in/out[i]` and confines `vfpga_<r>` to its band with `location<graph>() = area_group(...)` (AIE and shim tiles). vFPGAs without `aie/graph.h` get no PLIOs; without any graph `aiecompiler` is skipped and the streams are dead (`tready` low).
 - At most one `aie/graph.h` per vFPGA (`comp_aie.tcl` fails otherwise). Kernel functions, kernel source and header file names and other global names must be unique across the apps of a build (every `aie/` folder is an include path).
-- Compile: `aiecompiler --target=hw --part=<FPGA_PART> --pl-freq=<ACLK_F> --include=<app>/aie ... --workdir=Work aie_top.cpp` in `<build>/aie` (log `aiecompiler.log`); no XSA or platform is needed. Licence feature `AIEbuild` (available on HACC).
+- Compile: `aiecompiler --target=hw --part=<FPGA_PART> --pl-freq=<ACLK_F> --include=<app>/aie ... --workdir=Work aie_top.cpp` in `<build>/aie` (log `aiecompiler.log`); no XSA or platform is needed. Licence feature `AIEbuild`.
 - Test a graph without hardware, from a copy of `<build>/aie`: `aiecompiler --target=x86sim ... --Xpreproc=-DCOYOTE_AIE_SIM_ITER=<n>` then `x86simulator --pkg-dir=Work`; inputs `data/in<k>.txt`, outputs `x86simulator_output/data/out<k>.txt` (`aiesimulator --pkg-dir=Work` after a `hw` compile). The generated `main()` exists only for simulation.
 
 ## 5. Multiple vFPGAs
 
-- **Mode A (implemented):** one graph for the whole array, built from the vFPGAs' graphs; each vFPGA owns its PLIOs (index partition, like card streams) and its band of columns (`area_group`: kernels and buffers). Stream-switch routes may still cross bands (AIE-04). Changing any vFPGA's graph means a new device image (AIE-01).
-- **Mode B (feasibility only):** `aiecompiler --enable-partition=<start:num>` compiles for AIE1/VC1902 with Vitis 2025.2 (it adds `aie_cdo_device_partition_reset.bin`); loading one partition per vFPGA at run time would need XRT on the ARM cores (not available, §6). The bands of mode A are column ranges, so they can become partitions.
+One graph for the whole array, built from the vFPGAs' graphs; each vFPGA owns its PLIOs (index partition, like card streams) and its band of columns (`area_group`: kernels and buffers). Stream-switch routes may still cross bands (AIE-04). Changing any vFPGA's graph means a new device image (AIE-01).
 
 ## 6. Loading
 
-- **Boot mode (implemented):** `bitgen.tcl` passes `<build>/aie/Work/ps/cdo` to `fix_bif.py`, which appends the image `aie_image` (`id 0x1c000000`, one `cdo` partition each for `aie_cdo_{reset,clock_gating,error_handling,elfs,init,enable}.bin`) to `cyt_top.bif` before `bootgen`. The PLM configures and starts the graph after the PL when `cyt_top.pdi` is programmed; the graph runs forever. The host needs nothing new (no registers, driver or libcoyote changes).
-- **ARM mode (not implemented):** load AIE-only xclbins with XRT from Linux on the APU (prototype in `extra/coyote_arm_aie_benchmark`); needs the VCK5000 ARM/Linux bring-up, the APU path to `S00_AXI` and the GMIOs. Nothing in boot mode blocks it.
+`bitgen.tcl` passes `<build>/aie/Work/ps/cdo` to `fix_bif.py`, which appends the image `aie_image` (`id 0x1c000000`, one `cdo` partition each for `aie_cdo_{reset,clock_gating,error_handling,elfs,init,enable}.bin`) to `cyt_top.bif` before `bootgen`. The PLM configures and starts the graph after the PL when `cyt_top.pdi` is programmed; the graph runs forever. The host needs nothing new (no registers, driver or libcoyote changes). Loading the graph of one vFPGA at run time is not implemented ([AIE-01](../known_issues.md#ai-engine-vck5000)).
 
 ## 7. Simulation
 
