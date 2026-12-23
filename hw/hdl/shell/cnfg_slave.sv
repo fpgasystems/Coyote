@@ -1432,7 +1432,7 @@ axis_data_fifo_req_128_used inst_sync_req_q (
 queue_stream #(.QTYPE(ack_t), .QDEPTH(8)) inst_cmplt_rdma_q (
     .aclk(aclk), 
     .aresetn(aresetn), 
-    .val_snk (s_rdma_done.valid),
+    .val_snk (s_rdma_done.valid && (s_rdma_done.data.vfid == ID_REG)), // every vFPGA sees every completion
     .rdy_snk (),
     .data_snk(s_rdma_done.data),
     .val_src (rdma_done.valid),
@@ -1463,7 +1463,7 @@ end
 assign rdma_done_rd.ready = (rdma_rd_C && rdma_done_rd.valid);
 
 assign a_we_rdma_rd = (rdma_clear_rd || rdma_rd_C) ? ~0 : 0;
-assign a_data_in_rdma_rd = rdma_clear_rd ? 0 : a_data_out_rdma_wr + 1;
+assign a_data_in_rdma_rd = rdma_clear_rd ? 0 : a_data_out_rdma_rd + 1;
 assign a_addr_rdma_rd = rdma_clear_rd ? rdma_clear_addr_rd : rdma_done_rd.data.pid;
 assign b_addr_rdma_rd = axi_araddr[ADDR_LSB+:PID_BITS];
 
