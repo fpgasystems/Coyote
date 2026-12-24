@@ -239,6 +239,7 @@ RTL: `notify` interface ([user/user_top.md](user/user_top.md)); driver: [driver.
 - `setCSR(val, offs)`/`getCSR(offs)`: 64-bit registers, as in `cThread`.
 - `waitIrq(k, timeout_ms)`: unmasks the line (write 1), then `poll`/`read`; acknowledge the vFPGA before the next call.
 - `getSharedMem(b)`/`getSharedSize()`/`getSharedBlocks()` (number of `coyote-arm-shared<b>` nodes, i.e. `N_MEM_BLOCKS`): maps `coyote-arm-shared<b>`, the shared memory of card-memory block `b` (non-cached: aligned loads and stores, no `memcpy`). Card stream `t` of vFPGA `i` uses block `(i * N_CARD_AXI + t) % N_MEM_BLOCKS` (V80: 0). The host maps a page-aligned buffer onto it with `cThread::userMap(vaddr, len, ARM_SHARED_BLOCK(t))`; byte `x` of the buffer is byte `x` of the mapping. Migration and stream rules: [memory.md](services/memory.md) (shared memory).
+- Example: [17_arm_cores](../../examples/17_arm_cores/) (`arm/`: a CMake project linking `coyote_arm`, built into the Linux image with `ARM_APP_DIR`).
 
 ## Gotchas and known issues
 

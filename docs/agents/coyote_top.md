@@ -120,6 +120,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
 | [14_denim](../../examples/14_denim/) | Drop/delay/ECN-mark incoming RoCEv2 packets by rule (US+) | `EN_DENIM`, `DENIM_VFPGA_ID`, `EN_RDMA`, [services/network.md](services/network.md#71-denim) |
 | [16_aie_matmul](../../examples/16_aie_matmul/) | Matrix multiplication on the AI Engine (VCK5000) | `EN_AIE`, `axis_aie_*`, `aie/graph.h` ([aie.md](services/aie.md)) |
+| [17_arm_cores](../../examples/17_arm_cores/) | Arm cores (V80, VCK5000): latency of control windows and interrupts; vector addition in card memory shared with the host and the Arm cores | `EN_ARM`, `axi_arm_ctrl`, `arm_irq_<k>`, `ARM_SHARED_SIZE`, `BUILD_LINUX`, `ARM_APP_DIR`, `cThreadArm` |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 
@@ -143,7 +144,7 @@ Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top
 | [driver/](../../driver/) | Linux kernel module |
 | [sw/](../../sw/) | libcoyote C++ API (`cThread`, `cRcnfg`, `cService`, `cFunc`/`bFunc`, `cConn`, `cBench`, `cOps.hpp`, `cDefs.hpp`) |
 | [sim/](../../sim/) | Simulation (SV testbench, sim cThread, Python unit tests) |
-| [examples/](../../examples/) | 12 examples (hw + sw) |
+| [examples/](../../examples/) | 17 examples (hw + sw) |
 | [util/](../../util/) | Programming / hot-reset helper scripts |
 | [contrib/](../../contrib/) | Community contributions. `contrib/vm` is Coyote v1 and untested with v2 |
 
