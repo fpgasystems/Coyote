@@ -99,7 +99,7 @@ Static side of the control windows and interrupts between the Arm cores and the 
 - VCK5000: `xclk` is the CPM4 user clock, so a PCIe link reset stalls Arm accesses to the vFPGAs (ARM-02 in [known_issues.md](../known_issues.md)).
 - Interrupts: `s_arm_irq[15:0]` -> `logic_decoupler_static` -> `logic_reg_array_static` -> `pl_ps_irq<k>` (`LEVEL_HIGH`).
 - Memory: the APU (`FPD_CCI_NOC_0..3`) sees `DDR_LOW0` (2 GiB at `0x0`) and the DDR card memory at its card address (V80 `DDR_CH1`; VCK5000 the four blocks from `0x8_0000_0000`). HBM is not reachable: its controllers are in the shell, and the locked static layer cannot get a NoC path into it.
-- Boot: `make linux_pdi` adds the Linux images in `<build>/linux/` to `cyt_top.pdi` ([build_top.md](../build/build_top.md)).
+- XSA and boot: `make linux` writes the XSA of the static layer from its block design ([write_xsa.tcl](../../../scripts/linux/write_xsa.tcl)); `make linux_pdi` adds the Linux images in `<build>/linux/` to `cyt_top.pdi` ([build_top.md](../build/build_top.md)).
 
 ### Card memory and DDR (V80)
 
