@@ -24,8 +24,12 @@
 # SOFTWARE.
 ######################################################################################
 
-# Helper script for Versal bitgen, adding boot_device { pcie } to the top-level .bif file
+# Helper script for Versal bitgen, adding boot_device { pcie } (and the AI Engine graph) to the top-level .bif file;
+# with --linux (make linux_pdi), it adds Linux on the Arm cores to cyt_top.pdi
 
+import os
+import shutil
+import subprocess
 import sys
 
 def insert_boot_device(path):
@@ -70,9 +74,41 @@ def add_aie_image(path, cdo_dir):
     with open(path, 'w') as f:
         f.write(bif[:-1] + image + '}\n')
 
+# Linux on the Arm cores: the PLM loads the device tree and image.ub (optional) into the Arm memory and starts TF-A, which starts U-Boot
+def add_apu_image(path, boot_dir):
+    with open(path, 'r') as f:
+        bif = f.read().rstrip()
+
+    image = ' image\n {\n  name = apu_subsystem\n  id = 0x1c000000\n'
+    image += '  partition\n  {\n   type = raw, load = 0x1000\n   file = ' + boot_dir + '/system.dtb\n  }\n'
+    if os.path.exists(boot_dir + '/image.ub'):
+        image += '  partition\n  {\n   type = raw, load = 0x10000000\n   file = ' + boot_dir + '/image.ub\n  }\n'
+    image += '  partition\n  {\n   core = a72-0, exception_level = el-3, trustzone\n   file = ' + boot_dir + '/bl31.elf\n  }\n'
+    image += '  partition\n  {\n   core = a72-0, exception_level = el-2\n   file = ' + boot_dir + '/u-boot.elf\n  }\n'
+    image += ' }\n'
+
+    with open(path, 'w') as f:
+        f.write(bif[:-1] + image + '}\n')
+
+# make linux_pdi: cyt_top<sfx>.pdi again from the BIF of bitgen, with the Linux images of <build>/linux (as cyt_top<sfx>_linux.bif)
+def add_linux(bit_dir, linux_dir):
+    missing = [f for f in ['bl31.elf', 'u-boot.elf', 'system.dtb'] if not os.path.exists(linux_dir + '/' + f)]
+    if missing:
+        sys.exit('ERROR: ' + linux_dir + ' has no ' + ', '.join(missing))
+    sfxs = [sfx for sfx in ['', '_uncompressed'] if os.path.exists(bit_dir + '/cyt_top' + sfx + '.bif')]
+    if not sfxs:
+        sys.exit('ERROR: no cyt_top.bif in ' + bit_dir + '; run make bitgen first')
+    for sfx in sfxs:
+        shutil.copyfile(bit_dir + '/cyt_top' + sfx + '.bif', bit_dir + '/cyt_top' + sfx + '_linux.bif')
+        add_apu_image(bit_dir + '/cyt_top' + sfx + '_linux.bif', linux_dir)
+        subprocess.run(['bootgen', '-arch', 'versal', '-image', bit_dir + '/cyt_top' + sfx + '_linux.bif', '-w', '-o', bit_dir + '/cyt_top' + sfx + '.pdi'], check=True)
+
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--linux':
+        add_linux(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     if len(sys.argv) != 2 and len(sys.argv) != 3:
-        print('Usage: python fix_bif.py <file> [<AI Engine CDO directory>]')
+        print('Usage: python fix_bif.py <file> [<AI Engine CDO directory>] | --linux <bitstream directory> <Linux image directory>')
         sys.exit(1)
 
     insert_boot_device(sys.argv[1])

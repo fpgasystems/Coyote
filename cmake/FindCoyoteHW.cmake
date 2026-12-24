@@ -1857,6 +1857,14 @@ macro(gen_targets)
         )
     endif()
 
+    # Linux on the Arm cores (Versal): adds the images in <build>/linux to cyt_top.pdi (fix_bif.py), without a rebuild
+    if(FPGA_ARCH STREQUAL "versal")
+        add_custom_target(linux_pdi
+            COMMAND python3 ${CMAKE_BINARY_DIR}/fix_bif.py --linux ${CMAKE_BINARY_DIR}/bitstreams ${CMAKE_BINARY_DIR}/linux
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        )
+    endif()
+
 endmacro()
 
 # Create build
