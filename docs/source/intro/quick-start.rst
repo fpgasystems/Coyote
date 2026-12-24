@@ -34,7 +34,7 @@ Coyote system requirements:
 
 .. note:: The VCK5000 is a Versal card with a CPM4 QDMA (PCIe Gen4x8), four DDR4 channels (4 GB each) and Arm cores. It has no prebuilt static layer and no floorplan, so the design is always built with the static layer and without reconfiguration (``cmake ../ -DFDEV_NAME=vck5000 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0``); the driver is the Versal one (``make TARGET_PLATFORM=versal``).
     The lower 2 GB of channel 0 are the memory of the Arm cores, so the card memory is four blocks of 2 GB, one per channel (three with TCP, whose buffers take channel 0). The driver puts the buffers of card stream ``t = vfid * N_CARD_AXI + dest`` in block ``t % 4`` (``t % 3`` with TCP): map them with ``mem_block = dest``.
-    The Arm interface (``EN_ARM``) works as on the V80 (:ref:`v80-notes`), except that a PCIe link reset also stalls the Arm accesses to the vFPGAs until the link is up again.
+    The Arm interface (``EN_ARM``) works as on the V80 (:ref:`v80-notes`), except that a PCIe link reset also stalls the Arm accesses to the vFPGAs until the link is up again. The card memory shared with the Arm cores (``ARM_SHARED_SIZE``) is at the top of every block: map it with ``ARM_SHARED_BLOCK(dest)``, and use ``cThreadArm::getSharedMem(t % 4)`` on the Arm cores.
     Networking uses QSFP port 0 at 100G with RS-FEC and without auto-negotiation, so the switch or NIC port must be set to the same.
 
 Download

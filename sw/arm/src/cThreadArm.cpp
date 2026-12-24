@@ -94,6 +94,12 @@ cThreadArm::~cThreadArm() {
     for (auto &it : irq_fds) {
         close(it.second);
     }
+    for (auto &it : shared_mems) {
+        munmap((void *) it.second, shared_size);
+    }
+    for (auto &it : shared_fds) {
+        close(it.second);
+    }
 }
 
 void cThreadArm::setCSR(uint64_t val, uint32_t offs) {
@@ -137,6 +143,40 @@ bool cThreadArm::waitIrq(uint32_t line, int timeout_ms) {
         throw std::runtime_error("ERROR: cThreadArm::waitIrq could not read interrupt line " + std::to_string(line));
     }
     return true;
+}
+
+volatile void *cThreadArm::getSharedMem(uint32_t block) {
+    if (shared_mems.count(block)) {
+        return shared_mems[block];
+    }
+
+    int uio = findUio("coyote-arm-shared" + std::to_string(block));
+    if (uio == -1) {
+        throw std::runtime_error("ERROR: cThreadArm::getSharedMem: the shell has no card memory shared with the Arm cores in block " + std::to_string(block));
+    }
+
+    uint64_t size = 0;
+    std::ifstream f("/sys/class/uio/uio" + std::to_string(uio) + "/maps/map0/size");
+    f >> std::hex >> size;
+
+    int fd = open(("/dev/uio" + std::to_string(uio)).c_str(), O_RDWR | O_SYNC);
+    if (fd == -1) {
+        throw std::runtime_error("ERROR: cThreadArm::getSharedMem could not open the shared card memory of block " + std::to_string(block));
+    }
+
+    void *map = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+        close(fd);
+        throw std::runtime_error("ERROR: cThreadArm::getSharedMem could not map the shared card memory of block " + std::to_string(block));
+    }
+    shared_fds[block] = fd;
+    shared_mems[block] = map;
+    shared_size = size;
+    return map;
+}
+
+uint64_t cThreadArm::getSharedSize() const {
+    return shared_size;
 }
 
 }

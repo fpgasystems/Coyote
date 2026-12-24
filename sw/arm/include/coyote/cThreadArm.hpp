@@ -34,10 +34,9 @@
 namespace coyote {
 
 /**
- * @brief The control window and the interrupt lines of one vFPGA, for Linux on the Arm cores of a Versal device (EN_ARM)
+ * @brief Control window and interrupt lines of one vFPGA, and the shared card memory, for Linux on the Arm cores (EN_ARM)
  *
- * The counterpart of cThread's setCSR/getCSR on the Arm cores. It opens the generic-uio nodes of the device-tree fragment
- * that the shell build writes (bitstreams/coyote_arm.dtsi): coyote-vfpga<vfid>-ctrl and coyote-vfpga<vfid>-irq<k>.
+ * Opens the generic-uio nodes of bitstreams/coyote_arm.dtsi: coyote-vfpga<vfid>-ctrl, coyote-vfpga<vfid>-irq<k> and coyote-arm-shared<b>.
  */
 class cThreadArm {
 public:
@@ -78,6 +77,23 @@ public:
      */
     bool waitIrq(uint32_t line, int timeout_ms = -1);
 
+    /**
+     * @brief Maps the card memory of a block shared with the host and the vFPGAs (ARM_SHARED_SIZE, at the top of every block)
+     *
+     * Card stream t of vFPGA i uses block (i * N_CARD_AXI + t) % N_MEM_BLOCKS (the V80 has one block, 0).
+     * The host maps a page-aligned buffer onto it with cThread::userMap(..., ARM_SHARED_BLOCK(t)); byte x of it is byte x here.
+     * Non-cached device memory: use aligned loads and stores (no memcpy) and barriers.
+     * While the host buffer is on the host (after mapping, a LOCAL_SYNC or a host access), a card access or LOCAL_OFFLOAD copies it
+     * over this memory: the host offloads it before the Arm cores write, and again right after every LOCAL_SYNC or host-stream access.
+     *
+     * @param block Card-memory block
+     * @return The mapping, of getSharedSize() bytes
+     */
+    volatile void *getSharedMem(uint32_t block);
+
+    /// Size of the shared card memory of a block in bytes (0 before getSharedMem)
+    uint64_t getSharedSize() const;
+
 private:
     /// vFPGA ID
     int32_t vfid;
@@ -89,6 +105,11 @@ private:
 
     /// UIO devices of the interrupt lines, opened on the first wait
     std::unordered_map<uint32_t, int> irq_fds;
+
+    /// UIO devices of the shared card memory and their mappings, per block, opened on the first getSharedMem of the block
+    std::unordered_map<uint32_t, int> shared_fds;
+    std::unordered_map<uint32_t, volatile void *> shared_mems;
+    uint64_t shared_size = 0;
 };
 
 }

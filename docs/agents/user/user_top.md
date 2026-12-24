@@ -138,6 +138,7 @@ Gives each vFPGA a control window in the address space of the Arm cores and up t
 - **Interrupts:** `arm_irq_<k>` goes to GIC SPI `84 + k` (level). Hold it high until the Arm handler acknowledges it through `axi_arm_ctrl`. The line drops a few cycles after the acknowledging write, so the handler should check a status register first.
 - The static layer lets one Arm access per direction be in flight at a time ([static_top.md](../static/static_top.md#arm-interface-versal)).
 - **Linux:** the shell build writes `bitstreams/coyote_arm.dtsi` (generic-uio nodes `coyote-vfpga<i>-ctrl`, `coyote-vfpga<i>-irq<k>`); the library `cThreadArm` ([software.md](../software.md#arm-cores-swarm)) gives `setCSR`/`getCSR` and `waitIrq`.
+- **Shared memory:** `ARM_SHARED_SIZE` reserves the top of every DDR card-memory block (multiple of 2 MiB, at most half a block; V80 `CARD_MEM=ddr` or the VCK5000): the driver does not allocate it, the host maps a page-aligned buffer onto the region of the block of card stream `t` with `userMap(..., ARM_SHARED_BLOCK(t))`, the vFPGA reaches it through that buffer on stream `t` and the Arm cores through `cThreadArm::getSharedMem(block)`. Migration and stream rules: [memory.md](../services/memory.md) (shared memory).
 - While the shell or a vFPGA is reconfigured or reset, Arm accesses to it get OKAY (reads all ones, writes dropped), also one in flight (ARM-01); do not access a window then.
 
 ## 5. Wrapper internals ([user_wrapper_tmplt.txt](../../../hw/templates/common/user_wrapper_tmplt.txt), [hw/hdl/user/](../../../hw/hdl/user/))
