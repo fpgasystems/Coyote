@@ -25,6 +25,7 @@
  */
 
 /include/ "system-conf.dtsi"
+/include/ "coyote_arm.dtsi"
 
 /* Linux owns DDR_LOW0 only (2 GiB at 0x0); the card memory belongs to the shell.
  * The VCK5000 lists its other DDR controllers (Arm windows at 0x8_8000_0000) as separate nodes */

@@ -1202,7 +1202,7 @@ module design_dynamic_top #(
     // ================-----------------------------------------------------------------
     // ARM CORES
     // ================-----------------------------------------------------------------
-    // Control windows: same stages as the user CSRs (slice, clock crossing, slice, decoupler)
+    // Control windows: same stages as the user CSRs; while a vFPGA is decoupled, axil_decoupler_rsp answers every access (ARM-01)
     AXI4L axi_arm_ctrl_s0 [N_REGIONS] ();
     AXI4L axi_arm_ctrl_s1 [N_REGIONS] ();
     AXI4L axi_arm_ctrl_s2 [N_REGIONS] ();
@@ -1214,17 +1214,24 @@ module design_dynamic_top #(
 {% if cnfg.en_uclk %}
     axil_ccross (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(uclk), .m_aresetn(uresetn), .s_axi(axi_arm_ctrl_s0[{{ i }}]), .m_axi(axi_arm_ctrl_s1[{{ i }}]));
     axil_reg_array #(.N_STAGES(N_REG_DYN_HOST_S0)) (.aclk(uclk), .aresetn(uresetn), .s_axi(axi_arm_ctrl_s1[{{ i }}]), .m_axi(axi_arm_ctrl_s2[{{ i }}]));
+{% if cnfg.en_pr %}
+    axil_decoupler_rsp (.aclk(uclk), .aresetn(uresetn), .decouple(decouple_uclk[{{ i }}]), .s_axi(axi_arm_ctrl_s2[{{ i }}]), .m_axi(axi_arm_ctrl_ul[{{ i }}]));
+{% endif %}
 {% else %}
     `AXIL_ASSIGN(axi_arm_ctrl_s0[{{ i }}], axi_arm_ctrl_s1[{{ i }}])
     axil_reg_array #(.N_STAGES(N_REG_DYN_HOST_S0)) (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_arm_ctrl_s1[{{ i }}]), .m_axi(axi_arm_ctrl_s2[{{ i }}]));
+{% if cnfg.en_pr %}
+    axil_decoupler_rsp (.aclk(aclk), .aresetn(aresetn), .decouple(decouple_uclk[{{ i }}]), .s_axi(axi_arm_ctrl_s2[{{ i }}]), .m_axi(axi_arm_ctrl_ul[{{ i }}]));
+{% endif %}
+{% endif %}
+{% if not cnfg.en_pr %}
+    `AXIL_ASSIGN(axi_arm_ctrl_s2[{{ i }}], axi_arm_ctrl_ul[{{ i }}])
 {% endif %}
 {% else %}
     // vFPGA {{ i }} has no Arm control window
     always_comb s_axi_arm_ctrl[{{ i }}].tie_off_s();
 {% endif %}
 {% endfor %}
-
-    axil_decoupler (.decouple(decouple_uclk), .s_axi(axi_arm_ctrl_s2), .m_axi(axi_arm_ctrl_ul));
 
     // Interrupts: level-sensitive; low while the vFPGA is decoupled
     logic [15:0] arm_irq_ul;
