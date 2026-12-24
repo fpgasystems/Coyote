@@ -34,20 +34,24 @@ def insert_boot_device(path):
 
     out = []
     inserted = False
-    found_master_section = False
+    found_top_section = False
 
-    # Iterate through file, until bitstream_master section is found
+    # Iterate through file, until the top-level section is found:
+    # bitstream_master on multi-SLR devices (V80), new_bif on single-SLR devices (VCK5000)
     for line in lines:
         out.append(line)
 
-        # Detect start of bitstream_master section
-        if 'bitstream_master:' in line:
-            found_master_section = True
+        # Detect start of the top-level section
+        if 'bitstream_master:' in line or 'new_bif:' in line:
+            found_top_section = True
         
-        # Insert after the id line inside bitstream_master
-        if found_master_section and not inserted and 'id =' in line:
+        # Insert after the id line of the top-level section
+        if found_top_section and not inserted and 'id =' in line:
             out.append(' boot_device { pcie }\n')
             inserted = True
+
+    if not inserted:
+        sys.exit('fix_bif.py: no bitstream_master or new_bif section in ' + path)
 
     with open(path, 'w') as f:
         f.writelines(out)
