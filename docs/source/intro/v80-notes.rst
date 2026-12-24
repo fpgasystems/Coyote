@@ -105,6 +105,8 @@ While synthesis with Vivado 2024.1 works, the format of design checkpoints in Vi
 Recall, since the static layer is platform-specific and rarely changed, Coyote provides a routed and locked checkpoint of the static layer for each supported platform, speeding up hardware builds.
 For the V80, the static checkpoint was generated using Vivado 2024.2, and is thus only compatible with Vivado 2024.2 or newer.
 
+.. note:: The static layer now contains the Arm interface and the DDR controller, which the provided V80 checkpoints predate. Until they are regenerated (with Vivado 2024.2), V80 shells must be built with the static flow (`-DBUILD_STATIC=1 -DBUILD_SHELL=0`).
+
 Users wishing to use Vivado 2023.2 or 2024.1 need to regenerate the static checkpoint during by setting:
 
 .. code-block:: bash
@@ -250,6 +252,8 @@ With `EN_ARM=1`, the Arm cores of the V80's processing system (PS) can access th
         -DARM_IRQ_0_VFPGA=0 -DARM_IRQ_1_VFPGA=1
 
 The V80 static layer always contains the Arm interface. A shell without control windows, and the static layer while a shell is reconfigured or reset, answer Arm accesses with OKAY: reads return all ones, writes are dropped. A shell without `EN_ARM` keeps the interrupt lines low. A vFPGA's window must not be accessed while that vFPGA is reconfigured (the access would never complete). The interrupts are level-sensitive: a vFPGA holds its line until the Arm handler acknowledges it through its window; the handler can run once more after the acknowledgement, so it should check a status register first. The Arm interface cannot be simulated.
+
+For Linux, the static layer enables the inter-processor interrupts of the platform firmware and gives the Arm cores the lower 2 GB of the DDR (`0x0`); they also see the DDR card memory at `0x500_8000_0000`. The V80 has no PS UART pins, so the console is the Arm DCC over JTAG: TF-A with `VERSAL_CONSOLE=dcc`, U-Boot with `CONFIG_ARM_DCC` and Linux with `CONFIG_HVC_DCC` and `console=hvc0`; `xsdb` (`jtagterminal`) shows it on the host. Close `xsdb` before programming the card (JTAG has one user).
 
 Dynamic reconfiguration
 ------------------------------------------

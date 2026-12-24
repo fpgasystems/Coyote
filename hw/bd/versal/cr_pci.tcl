@@ -1130,8 +1130,15 @@ proc cr_bd_design_static { parentCell } {
     # Arm cores: control aperture and interrupts
     # Merged into the PS_PMC_CONFIG set above; all 16 PL-to-PS interrupt lines are enabled, unused ones are driven low by the shell
     set ps_pmc_config {PS_PL_CONNECTIVITY_MODE {Custom} PS_IRQ_USAGE {{CH0 1} {CH1 1} {CH2 1} {CH3 1} {CH4 1} {CH5 1} {CH6 1} {CH7 1} {CH8 1} {CH9 1} {CH10 1} {CH11 1} {CH12 1} {CH13 1} {CH14 1} {CH15 1}}}
-    # IPI channel 5 (A72): xsdb's processor reset asks the PLM through it to activate the default subsystem
+    # IPIs of the Linux platform firmware (TF-A, PLM, PSM); xsdb's processor reset also asks the PLM through channel 5
+    lappend ps_pmc_config PS_GEN_IPI0_ENABLE {1} PS_GEN_IPI0_MASTER {A72}
+    lappend ps_pmc_config PS_GEN_IPI1_ENABLE {1} PS_GEN_IPI1_MASTER {A72}
+    lappend ps_pmc_config PS_GEN_IPI2_ENABLE {1} PS_GEN_IPI2_MASTER {A72}
+    lappend ps_pmc_config PS_GEN_IPI3_ENABLE {1} PS_GEN_IPI3_MASTER {A72}
+    lappend ps_pmc_config PS_GEN_IPI4_ENABLE {1} PS_GEN_IPI4_MASTER {A72}
     lappend ps_pmc_config PS_GEN_IPI5_ENABLE {1} PS_GEN_IPI5_MASTER {A72}
+    lappend ps_pmc_config PS_GEN_IPI6_ENABLE {1} PS_GEN_IPI6_MASTER {A72}
+    lappend ps_pmc_config PS_GEN_IPI_PMC_ENABLE {1} PS_GEN_IPI_PMCNOBUF_ENABLE {1} PS_GEN_IPI_PSM_ENABLE {1}
     lappend ps_pmc_config PS_USE_M_AXI_FPD {1} PS_M_AXI_FPD_DATA_WIDTH {128}
     # APU memory ports (cache-coherent) to the DDR
     lappend ps_pmc_config PS_USE_FPD_CCI_NOC {1}
