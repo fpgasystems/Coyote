@@ -158,7 +158,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_STRM_AXI` | 1 | >=1 (6-bit field in shell cfg) | Host AXI streams per vFPGA; `MULT_STRM_AXI` derived | |
 | `EN_MEM` | 0 | 0/1 | Card-memory (HBM/DDR) streams | memory type from `CARD_MEM` |
 | `CARD_MEM` | `auto` | `auto`/`hbm`/`ddr` | Card-memory type; `auto` = HBM if the board has it (u55c/u280/v80), else DDR (u200/u250) ([memory.md](../services/memory.md) section 1) | type must exist on the board (u280, v80: both); V80 DDR: controller in the static layer, any flow ([memory.md](../services/memory.md) 5.4) |
-| `EN_ARM` | 0 | 0/1 (any CMake boolean, converted to 0/1) | V80 Arm cores interface: per-vFPGA control window `axi_arm_ctrl` and interrupt lines `arm_irq_<k>` ([user_top.md](../user/user_top.md#41-arm-cores-interface-v80-en_arm)). The V80 static layer always has the interface; with `EN_ARM=0` the shell ties it off | V80; standard or static flow, shell reconfiguration allowed |
+| `EN_ARM` | 0 | 0/1 | Arm cores interface: per-vFPGA control window `axi_arm_ctrl` and interrupt lines `arm_irq_<k>` ([user_top.md](../user/user_top.md#41-arm-cores-interface-versal-en_arm)); with `EN_ARM=0` the shell ties the static layer's interface off | V80 (any flow), VCK5000 |
 | `ARM_CTRL_VFPGA_<i>_OFFSET`, `ARM_CTRL_VFPGA_<i>_SIZE` | unset (no window) | bytes | Control window of vFPGA `i` at `0xA800_0000 + offset`. Plain variables, read after `N_REGIONS` | `EN_ARM`; size a power of two >= 4 KiB, aligned, inside the 128 MiB aperture, no overlap |
 | `ARM_IRQ_<k>_VFPGA` (k = 0..15) | unset (-1) | -1 .. `N_REGIONS`-1 | vFPGA driving interrupt line `k` | `EN_ARM`; at least one window or line |
 | `N_CARD_AXI` | 1 | >=1 | Card AXI streams per vFPGA; Versal "block" HBM: `.dest` = HBM PC | |
@@ -215,7 +215,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `FPGA_PART` (cache, FORCE) | u55c `xcu55c-fsvh2892-2L-e`; u250 `xcu250-figd2104-2L-e`; u200 `xcu200-fsgd2104-2-e`; u280 `xcu280-fsvh2892-2L-e`; v80 `xcv80-lsva4737-2MHP-e-S` |
 | `DDR_SIZE`/`HBM_SIZE` (log2 bytes) | u55c: 0/34 (16 GiB HBM); u250, u200: 34/0 (1 DDR chan); u280: 34/33; v80: 32/35 (4 GiB DDR, 32 GiB HBM). A non-zero size means the board has that memory type |
 | `MC_SIZE`, `N_STRIPE_CHAN`, `MEM_OFFSET` | u55c 29/32/0; u200,u250,u280 =DDR size/`N_DDR_CHAN`/0; v80 30/32/`0x4000000000` (274877906944), with `CARD_MEM=ddr` 32/1/`0x50080000000` |
-| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 256 MiB (268435456)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/31 (2 GiB card memory; the PS memory below is outside) |
+| `MEM_START`, `N_MEM_BLOCKS`, `MEM_BLOCK_BITS` | driver card-memory allocator layout (reported in shell registers): u55c,u200,u250,u280 256 MiB (268435456)/1/33; v80 `MEM_OFFSET`/64/29, with `CARD_MEM=ddr` `MEM_OFFSET`/`N_DDR_CHAN`/31 (2 GiB card memory; the Arm memory below is outside); vck5000 `MEM_OFFSET`/4/31 (one 2 GiB block per controller); with `EN_TCP`, V80 DDR starts 1 GiB higher with a 1 GiB block (30), VCK5000 2 GiB higher with 3 blocks |
 | `AV_DDR`/`AV_HBM` | from `CARD_MEM`: `hbm` (or `auto`) needs `HBM_SIZE > 0`, `ddr` (or `auto` without HBM) needs `DDR_SIZE > 0`; exactly one is 1 |
 | `EN_DCARD`/`EN_HCARD`/`EN_CARD` | Card memory needed if `EN_MEM` **or** `EN_TCP`; `AV_DDR` -> `EN_DCARD`, `AV_HBM` -> `EN_HCARD` |
 | `EN_MEM_STRIPE` | US+ DDR with >1 channel; Versal without DDR card memory and `HBM_IMPL=unified`. A user value can force it to 0 (§4.1) |
@@ -241,7 +241,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`.
 - `RANDOM_VAR` not an integer in 0..4294967295 (all flows; checked after the app flow's `export.cmake` import).
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell. An `EN_ARM` shell exports its Arm keys (`ARM_CFG_TCL` in `export.cmake`), so apps get the same `axi_arm_ctrl`/`arm_irq_<k>` ports; the Versal app flow itself is unsupported (BLD-06).
-- `EN_ARM`: device not V80; `PCIE_BIFURCATED=1`; `EN_TCP` with `CARD_MEM=ddr`; a window or interrupt id breaking the rules in §4.1; `ARM_CTRL_VFPGA_<i>_OFFSET` set without `_SIZE`, or non-zero with size 0; a window variable for a vFPGA id from `N_REGIONS` to 15; neither a window nor an interrupt line. `make sim` fails with a message (no PS model in simulation).
+- `EN_ARM`: device not V80 or VCK5000; `PCIE_BIFURCATED=1`; `EN_TCP` with DDR card memory; a window or interrupt line breaking the rules in §4.1; neither a window nor a line. `make sim` fails (no PS model).
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0); app flow: `RANDOM_VAR` differs from the shell's (the shell's value is used).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
 
@@ -315,7 +315,7 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 |---|---|---|
 | `base.tcl` | all | dirs (`build/{checkpoints,reports,logs,bitstreams,iprepo}`), `cfg()`; `color` helper; warns if `iprepo` missing |
 | `cr_static.tcl` | `project` (static) | project `<prj>_static`; `write_hdl 0`; adds `hw/hdl/{pkg,static}`, constraints `hw/constraints/<dev>/static/synth`; sources `pci_infrastructure.tcl` + `hw/bd/<arch>/cr_pci.tcl` (`design_static` BD, hierarchical) |
-| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net (VCK5000: `mrmac`, V80: `dcmac` instead of `cmac`); IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr`, `cr_mrmac` (VCK5000 with `EN_NET`), `cr_dcmac` (V80 with `EN_NET`), `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
+| `cr_shell.tcl` | `project` | project `<prj>_shell`; `write_hdl 1`; adds `hdl/{pkg,shell,mmu,common}`, `stripe`+`cdma/cdma_u` if `EN_CARD`, `network/{cmac,stack,rdma,tcp}` if net (VCK5000: `mrmac`, V80: `dcmac` instead of `cmac`); IP scripts `shell/common/[memory]/[network]_infrastructure`; BDs `cr_ctrl` (+ Versal `cr_xbar` per region), `cr_ddr` (Versal: to the fixed DDR ports of the static layer), `cr_mrmac` (VCK5000 with `EN_NET`), `cr_dcmac` (V80 with `EN_NET`), `cr_hbm`/`cr_hbm_split` (+ Versal `cr_bd_hbm_cc_dwc`) |
 | `cr_user.tcl` | `project` | project per (cfg, region) `<prj>_config_<i>/user_c<i>_<j>`, top `design_user_wrapper_<j>`; `write_hdl 2`; with `load_apps`: copies `hdl/` (raw), creates `<kernel>_hls_ip` instances, adds Spinal Verilog, copies `vfpga_top.svh`, sources `init_ip.tcl`. Versal: synthesised **out-of-context** (ILA/DebugHub reasons) |
 | `cr_sim.tcl` | `sim` | single project `<build>/sim`, top `tb_user`, config 0 region 0 only |
 | `synth_*.tcl` | `synth` | `launch_runs -jobs COMP_CORES synth_1`, write `*_synthed.dcp` + utilization report. `synth_user` loops serially over configs/regions |
@@ -404,7 +404,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 
 ## 11. Gotchas
 
-- **Vivado versions:** US+ 2022.2 to 2026.1 (2022.1 deprecated, should still work); V80 2024.2 to 2026.1 (static checkpoint). HLS: `vitis_hls` or, if absent, `vitis-run` (2025.1+).
+- **Vivado versions:** US+ 2022.2 to 2026.1 (2022.1 deprecated, should still work); V80 2024.2 to 2026.1 (static checkpoint); VCK5000 2022.2 to 2026.1 (static flow). HLS: `vitis_hls` or, if absent, `vitis-run` (2025.1+).
 - Environment: `XILINX_VIVADO` / `XILINX_VITIS_HLS` must point to the install (`find_path` searches `VIVADO_ROOT_DIR`, `$XILINX_VIVADO` and CMake's default prefixes, which include `PATH` entries with a `bin` suffix; setting the env var is the most reliable). Vivado is spawned with `PYTHONPATH/PYTHONHOME` unset and the `cr_*` scripts call the system `python3` (needs `jinja2`); `bootgen` must be on `PATH` (Versal).
 - `cr_*` and `pnr_shell` scripts `exit 1` on any Tcl error (`catch` wrapper); read `vivado.log`/`logs/`.
 - `make project` must be re-run after changing any CMake parameter or user source; user `hdl/` and `vfpga_top.svh` are *copied* into the project at `project` time. Re-run `make project` (not just `synth`) after editing app sources.

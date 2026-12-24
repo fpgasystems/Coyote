@@ -218,7 +218,7 @@ set(UNCOMPRESSED_BITSTREAM 0 CACHE STRING "Write uncompressed bitstreams/PDIs (s
 ##
 ## ARM CORES (Versal PS)
 ##
-# Control windows and interrupts between the Arm cores and the vFPGAs (V80). Plain variables, set after N_REGIONS:
+# Control windows and interrupts between the Arm cores and the vFPGAs (V80, VCK5000). Plain variables, set after N_REGIONS:
 # ARM_CTRL_VFPGA_<i>_OFFSET/_SIZE: window of vFPGA i in bytes, offset from 0xA8000000 (size 0 or unset: none);
 # ARM_IRQ_<k>_VFPGA: vFPGA driving interrupt line k = 0..15 (-1 or unset: unused)
 set(EN_ARM 0 CACHE STRING "Enable the Arm cores interface: vFPGA control windows and interrupts")
@@ -684,8 +684,8 @@ macro(validation_checks_hw)
             # The static layer runs on the user clock of the CPM4 QDMA
             set(SCLK_F 250)
 
-            # DDR configuration: four 4 GiB channels, each with its own NoC (cr_ddr.tcl). The card memory has one block per controller and
-            # card stream t uses block t % 4, i.e., no striping in the shell
+            # Four 4 GiB DDR4 controllers (cr_pci.tcl): a 2 GiB block each at 0x8_0000_0000 + c * 2 GiB, card stream t uses block
+            # t % N_MEM_BLOCKS (no striping); the lower half of controller 0 is the Arm memory (DDR_LOW0)
             set(DDR_SIZE 32)
             set(N_DDR_CHAN 4)
 
@@ -698,7 +698,7 @@ macro(validation_checks_hw)
             set(MEM_OFFSET 34359738368) # 0x800000000
             set(MEM_START ${MEM_OFFSET})
             set(N_MEM_BLOCKS 4)
-            set(MEM_BLOCK_BITS 32)
+            set(MEM_BLOCK_BITS 31)
 
             # There is no prebuilt static checkpoint and no shell floorplan
             if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
@@ -710,24 +710,13 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
             endif()
 
-            # Networking through QSFP port 0. The TCP buffers are in the lower half of controller 0 (shell_slave.sv), and
-            # the four blocks have 2 GiB each
+            # Networking through QSFP port 0. The TCP buffers take block 0 (controller 0), the card memory the other three (MEM-13)
             if(EN_NET_1)
                 message(FATAL_ERROR "The VCK5000 only supports networking through QSFP port 0 (EN_NET_1=0).")
             endif()
             if(EN_TCP)
                 MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
-                set(MEM_BLOCK_BITS 31)
-            endif()
-
-            # Two card streams per DDR controller; with TCP, one, since the TCP channel takes the second on controller 0 (cr_ddr.tcl)
-            MATH(EXPR VCK5000_MAX_STRM "2 * ${N_DDR_CHAN}")
-            if(EN_TCP)
-                set(VCK5000_MAX_STRM ${N_DDR_CHAN})
-            endif()
-            MATH(EXPR VCK5000_N_STRM "${N_REGIONS} * ${N_CARD_AXI}")
-            if(EN_MEM AND VCK5000_N_STRM GREATER VCK5000_MAX_STRM)
-                message(FATAL_ERROR "The VCK5000 supports up to ${VCK5000_MAX_STRM} card streams (N_REGIONS * N_CARD_AXI) here, requested ${VCK5000_N_STRM}.")
+                set(N_MEM_BLOCKS 3)
             endif()
 
         # Fail on unsupported device
@@ -856,14 +845,14 @@ macro(validation_checks_hw)
         set(ARM_CFG_TCL "")
         set(ARM_CFG_CMAKE "")
         if(EN_ARM)
-            if(NOT FDEV_NAME STREQUAL "v80")
-                message(FATAL_ERROR "EN_ARM=1 is only supported on the V80.")
+            if(NOT FDEV_NAME STREQUAL "v80" AND NOT FDEV_NAME STREQUAL "vck5000")
+                message(FATAL_ERROR "EN_ARM=1 is only supported on the V80 and the VCK5000.")
             endif()
             if(PCIE_BIFURCATED)
                 message(FATAL_ERROR "EN_ARM=1 is not supported with PCIE_BIFURCATED=1.")
             endif()
-            if(EN_TCP AND CARD_MEM STREQUAL "ddr")
-                message(FATAL_ERROR "EN_ARM=1 is not supported with EN_TCP=1 and DDR card memory (CARD_MEM=ddr).")
+            if(EN_TCP AND (CARD_MEM STREQUAL "ddr" OR FDEV_NAME STREQUAL "vck5000"))
+                message(FATAL_ERROR "EN_ARM=1 is not supported with EN_TCP=1 and DDR card memory (CARD_MEM=ddr, or the VCK5000).")
             endif()
             if(N_REGIONS LESS 1)
                 message(FATAL_ERROR "EN_ARM=1 needs at least one vFPGA (N_REGIONS >= 1).")

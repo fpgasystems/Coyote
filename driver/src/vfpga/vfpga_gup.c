@@ -48,7 +48,7 @@ static int get_card_target_block(struct vfpga_dev *device, int32_t mem_block, in
         return -EINVAL;
     }
 
-    // DDR: one block per memory controller; card stream t of the shell can only access block t % n_mem_blocks (cr_ddr.tcl)
+    // DDR: one block per memory controller; card stream t uses block t % n_mem_blocks, so that the streams use separate controllers
     if (device->bd_data->en_ddr) {
         if (mem_block == -1 && device->bd_data->n_mem_blocks > 1 && device->bd_data->n_card_axi > 1) {
             // The card streams of the vFPGA use different blocks; no block until one is specified (see alloc_user_card_pages)
@@ -206,7 +206,7 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
                 tlb_map_gup(device, &pf_desc, user_pg, hpid);
             }
         } else if(stream == CARD_ACCESS) {
-            // DDR shells with several blocks: a card stream only reaches its own block (get_card_target_block), so the fault is dropped
+            // DDR shells with several blocks: each card stream is kept in its own block (get_card_target_block), so the fault is dropped
             if (mem_block != -1 && user_pg->mem_block != -1 && (mem_block - user_pg->mem_block) % device->bd_data->n_mem_blocks != 0) {
                 pr_warn("card stream %d cannot access a buffer in the DDR block of card stream %d, vFPGA %d\n", mem_block, user_pg->mem_block, device->id);
                 ret_val = -EINVAL;

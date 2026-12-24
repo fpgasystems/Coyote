@@ -1087,91 +1087,104 @@ proc cr_bd_design_static { parentCell } {
   }
 
 ########################################################################################################
-# V80: Arm cores and the on-board DDR4
+# Arm cores: control aperture and interrupts
 ########################################################################################################
-  # Always built on the V80, so that one static layer serves shells with and without EN_ARM (EN_ARM=0 shells tie the Arm interface off)
-  if {$cnfg(fdev) eq "v80"} {
-    # Card memory of the shell (DDR_CH1): four fixed ports, so that every shell links into the same static layer
-    for {set i 0} {$i < 4} {incr i} {
-      set axi_ddr [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_$i ]
-      set_property -dict [ list \
-        CONFIG.ADDR_WIDTH {64} \
-        CONFIG.DATA_WIDTH {512} \
-        CONFIG.ID_WIDTH {6} \
-        CONFIG.MAX_BURST_LENGTH {64} \
-        CONFIG.NUM_READ_OUTSTANDING {32} \
-        CONFIG.NUM_WRITE_OUTSTANDING {32} \
-        CONFIG.PROTOCOL {AXI4} \
-        CONFIG.SUPPORTS_NARROW_BURST {0} \
-      ] $axi_ddr
-    }
+  # Always built, so that one static layer serves shells with and without EN_ARM
+  set axi_arm [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_arm ]
+  set_property -dict [ list \
+    CONFIG.ADDR_WIDTH {64} \
+    CONFIG.DATA_WIDTH {64} \
+    CONFIG.PROTOCOL {AXI4LITE} \
+  ] $axi_arm
 
+  set arm_resetn [ create_bd_port -dir O -type rst arm_resetn ]
+
+  set_property -dict [ list \
+    CONFIG.ASSOCIATED_BUSIF "[get_property CONFIG.ASSOCIATED_BUSIF $xclk]:axi_arm" \
+    CONFIG.ASSOCIATED_RESET "[get_property CONFIG.ASSOCIATED_RESET $xclk]:arm_resetn" \
+  ] $xclk
+
+  # All 16 PL-to-PS interrupts (unused ones are driven low by the shell)
+  set ps_pmc_config {PS_PL_CONNECTIVITY_MODE {Custom} PS_IRQ_USAGE {{CH0 1} {CH1 1} {CH2 1} {CH3 1} {CH4 1} {CH5 1} {CH6 1} {CH7 1} {CH8 1} {CH9 1} {CH10 1} {CH11 1} {CH12 1} {CH13 1} {CH14 1} {CH15 1}}}
+  # IPIs of the Linux platform firmware (TF-A, PLM, PSM)
+  lappend ps_pmc_config PS_GEN_IPI0_ENABLE {1} PS_GEN_IPI0_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI1_ENABLE {1} PS_GEN_IPI1_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI2_ENABLE {1} PS_GEN_IPI2_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI3_ENABLE {1} PS_GEN_IPI3_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI4_ENABLE {1} PS_GEN_IPI4_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI5_ENABLE {1} PS_GEN_IPI5_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI6_ENABLE {1} PS_GEN_IPI6_MASTER {A72}
+  lappend ps_pmc_config PS_GEN_IPI_PMC_ENABLE {1} PS_GEN_IPI_PMCNOBUF_ENABLE {1} PS_GEN_IPI_PSM_ENABLE {1}
+  lappend ps_pmc_config PS_USE_M_AXI_FPD {1} PS_M_AXI_FPD_DATA_WIDTH {128}
+  # APU memory ports (cache-coherent) to the DDR
+  lappend ps_pmc_config PS_USE_FPD_CCI_NOC {1}
+  set_property CONFIG.PS_PMC_CONFIG $ps_pmc_config $versal_cips_0
+
+  # Level-sensitive: a vFPGA holds its line until the Arm handler acknowledges it
+  for {set k 0} {$k < 16} {incr k} {
+    create_bd_port -dir I -type intr arm_irq_$k
+    set_property CONFIG.SENSITIVITY LEVEL_HIGH [get_bd_ports arm_irq_$k]
+    connect_bd_net [get_bd_ports arm_irq_$k] [get_bd_pins versal_cips_0/pl_ps_irq$k]
+  }
+
+  # M_AXI_FPD (128-bit AXI4) to the 64-bit AXI4-Lite port axi_arm
+  set smartconnect_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_arm ]
+  set_property CONFIG.NUM_SI {1} $smartconnect_arm
+
+  connect_bd_intf_net [get_bd_intf_pins versal_cips_0/M_AXI_FPD] [get_bd_intf_pins smartconnect_arm/S00_AXI]
+  connect_bd_intf_net [get_bd_intf_pins smartconnect_arm/M00_AXI] [get_bd_intf_ports axi_arm]
+
+  # Own reset, so that shell and host resets do not cut the Arm cores off (VCK5000: xclk stops during a PCIe link reset, ARM-02)
+  set proc_sys_reset_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_arm ]
+  connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins proc_sys_reset_arm/ext_reset_in]
+  connect_bd_net $main_clk [get_bd_pins proc_sys_reset_arm/slowest_sync_clk]
+  if {$cnfg(fdev) ne "vck5000"} {
+    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_arm/dcm_locked]
+  }
+  connect_bd_net [get_bd_ports arm_resetn] [get_bd_pins proc_sys_reset_arm/peripheral_aresetn]
+
+  connect_bd_net $main_clk [get_bd_pins versal_cips_0/m_axi_fpd_aclk]
+  connect_bd_net $main_clk [get_bd_pins smartconnect_arm/aclk]
+  connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins smartconnect_arm/aresetn]
+
+  # Aperture of the vFPGA control windows (in the M_AXI_FPD range)
+  assign_bd_address -offset 0xA8000000 -range 128M -target_address_space [get_bd_addr_spaces versal_cips_0/M_AXI_FPD] [get_bd_addr_segs axi_arm/Reg] -force
+
+########################################################################################################
+# DDR: memory of the Arm cores and card memory of the shell
+########################################################################################################
+  # Card memory of the shell: fixed ports on xclk (V80 4, VCK5000 8), so that every shell links into the same static layer,
+  # each with NR_ST_S0 register slices at the shell boundary; ddr_in($p) is the last slice
+  set n_ddr_port [expr {$cnfg(fdev) eq "v80" ? 4 : 8}]
+  set ddr_busif {}
+  for {set p 0} {$p < $n_ddr_port} {incr p} {
+    set ddr_in($p) [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_$p ]
+    set_property -dict [ list \
+      CONFIG.ADDR_WIDTH {64} \
+      CONFIG.DATA_WIDTH {512} \
+      CONFIG.ID_WIDTH {6} \
+      CONFIG.MAX_BURST_LENGTH {64} \
+      CONFIG.NUM_READ_OUTSTANDING {32} \
+      CONFIG.NUM_WRITE_OUTSTANDING {32} \
+      CONFIG.PROTOCOL {AXI4} \
+      CONFIG.SUPPORTS_NARROW_BURST {0} \
+    ] $ddr_in($p)
+    lappend ddr_busif axi_ddr_$p
+    for {set s 0} {$s < $cnfg(nr_st_s0)} {incr s} {
+      set slice [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_ddr_slice_${p}_$s ]
+      connect_bd_net $main_clk [get_bd_pins $slice/aclk]
+      connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins $slice/aresetn]
+      connect_bd_intf_net $ddr_in($p) [get_bd_intf_pins $slice/S_AXI]
+      set ddr_in($p) [get_bd_intf_pins $slice/M_AXI]
+    }
+  }
+  set_property CONFIG.ASSOCIATED_BUSIF "[get_property CONFIG.ASSOCIATED_BUSIF $xclk]:[join $ddr_busif :]" $xclk
+
+  if {$cnfg(fdev) eq "v80"} {
     # On-board DDR4
     create_bd_intf_port -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 c0_ddr4
     set c0_sys_clk_0 [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 c0_sys_clk_0 ]
     set_property CONFIG.FREQ_HZ {200000000} $c0_sys_clk_0
-
-    # Arm cores control aperture
-    set axi_arm [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_arm ]
-    set_property -dict [ list \
-      CONFIG.ADDR_WIDTH {64} \
-      CONFIG.DATA_WIDTH {64} \
-      CONFIG.PROTOCOL {AXI4LITE} \
-    ] $axi_arm
-
-    # Arm cores path reset
-    set arm_resetn [ create_bd_port -dir O -type rst arm_resetn ]
-
-    set_property -dict [ list \
-      CONFIG.ASSOCIATED_BUSIF "[get_property CONFIG.ASSOCIATED_BUSIF $xclk]:axi_arm:axi_ddr_0:axi_ddr_1:axi_ddr_2:axi_ddr_3" \
-      CONFIG.ASSOCIATED_RESET "[get_property CONFIG.ASSOCIATED_RESET $xclk]:arm_resetn" \
-    ] $xclk
-
-    # Arm cores: control aperture and interrupts
-    # Merged into the PS_PMC_CONFIG set above; all 16 PL-to-PS interrupt lines are enabled, unused ones are driven low by the shell
-    set ps_pmc_config {PS_PL_CONNECTIVITY_MODE {Custom} PS_IRQ_USAGE {{CH0 1} {CH1 1} {CH2 1} {CH3 1} {CH4 1} {CH5 1} {CH6 1} {CH7 1} {CH8 1} {CH9 1} {CH10 1} {CH11 1} {CH12 1} {CH13 1} {CH14 1} {CH15 1}}}
-    # IPIs of the Linux platform firmware (TF-A, PLM, PSM); xsdb's processor reset also asks the PLM through channel 5
-    lappend ps_pmc_config PS_GEN_IPI0_ENABLE {1} PS_GEN_IPI0_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI1_ENABLE {1} PS_GEN_IPI1_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI2_ENABLE {1} PS_GEN_IPI2_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI3_ENABLE {1} PS_GEN_IPI3_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI4_ENABLE {1} PS_GEN_IPI4_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI5_ENABLE {1} PS_GEN_IPI5_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI6_ENABLE {1} PS_GEN_IPI6_MASTER {A72}
-    lappend ps_pmc_config PS_GEN_IPI_PMC_ENABLE {1} PS_GEN_IPI_PMCNOBUF_ENABLE {1} PS_GEN_IPI_PSM_ENABLE {1}
-    lappend ps_pmc_config PS_USE_M_AXI_FPD {1} PS_M_AXI_FPD_DATA_WIDTH {128}
-    # APU memory ports (cache-coherent) to the DDR
-    lappend ps_pmc_config PS_USE_FPD_CCI_NOC {1}
-    set_property CONFIG.PS_PMC_CONFIG $ps_pmc_config $versal_cips_0
-
-    # Level-sensitive: a vFPGA holds its line until the Arm handler acknowledges it (a pulse could be lost in the clock crossings)
-    for {set k 0} {$k < 16} {incr k} {
-      create_bd_port -dir I -type intr arm_irq_$k
-      set_property CONFIG.SENSITIVITY LEVEL_HIGH [get_bd_ports arm_irq_$k]
-      connect_bd_net [get_bd_ports arm_irq_$k] [get_bd_pins versal_cips_0/pl_ps_irq$k]
-    }
-
-    # M_AXI_FPD (128-bit AXI4) to the 64-bit AXI4-Lite port axi_arm; the shell splits it into the vFPGA windows
-    set smartconnect_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_arm ]
-    set_property CONFIG.NUM_SI {1} $smartconnect_arm
-
-    connect_bd_intf_net [get_bd_intf_pins versal_cips_0/M_AXI_FPD] [get_bd_intf_pins smartconnect_arm/S00_AXI]
-    connect_bd_intf_net [get_bd_intf_pins smartconnect_arm/M00_AXI] [get_bd_intf_ports axi_arm]
-
-    # Own reset, released once the clock is stable: neither a shell reset nor a host PCIe reset may cut the Arm cores off
-    # (the static layer answers Arm accesses while the shell is decoupled or in reset)
-    set proc_sys_reset_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_arm ]
-    connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins proc_sys_reset_arm/ext_reset_in]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins proc_sys_reset_arm/slowest_sync_clk]
-    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_arm/dcm_locked]
-    connect_bd_net [get_bd_ports arm_resetn] [get_bd_pins proc_sys_reset_arm/peripheral_aresetn]
-
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins versal_cips_0/m_axi_fpd_aclk]
-    connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins smartconnect_arm/aclk]
-    connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins smartconnect_arm/aresetn]
-
-    # Aperture of the vFPGA control windows (inside the M_AXI_FPD range 0xA400_0000 - 0xAFFF_FFFF)
-    assign_bd_address -offset 0xA8000000 -range 128M -target_address_space [get_bd_addr_spaces versal_cips_0/M_AXI_FPD] [get_bd_addr_segs axi_arm/Reg] -force
 
     # Arm memory (DDR_LOW0) and card memory (DDR_CH1); in the static layer, so that it survives shell reconfiguration
     set axi_noc_ddr [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc:1.1 axi_noc_ddr ]
@@ -1211,17 +1224,7 @@ proc cr_bd_design_static { parentCell } {
         CONFIG.CATEGORY {pl} \
         CONFIG.CONNECTIONS [list MC_$i {read_bw {3200} write_bw {3200} read_avg_burst {64} write_avg_burst {64}}] \
       ] [get_bd_intf_pins [format "axi_noc_ddr/S%02d_AXI" $i]]
-
-      # Register slices at the shell boundary (NR_ST_S0 stages)
-      set prev [get_bd_intf_ports axi_ddr_$i]
-      for {set s 0} {$s < $cnfg(nr_st_s0)} {incr s} {
-        set slice [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_ddr_slice_${i}_$s ]
-        connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins $slice/aclk]
-        connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins $slice/aresetn]
-        connect_bd_intf_net $prev [get_bd_intf_pins $slice/S_AXI]
-        set prev [get_bd_intf_pins $slice/M_AXI]
-      }
-      connect_bd_intf_net $prev [get_bd_intf_pins [format "axi_noc_ddr/S%02d_AXI" $i]]
+      connect_bd_intf_net $ddr_in($i) [get_bd_intf_pins [format "axi_noc_ddr/S%02d_AXI" $i]]
     }
     set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins axi_noc_ddr/aclk0]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_noc_ddr/aclk0]
@@ -1261,6 +1264,154 @@ proc cr_bd_design_static { parentCell } {
     }
     assign_bd_address -offset 0x0 -range 2G -target_address_space [get_bd_addr_spaces versal_cips_0/PMC_NOC_AXI_0] [get_bd_addr_segs axi_noc_ddr/S00_INI/C2_DDR_LOW0] -force
     assign_bd_address -offset 0x050080000000 -range 2G -target_address_space [get_bd_addr_spaces versal_cips_0/PMC_NOC_AXI_0] [get_bd_addr_segs axi_noc_ddr/S00_INI/C2_DDR_CH1] -force
+  } else {
+    # VCK5000: the four DDR4 controllers, in the static layer so that the Arm cores reach them
+    update_compile_order -fileset sources_1
+
+    # One NoC and address region per controller (4 GiB); DDR_LOW0 (lower half of controller 0) is the Arm memory.
+    # Card window of controller c: 2 GiB at 0x8_0000_0000 + c * 2 GiB (controller 0: DDR_LOW1). Port p goes to controller p % 4
+    # through axi_rw_split.v, which moves the window to the controller's region (other addresses go to 0, an error), and a read
+    # and a write NMU in the controller's column: rows 0 and 1 (MC ports 0 and 1) for ports 0..3, rows 2 and 3 (MC ports 2 and 3)
+    # for ports 4..7. QoS: 10 GB/s per NMU, reads in the route group Sel1 and writes in Sel2; ports 0..3 are exclusive (excl_group)
+    set n_mc $cnfg(n_ddr_chan)
+    set regions {DDR_LOW0 DDR_CH1 DDR_CH2 DDR_CH3}
+    set noc_addr {0x800000000 0x50000000000 0x60000000000 0x70000000000}
+
+    current_bd_instance [create_bd_cell -type hier inst_ddrmc_noc]
+    create_bd_pin -dir I -type clk aclk0
+    create_bd_pin -dir I -type rst aresetn
+
+    # One NoC per controller, with INI links from the Arm cores (MC port 3) and, on controller 0, the PMC (boot images).
+    # MC ports 0 and 1 are reserved by excl_group G1 (ports 0..3): the NoC compiler fails with the Arm cores there
+    for {set c 0} {$c < $n_mc} {incr c} {
+      set noc [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc noc_$c]
+      set_property -dict [list \
+        CONFIG.CONTROLLERTYPE {DDR4_SDRAM} \
+        CONFIG.MC_CHAN_REGION0 [lindex $regions $c] \
+        CONFIG.MC_COMPONENT_WIDTH {x16} \
+        CONFIG.MC_DATAWIDTH {64} \
+        CONFIG.MC_INPUTCLK0_PERIOD {5000} \
+        CONFIG.MC_MEMORY_DEVICETYPE {Components} \
+        CONFIG.MC_MEMORY_SPEEDGRADE {DDR4-3200AA(22-22-22)} \
+        CONFIG.MC_NO_CHANNELS {Single} \
+        CONFIG.MC_RANK {1} \
+        CONFIG.MC_ROWADDRESSWIDTH {16} \
+        CONFIG.MC_STACKHEIGHT {1} \
+        CONFIG.MC_SYSTEM_CLOCK {Differential} \
+        CONFIG.NUM_CLKS {1} \
+        CONFIG.NUM_MC {1} \
+        CONFIG.NUM_MCP {4} \
+        CONFIG.NUM_MI {0} \
+        CONFIG.NUM_NMI {0} \
+        CONFIG.NUM_NSI [expr {1 + ($c == 0)}] \
+        CONFIG.NUM_SI {4} \
+      ] $noc
+      set_property CONFIG.CONNECTIONS {MC_3 {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_$c/S00_INI]
+      create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 apu_ini_$c
+      connect_bd_intf_net [get_bd_intf_pins apu_ini_$c] [get_bd_intf_pins noc_$c/S00_INI]
+      if {$c == 0} {
+        set_property CONFIG.MC_CHAN_REGION1 {DDR_LOW1} $noc
+        set_property CONFIG.CONNECTIONS {MC_2 {read_bw {100} write_bw {100} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_0/S01_INI]
+        create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 pmc_ini
+        connect_bd_intf_net [get_bd_intf_pins pmc_ini] [get_bd_intf_pins noc_0/S01_INI]
+      }
+      set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins noc_$c/aclk0]
+      connect_bd_net [get_bd_pins aclk0] [get_bd_pins noc_$c/aclk0]
+
+      create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 CH0_DDR4_$c
+      create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 sys_clk$c
+      set_property CONFIG.PHYSICAL_LOC "DDRMC_X${c}Y0" [get_bd_intf_pins noc_$c/CH0_DDR4_0]
+      connect_bd_intf_net [get_bd_intf_pins CH0_DDR4_$c] [get_bd_intf_pins noc_$c/CH0_DDR4_0]
+      connect_bd_intf_net [get_bd_intf_pins sys_clk$c] [get_bd_intf_pins noc_$c/sys_clk0]
+    }
+
+    # Each port: axi_rw_split.v and a SmartConnect for each direction
+    for {set p 0} {$p < $n_ddr_port} {incr p} {
+      set c [expr {$p % $n_mc}]
+      set row [expr {2 * ($p / $n_mc)}]
+      create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 [format "S%02d_AXI" $p]
+      create_bd_cell -type module -reference axi_rw_split split_$p
+      set_property -dict [list \
+        CONFIG.BLOCK_BITS {31} \
+        CONFIG.BLOCK [expr {(0x800000000 >> 31) + $c}] \
+        CONFIG.NOC_BLOCK [expr {[lindex $noc_addr $c] >> 31}] \
+      ] [get_bd_cells split_$p]
+      connect_bd_intf_net [get_bd_intf_pins [format "S%02d_AXI" $p]] [get_bd_intf_pins split_$p/s_axi]
+      connect_bd_net [get_bd_pins aclk0] [get_bd_pins split_$p/aclk]
+      connect_bd_net [get_bd_pins aresetn] [get_bd_pins split_$p/aresetn]
+      foreach dir {rd wr} {
+        set sc [create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect sc_${dir}_$p]
+        set_property -dict [list CONFIG.NUM_CLKS {1} CONFIG.NUM_MI {1} CONFIG.NUM_SI {1}] $sc
+        connect_bd_intf_net [get_bd_intf_pins split_$p/m_axi_$dir] [get_bd_intf_pins sc_${dir}_$p/S00_AXI]
+        connect_bd_net [get_bd_pins aclk0] [get_bd_pins sc_${dir}_$p/aclk]
+        connect_bd_net [get_bd_pins aresetn] [get_bd_pins sc_${dir}_$p/aresetn]
+      }
+
+      set rd [format "S%02d_AXI" $row]
+      set wr [format "S%02d_AXI" [expr {$row + 1}]]
+      set group [expr {$row == 0 ? "excl_group {G1} " : ""}]
+      set_property -dict [list \
+        CONFIG.PHYSICAL_LOC "NOC_NMU512_X${c}Y$row" \
+        CONFIG.R_TRAFFIC_CLASS {LOW_LATENCY} \
+        CONFIG.W_TRAFFIC_CLASS {BEST_EFFORT} \
+        CONFIG.CONNECTIONS "MC_$row {read_bw {10000} write_bw {0} read_avg_burst {64} write_avg_burst {1} ${group}sep_rt_group {Sel1}}" \
+      ] [get_bd_intf_pins noc_$c/$rd]
+      set_property -dict [list \
+        CONFIG.PHYSICAL_LOC "NOC_NMU512_X${c}Y[expr {$row + 1}]" \
+        CONFIG.R_TRAFFIC_CLASS {BEST_EFFORT} \
+        CONFIG.W_TRAFFIC_CLASS {ISOCHRONOUS} \
+        CONFIG.CONNECTIONS "MC_[expr {$row + 1}] {read_bw {0} write_bw {10000} read_avg_burst {1} write_avg_burst {64} ${group}sep_rt_group {Sel2}}" \
+      ] [get_bd_intf_pins noc_$c/$wr]
+      connect_bd_intf_net [get_bd_intf_pins sc_rd_$p/M00_AXI] [get_bd_intf_pins noc_$c/$rd]
+      connect_bd_intf_net [get_bd_intf_pins sc_wr_$p/M00_AXI] [get_bd_intf_pins noc_$c/$wr]
+    }
+
+    current_bd_instance $parentObj
+    for {set p 0} {$p < $n_ddr_port} {incr p} {
+      connect_bd_intf_net $ddr_in($p) [get_bd_intf_pins [format "inst_ddrmc_noc/S%02d_AXI" $p]]
+    }
+    connect_bd_net $main_clk [get_bd_pins inst_ddrmc_noc/aclk0]
+    connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins inst_ddrmc_noc/aresetn]
+
+    # DDR4 pins (same names as the UltraScale+ DDR BD)
+    for {set c 0} {$c < $n_mc} {incr c} {
+      create_bd_intf_port -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 c${c}_ddr4
+      create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 c${c}_sys_clk_0
+      set_property CONFIG.FREQ_HZ {200000000} [get_bd_intf_ports c${c}_sys_clk_0]
+      connect_bd_intf_net [get_bd_intf_ports c${c}_ddr4] [get_bd_intf_pins inst_ddrmc_noc/CH0_DDR4_$c]
+      connect_bd_intf_net [get_bd_intf_ports c${c}_sys_clk_0] [get_bd_intf_pins inst_ddrmc_noc/sys_clk$c]
+    }
+
+    # APU (FPD_CCI_NOC_0..3): an INI link to each controller; NMU remaps put block c at its card address, as for the host
+    set axi_noc_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc axi_noc_arm ]
+    set_property -dict [list CONFIG.NUM_CLKS {4} CONFIG.NUM_MI {0} CONFIG.NUM_NMI $n_mc CONFIG.NUM_SI {4}] $axi_noc_arm
+    set apu_conn {}
+    set apu_remaps {}
+    for {set c 0} {$c < $n_mc} {incr c} {
+      set ini [format "M%02d_INI" $c]
+      connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/$ini] [get_bd_intf_pins inst_ddrmc_noc/apu_ini_$c]
+      lappend apu_conn $ini {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}
+      if {$c > 0} {
+        lappend apu_remaps $ini [list [list [format 0x%x [expr {0x800000000 + $c * 0x80000000}]] [lindex $noc_addr $c] 0x80000000]]
+      }
+    }
+    for {set i 0} {$i < 4} {incr i} {
+      set si [format "S%02d_AXI" $i]
+      set_property -dict [list CONFIG.CATEGORY {ps_cci} CONFIG.CONNECTIONS $apu_conn CONFIG.REMAPS $apu_remaps] [get_bd_intf_pins axi_noc_arm/$si]
+      set_property CONFIG.ASSOCIATED_BUSIF $si [get_bd_pins axi_noc_arm/aclk$i]
+      connect_bd_intf_net [get_bd_intf_pins versal_cips_0/FPD_CCI_NOC_$i] [get_bd_intf_pins axi_noc_arm/$si]
+      connect_bd_net [get_bd_pins versal_cips_0/fpd_cci_noc_axi${i}_clk] [get_bd_pins axi_noc_arm/aclk$i]
+    }
+
+    # PMC (PMC_NOC_AXI_0 on axi_noc_0) through INI: the PLM loads the boot images into DDR_LOW0
+    set_property CONFIG.NUM_NMI {1} $axi_noc_0
+    set pmc [get_bd_intf_pins axi_noc_0/S02_AXI]
+    set_property CONFIG.CONNECTIONS "[get_property CONFIG.CONNECTIONS $pmc] M00_INI {read_bw {100} write_bw {100}}" $pmc
+    connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M00_INI] [get_bd_intf_pins inst_ddrmc_noc/pmc_ini]
+
+    # The ports see only the card memory (axi_rw_split.v sends other addresses to 0, which must not reach DDR_LOW0)
+    assign_bd_address [get_bd_addr_segs {inst_ddrmc_noc/noc_*/S*_AXI/* inst_ddrmc_noc/noc_*/S*_INI/* inst_ddrmc_noc/split_*/s_axi/*}]
+    exclude_bd_addr_seg [get_bd_addr_segs inst_ddrmc_noc/split_*/m_axi_*/SEG_*DDR_LOW0]
   }
 
 ########################################################################################################

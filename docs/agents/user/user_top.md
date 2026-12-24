@@ -67,7 +67,7 @@ Present-conditions come from [user_logic_tmplt.txt](../../../hw/templates/common
 | `axis_tcp_send[N_TCP_AXI]` | `AXI4SR.m` | TCP TX payload | `EN_TCP` | data of TCP `sq_wr` (`strm=STRM_TCP`, `sid`, `len`, `dest`): exactly `len` bytes, `tlast`/`tkeep` ignored; `cq_wr` if `last` (see [network.md](../services/network.md#5-per-vfpga-multiplexing-and-ids)) |
 | `axis_rx_sniffer`, `axis_tx_sniffer` | `AXI4S.s` (512-bit net) | slave | `EN_SNIFFER` and `SNIFFER_VFPGA_ID == vfid` | raw RX/TX Ethernet frames |
 | `filter_config` | `metaIntf.m` of `logic[63:0]` | master | same | sniffer filter word |
-| `axi_arm_ctrl` | `AXI4L.s` (64-bit addr, 64-bit data) | slave | `EN_ARM` and `ARM_CTRL_VFPGA_<vfid>_SIZE > 0` | control window of the Arm cores ([below](#41-arm-cores-interface-v80-en_arm)) |
+| `axi_arm_ctrl` | `AXI4L.s` (64-bit addr, 64-bit data) | slave | `EN_ARM` and `ARM_CTRL_VFPGA_<vfid>_SIZE > 0` | control window of the Arm cores ([below](#41-arm-cores-interface-versal-en_arm)) |
 | `arm_irq_<k>` | `output logic` | | `EN_ARM` and `ARM_IRQ_<k>_VFPGA == vfid` | interrupt line `k` to the Arm cores (level) |
 | `aclk`, `aresetn` | `input wire` | | always | **`aclk` is `uclk` when `EN_UCLK=1`**; `aresetn` is also pulsed after an app reconfiguration |
 
@@ -131,12 +131,12 @@ Constants: `PMTU_BYTES` (default 4096), `N_OUTSTANDING` (default 8), `QUEUE_DEPT
 - **CSRs:** host `setCSR(val, idx)` writes the 64-bit word at byte offset `idx*8` of the vFPGA's 64 KiB user window (`MMAP_CTRL`, `CTRL_REGION_SIZE`); the vFPGA sees it on `axi_ctrl` (address low bits `[ADDR_LSB+:...]` with `ADDR_LSB=3`). BAR2 address = `0x100000 + vfid*0x40000 + 0x20000 + idx*8`; xbar/window details: [shell/shell_top.md](../shell/shell_top.md). Recipes: parse AXI4-Lite manually (see `aes_axi_ctrl_parser.sv` in examples 03/08, `perf_fpga_axi_ctrl_parser.sv` in 07, `packet_sniffer_slv.sv` in 11; all hand-written slaves, 64-bit registers, `wstrb`-aware).
 - **Interrupts:** drive `notify.valid`, `notify.data.{pid,value}`; wait for `ready`. `pid` selects which `cThread` (`ctid`) callback fires; `value` is passed to `uisr(int)`. Host-side: section 7 and 8. `cnfg_slave` takes a `notify` only when no other interrupt is pending (`~irq_pending`; shared with page faults), so `notify.ready` can stay low for a while; hold `valid` until `ready`. The wrapper does not rate-limit; the driver serialises per `ctid` (a new interrupt for a ctid blocks until the previous `uisr` returned).
 
-### 4.1 Arm cores interface (V80, `EN_ARM`)
+### 4.1 Arm cores interface (Versal, `EN_ARM`)
 
 Gives each vFPGA a control window in the address space of the Arm cores and up to 16 interrupt lines to them; the host path (`axi_ctrl`, `notify`) is unchanged. Both build flows, with reconfiguration; no simulation model. Options: [build_top.md](../build/build_top.md#41-user-facing); data path: [shell_top.md](../shell/shell_top.md#24-arm-interface-en_arm).
 - **Window:** `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE` place vFPGA `i` at `0xA800_0000 + offset` (size a power of two >= 4 KiB, aligned, inside the 128 MiB aperture). `axi_arm_ctrl` is a second AXI4-Lite slave like `axi_ctrl`; addresses arrive unchanged, so decode only the low bits. Accesses outside every window get a decode error (fatal for writes under Linux).
 - **Interrupts:** `arm_irq_<k>` goes to GIC SPI `84 + k` (level). Hold it high until the Arm handler acknowledges it through `axi_arm_ctrl`. The line drops a few cycles after the acknowledging write, so the handler should check a status register first.
-- The static layer lets one Arm access per direction be in flight at a time ([static_top.md](../static/static_top.md#arm-interface-v80)).
+- The static layer lets one Arm access per direction be in flight at a time ([static_top.md](../static/static_top.md#arm-interface-versal)).
 - While the shell is decoupled (shell reconfiguration) or in reset, the static layer answers every Arm access itself with OKAY: reads return all ones, writes are dropped (a write that was in flight may or may not have reached the vFPGA). An access to a vFPGA that is decoupled (app reconfiguration) is never answered and stalls the Arm core ([known_issues.md](../known_issues.md), ARM-01).
 
 ## 5. Wrapper internals ([user_wrapper_tmplt.txt](../../../hw/templates/common/user_wrapper_tmplt.txt), [hw/hdl/user/](../../../hw/hdl/user/))
@@ -329,7 +329,7 @@ Deploy: program bitstream, `insmod coyote_driver.ko`, run (see [examples/README.
 | `EN_SHELL_PBLOCK` (1) | shell floorplan/reconfigurability; must be 0 on Versal with `EN_PR=1` |
 | `PMTU_BYTES` (4096), `N_OUTSTANDING` (8) | request split size, outstanding reads (sizes the data FIFOs) |
 | `EN_WB` (1), `EN_AVX` (1) | completion via host writeback vs. register polling; AVX command interface |
-| `EN_ARM` (0), `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE`, `ARM_IRQ_<k>_VFPGA` | V80: `axi_arm_ctrl` and `arm_irq_<k>` (section 4.1) |
+| `EN_ARM` (0), `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE`, `ARM_IRQ_<k>_VFPGA` | V80, VCK5000: `axi_arm_ctrl` and `arm_irq_<k>` (section 4.1) |
 | `HBM_IMPL` (`unified`) | Versal HBM mapping; with `block`, `dest` MUST equal the `mem_block` of the buffer or the transfer stalls ([v80-notes](../../source/intro/v80-notes.rst)) |
 | `LOAD_APPS` | internal, set by `load_apps` |
 

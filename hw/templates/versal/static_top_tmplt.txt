@@ -45,13 +45,14 @@ module static_top (
     // AXI debug hub control
     AXI4.m                                  m_axi_debug_hub,
 
-{% if cnfg.fdev == 'v80' %}
     // Arm cores: vFPGA control windows and interrupts
     AXI4L.m                                 m_axi_arm,
     input  logic [15:0]                     s_arm_irq,
 
-    // Card memory of the shell (four fixed ports) and the on-board DDR4
-    AXI4.s                                  s_axi_ddr [4],
+{% set n_ddr_port = 4 if cnfg.fdev == 'v80' else 8 %}
+    // Card memory of the shell (fixed ports) and the DDR4 controllers
+    AXI4.s                                  s_axi_ddr [{{ n_ddr_port }}],
+{% if cnfg.fdev == 'v80' %}
     output wire                             c0_ddr4_act_n,
     output wire[16:0]                       c0_ddr4_adr,
     output wire[1:0]                        c0_ddr4_ba,
@@ -68,6 +69,26 @@ module static_top (
     output wire                             c0_ddr4_reset_n,
     input  wire                             c0_sys_clk_p,
     input  wire                             c0_sys_clk_n,
+
+{% else %}
+{% for i in range(0, cnfg.n_ddr_chan) %}
+    output wire                             c{{ i }}_ddr4_act_n,
+    output wire[16:0]                       c{{ i }}_ddr4_adr,
+    output wire[1:0]                        c{{ i }}_ddr4_ba,
+    output wire[0:0]                        c{{ i }}_ddr4_bg,
+    output wire[0:0]                        c{{ i }}_ddr4_ck_c,
+    output wire[0:0]                        c{{ i }}_ddr4_ck_t,
+    output wire[0:0]                        c{{ i }}_ddr4_cke,
+    output wire[0:0]                        c{{ i }}_ddr4_cs_n,
+    inout  wire[7:0]                        c{{ i }}_ddr4_dm_n,
+    inout  wire[63:0]                       c{{ i }}_ddr4_dq,
+    inout  wire[7:0]                        c{{ i }}_ddr4_dqs_c,
+    inout  wire[7:0]                        c{{ i }}_ddr4_dqs_t,
+    output wire[0:0]                        c{{ i }}_ddr4_odt,
+    output wire                             c{{ i }}_ddr4_reset_n,
+    input  wire                             c{{ i }}_sys_clk_p,
+    input  wire                             c{{ i }}_sys_clk_n,
+{% endfor %}
 
 {% endif %}
     // AXI4 Stream Data interfaces
@@ -163,7 +184,6 @@ module static_top (
     logic eos_resetn_sw;
     logic eos_resetn;
 
-{% if cnfg.fdev == 'v80' %}
     // Arm cores
     logic arm_resetn;
     logic decouple_shell;
@@ -173,9 +193,8 @@ module static_top (
     logic [15:0] arm_irq_s0;
 
     // Card memory
-    AXI4 axi_ddr_int [4] ();
+    AXI4 axi_ddr_int [{{ n_ddr_port }}] ();
 
-{% endif %}
     // Stats
     hdma_stat_t hdma_stats_stat;
         
@@ -411,7 +430,6 @@ module static_top (
         .axi_debug_hub_wstrb(m_axi_debug_hub.wstrb),
         .axi_debug_hub_wvalid(m_axi_debug_hub.wvalid),
 
-{% if cnfg.fdev == 'v80' %}
         // Arm cores
         .axi_arm_araddr(axi_arm_int.araddr),
         .axi_arm_arprot(axi_arm_int.arprot),
@@ -437,8 +455,8 @@ module static_top (
 {% endfor %}
         .arm_resetn(arm_resetn),
 
-        // Card memory and the on-board DDR4
-{% for j in range(4) %}
+        // Card memory and the DDR4 controllers
+{% for j in range(n_ddr_port) %}
         .axi_ddr_{{ j }}_araddr(axi_ddr_int[{{ j }}].araddr),
         .axi_ddr_{{ j }}_arburst(axi_ddr_int[{{ j }}].arburst),
         .axi_ddr_{{ j }}_arcache(axi_ddr_int[{{ j }}].arcache),
@@ -479,6 +497,7 @@ module static_top (
         .axi_ddr_{{ j }}_wstrb(axi_ddr_int[{{ j }}].wstrb),
         .axi_ddr_{{ j }}_wvalid(axi_ddr_int[{{ j }}].wvalid),
 {% endfor %}
+{% if cnfg.fdev == 'v80' %}
         .c0_ddr4_act_n(c0_ddr4_act_n),
         .c0_ddr4_adr(c0_ddr4_adr),
         .c0_ddr4_ba(c0_ddr4_ba),
@@ -495,6 +514,26 @@ module static_top (
         .c0_ddr4_reset_n(c0_ddr4_reset_n),
         .c0_sys_clk_0_clk_p(c0_sys_clk_p),
         .c0_sys_clk_0_clk_n(c0_sys_clk_n),
+
+{% else %}
+{% for i in range(0, cnfg.n_ddr_chan) %}
+        .c{{ i }}_ddr4_act_n(c{{ i }}_ddr4_act_n),
+        .c{{ i }}_ddr4_adr(c{{ i }}_ddr4_adr),
+        .c{{ i }}_ddr4_ba(c{{ i }}_ddr4_ba),
+        .c{{ i }}_ddr4_bg(c{{ i }}_ddr4_bg),
+        .c{{ i }}_ddr4_ck_c(c{{ i }}_ddr4_ck_c),
+        .c{{ i }}_ddr4_ck_t(c{{ i }}_ddr4_ck_t),
+        .c{{ i }}_ddr4_cke(c{{ i }}_ddr4_cke),
+        .c{{ i }}_ddr4_cs_n(c{{ i }}_ddr4_cs_n),
+        .c{{ i }}_ddr4_dm_n(c{{ i }}_ddr4_dm_n),
+        .c{{ i }}_ddr4_dq(c{{ i }}_ddr4_dq),
+        .c{{ i }}_ddr4_dqs_c(c{{ i }}_ddr4_dqs_c),
+        .c{{ i }}_ddr4_dqs_t(c{{ i }}_ddr4_dqs_t),
+        .c{{ i }}_ddr4_odt(c{{ i }}_ddr4_odt),
+        .c{{ i }}_ddr4_reset_n(c{{ i }}_ddr4_reset_n),
+        .c{{ i }}_sys_clk_0_clk_p(c{{ i }}_sys_clk_p),
+        .c{{ i }}_sys_clk_0_clk_n(c{{ i }}_sys_clk_n),
+{% endfor %}
 
 {% endif %}
         // Interrupts
@@ -916,7 +955,6 @@ module static_top (
     );
 
 {% endfor %}
-{% if cnfg.fdev == 'v80' %}
     // Arm cores: sliced and decoupled at the shell boundary on their own reset; also decoupled while the shell is in reset
     always_ff @(posedge xclk) begin
         if(~arm_resetn) begin
@@ -933,12 +971,11 @@ module static_top (
     logic_reg_array_static #(.N_STAGES(N_REG_STAT_S0), .DATA_BITS(16)) inst_s0_arm_irq (.aclk(xclk), .aresetn(arm_resetn), .s_data(arm_irq_s0), .m_data(arm_irq_int));
     logic_decoupler_static #(.DATA_BITS(16)) inst_s1_arm_irq (.decouple(decouple_shell), .s_data(s_arm_irq), .m_data(arm_irq_s0));
 
-    // Card memory: decoupled like the Arm path, so that a reconfigured or reset shell leaves no half transaction; then sliced
-    for(genvar i = 0; i < 4; i++) begin
+    // Card memory: decoupled like the Arm path, so that a reconfigured or reset shell leaves no half transaction; then sliced (BD)
+    for(genvar i = 0; i < {{ n_ddr_port }}; i++) begin
         axi_drain_decoupler_static inst_s1_axi_ddr (.aclk(xclk), .aresetn(arm_resetn), .decouple(decouple_shell), .s_axi(s_axi_ddr[i]), .m_axi(axi_ddr_int[i]));
     end
 
-{% endif %}
     // ================-----------------------------------------------------------------
     // PR CTRL
     // ================-----------------------------------------------------------------
