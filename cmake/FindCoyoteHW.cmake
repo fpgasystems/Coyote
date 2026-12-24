@@ -223,6 +223,10 @@ set(UNCOMPRESSED_BITSTREAM 0 CACHE STRING "Write uncompressed bitstreams/PDIs (s
 # ARM_IRQ_<k>_VFPGA: vFPGA driving interrupt line k = 0..15 (-1 or unset: unused)
 set(EN_ARM 0 CACHE STRING "Enable the Arm cores interface: vFPGA control windows and interrupts")
 
+# Linux for the Arm cores, built with PetaLinux (its settings.sh sourced) into <build>/linux and packaged into cyt_top.pdi:
+# make linux, and at the end of make bitgen.
+set(BUILD_LINUX 0 CACHE STRING "Build Linux for the Arm cores with PetaLinux (Versal, EN_ARM)")
+
 ##
 ## CLOCKS
 ##
@@ -475,6 +479,10 @@ macro(validation_checks_hw)
 
     if(NOT NN EQUAL 1)
         message(FATAL_ERROR "Choose one build flow.")
+    endif()
+
+    if(BUILD_LINUX AND NOT (BUILD_SHELL OR BUILD_STATIC))
+        message(FATAL_ERROR "BUILD_LINUX=1 needs the shell or static flow.")
     endif()
 
     if(BUILD_SHELL OR BUILD_STATIC)
@@ -842,6 +850,20 @@ macro(validation_checks_hw)
         ##
         ## Arm cores
         ##
+        if(BUILD_LINUX)
+            if(NOT FPGA_ARCH STREQUAL "versal" OR NOT EN_ARM)
+                message(FATAL_ERROR "BUILD_LINUX=1 needs a Versal device with EN_ARM=1.")
+            endif()
+            # PetaLinux of the Vivado release (make linux writes the XSA with this Vivado)
+            execute_process(COMMAND ${VIVADO_BINARY} -version OUTPUT_VARIABLE VIVADO_VERSION_OUT)
+            string(REGEX MATCH "v([0-9]+\\.[0-9]+)" VIVADO_VERSION_MATCH "${VIVADO_VERSION_OUT}")
+            set(VIVADO_RELEASE ${CMAKE_MATCH_1})
+            find_program(PETALINUX_BUILD petalinux-build)
+            if(NOT PETALINUX_BUILD OR NOT "$ENV{PETALINUX_VER}" STREQUAL "${VIVADO_RELEASE}")
+                message(FATAL_ERROR "BUILD_LINUX=1 needs PetaLinux ${VIVADO_RELEASE} (the Vivado release): source its settings.sh (found: '$ENV{PETALINUX_VER}').")
+            endif()
+        endif()
+
         set(ARM_CFG_TCL "")
         set(ARM_CFG_CMAKE "")
         if(EN_ARM)
@@ -1480,6 +1502,9 @@ macro(gen_scripts)
     # Python
     configure_file(${CYT_DIR}/scripts/cr_prjcts/write_hdl.py.in ${CMAKE_BINARY_DIR}/write_hdl.py)
     configure_file(${CYT_DIR}/scripts/impl/fix_bif.py.in ${CMAKE_BINARY_DIR}/fix_bif.py)
+    if(BUILD_LINUX)
+        configure_file(${CYT_DIR}/scripts/linux/build_linux.sh.in ${CMAKE_BINARY_DIR}/build_linux.sh @ONLY)
+    endif()
 
     # Base script
     configure_file(${CYT_DIR}/scripts/base.tcl.in ${CMAKE_BINARY_DIR}/base.tcl)
@@ -1888,6 +1913,12 @@ macro(gen_targets)
             COMMAND python3 ${CMAKE_BINARY_DIR}/fix_bif.py --linux ${CMAKE_BINARY_DIR}/bitstreams ${CMAKE_BINARY_DIR}/linux
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         )
+    endif()
+
+    # BUILD_LINUX: make linux builds Linux with PetaLinux and packages it (build_linux.sh); make bitgen does the same at the end
+    if(BUILD_LINUX)
+        add_custom_target(linux COMMAND bash ${CMAKE_BINARY_DIR}/build_linux.sh WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        add_custom_command(TARGET bitgen POST_BUILD COMMAND bash ${CMAKE_BINARY_DIR}/build_linux.sh WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     endif()
 
 endmacro()
