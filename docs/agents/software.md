@@ -238,7 +238,7 @@ RTL: `notify` interface ([user/user_top.md](user/user_top.md)); driver: [driver.
 - `cThreadArm(vfid)` ([cThreadArm.hpp](../../sw/arm/include/coyote/cThreadArm.hpp)) finds the generic-uio devices of `bitstreams/coyote_arm.dtsi` by name (`/sys/class/uio/uio<N>/name`; Linux needs `uio_pdrv_genirq.of_id=generic-uio`) and maps the control window.
 - `setCSR(val, offs)`/`getCSR(offs)`: 64-bit registers, as in `cThread`.
 - `waitIrq(k, timeout_ms)`: unmasks the line (write 1), then `poll`/`read`; acknowledge the vFPGA before the next call.
-- `getSharedMem(b)`/`getSharedSize()`: maps `coyote-arm-shared<b>`, the shared memory of card-memory block `b` (non-cached: aligned loads and stores, no `memcpy`). Card stream `t` of vFPGA `i` uses block `(i * N_CARD_AXI + t) % N_MEM_BLOCKS` (V80: 0). The host maps a page-aligned buffer onto it with `cThread::userMap(vaddr, len, ARM_SHARED_BLOCK(t))`; byte `x` of the buffer is byte `x` of the mapping. Migration and stream rules: [memory.md](services/memory.md) (shared memory).
+- `getSharedMem(b)`/`getSharedSize()`/`getSharedBlocks()` (number of `coyote-arm-shared<b>` nodes, i.e. `N_MEM_BLOCKS`): maps `coyote-arm-shared<b>`, the shared memory of card-memory block `b` (non-cached: aligned loads and stores, no `memcpy`). Card stream `t` of vFPGA `i` uses block `(i * N_CARD_AXI + t) % N_MEM_BLOCKS` (V80: 0). The host maps a page-aligned buffer onto it with `cThread::userMap(vaddr, len, ARM_SHARED_BLOCK(t))`; byte `x` of the buffer is byte `x` of the mapping. Migration and stream rules: [memory.md](services/memory.md) (shared memory).
 
 ## Gotchas and known issues
 
