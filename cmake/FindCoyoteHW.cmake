@@ -643,14 +643,15 @@ macro(validation_checks_hw)
             set(HCLK_F 400)
             set(HBM_SIZE 35)
             
-            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address
+            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address.
+            # DDR: the lower 2 GiB are the Arm memory (DDR_LOW0), the upper 2 GiB (DDR_CH1) the card memory
             if(CARD_MEM STREQUAL "ddr")
                 set(MC_SIZE ${DDR_SIZE})
                 set(N_STRIPE_CHAN ${N_DDR_CHAN})
-                set(MEM_OFFSET 5497558138880) # 0x50000000000
+                set(MEM_OFFSET 5499705622528) # 0x50080000000
                 set(MEM_START ${MEM_OFFSET})
                 set(N_MEM_BLOCKS ${N_DDR_CHAN})
-                set(MEM_BLOCK_BITS ${DDR_SIZE})
+                set(MEM_BLOCK_BITS 31)
             else()
                 set(MC_SIZE 30)
                 set(N_STRIPE_CHAN 32)
@@ -814,6 +815,11 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "Static builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
         endif()
 
+        # On Versal the shell flow needs it too (flow_dyn_versal.tcl stops without it; nothing provides default vFPGA pblocks)
+        if(EN_PR AND FPGA_ARCH STREQUAL "versal" AND NOT BUILD_STATIC AND "${FPLAN_PATH}" STREQUAL "0")
+            message(FATAL_ERROR "Versal builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
+        endif()
+
         # Check if the shell pblock option is valid; the shell floorplan (and shell reconfiguration) can only be disabled when:
         # 1. Running a static build, as the entire design is re-synthesized and re-implemented (with no pre-routed checkpoints with prior constraints)
         # 2. When enabling vFPGA reconfiguration on Versal devices (EN_PR=1), as nested reconfiguration is not supported on Versal devices (may become available in future Vivado releases)
@@ -975,12 +981,6 @@ macro(validation_checks_hw)
             set(EN_CARD 1)
         else()
             set(EN_CARD 0)
-        endif()
-
-        # The prebuilt V80 static checkpoints have no DDR pins, the shell pblock has no DDR controller
-        # and the app reconfiguration flow (flow_dyn_versal) does not add the DDR constraints
-        if(EN_DCARD AND FDEV_NAME STREQUAL "v80" AND (NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR))
-            message(FATAL_ERROR "DDR on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
         endif()
 
         if(FPGA_ARCH STREQUAL "versal" AND HBM_SPLIT EQUAL 1)

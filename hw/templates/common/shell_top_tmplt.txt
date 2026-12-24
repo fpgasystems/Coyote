@@ -104,6 +104,73 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              s_axi_main_bready,
     (* io_buffer_type = "none" *) output logic                              s_axi_main_bvalid,
 
+{% if cnfg.fdev == 'v80' and cnfg.shell_idx == 0 %}
+    // Arm cores: vFPGA control windows and interrupts
+    (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]           s_axi_arm_araddr,
+    (* io_buffer_type = "none" *) input  logic[2:0]                         s_axi_arm_arprot,
+    (* io_buffer_type = "none" *) output logic                              s_axi_arm_arready,
+    (* io_buffer_type = "none" *) input  logic                              s_axi_arm_arvalid,
+    (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]           s_axi_arm_awaddr,
+    (* io_buffer_type = "none" *) input  logic[2:0]                         s_axi_arm_awprot,
+    (* io_buffer_type = "none" *) output logic                              s_axi_arm_awready,
+    (* io_buffer_type = "none" *) input  logic                              s_axi_arm_awvalid,
+    (* io_buffer_type = "none" *) input  logic                              s_axi_arm_bready,
+    (* io_buffer_type = "none" *) output logic[1:0]                         s_axi_arm_bresp,
+    (* io_buffer_type = "none" *) output logic                              s_axi_arm_bvalid,
+    (* io_buffer_type = "none" *) output logic[AXIL_DATA_BITS-1:0]          s_axi_arm_rdata,
+    (* io_buffer_type = "none" *) input  logic                              s_axi_arm_rready,
+    (* io_buffer_type = "none" *) output logic[1:0]                         s_axi_arm_rresp,
+    (* io_buffer_type = "none" *) output logic                              s_axi_arm_rvalid,
+    (* io_buffer_type = "none" *) input  logic[AXIL_DATA_BITS-1:0]          s_axi_arm_wdata,
+    (* io_buffer_type = "none" *) output logic                              s_axi_arm_wready,
+    (* io_buffer_type = "none" *) input  logic[AXIL_DATA_BITS/8-1:0]        s_axi_arm_wstrb,
+    (* io_buffer_type = "none" *) input  logic                              s_axi_arm_wvalid,
+    (* io_buffer_type = "none" *) output logic [15:0]                       m_arm_irq,
+
+    // Card memory: the DDR controller is in the static layer, which takes four fixed ports (tied off if unused)
+{% for j in range(0, 4) %}
+    (* io_buffer_type = "none" *) output logic[AXI_ADDR_BITS-1:0]           m_axi_ddr_{{ j }}_araddr,
+    (* io_buffer_type = "none" *) output logic[1:0]                         m_axi_ddr_{{ j }}_arburst,
+    (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_arcache,
+    (* io_buffer_type = "none" *) output logic[AXI_ID_BITS-1:0]             m_axi_ddr_{{ j }}_arid,
+    (* io_buffer_type = "none" *) output logic[7:0]                         m_axi_ddr_{{ j }}_arlen,
+    (* io_buffer_type = "none" *) output logic[0:0]                         m_axi_ddr_{{ j }}_arlock,
+    (* io_buffer_type = "none" *) output logic[2:0]                         m_axi_ddr_{{ j }}_arprot,
+    (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_arqos,
+    (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_arregion,
+    (* io_buffer_type = "none" *) output logic[2:0]                         m_axi_ddr_{{ j }}_arsize,
+    (* io_buffer_type = "none" *) input  logic                              m_axi_ddr_{{ j }}_arready,
+    (* io_buffer_type = "none" *) output logic                              m_axi_ddr_{{ j }}_arvalid,
+    (* io_buffer_type = "none" *) output logic[AXI_ADDR_BITS-1:0]           m_axi_ddr_{{ j }}_awaddr,
+    (* io_buffer_type = "none" *) output logic[1:0]                         m_axi_ddr_{{ j }}_awburst,
+    (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_awcache,
+    (* io_buffer_type = "none" *) output logic[AXI_ID_BITS-1:0]             m_axi_ddr_{{ j }}_awid,
+    (* io_buffer_type = "none" *) output logic[7:0]                         m_axi_ddr_{{ j }}_awlen,
+    (* io_buffer_type = "none" *) output logic[0:0]                         m_axi_ddr_{{ j }}_awlock,
+    (* io_buffer_type = "none" *) output logic[2:0]                         m_axi_ddr_{{ j }}_awprot,
+    (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_awqos,
+    (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_awregion,
+    (* io_buffer_type = "none" *) output logic[2:0]                         m_axi_ddr_{{ j }}_awsize,
+    (* io_buffer_type = "none" *) input  logic                              m_axi_ddr_{{ j }}_awready,
+    (* io_buffer_type = "none" *) output logic                              m_axi_ddr_{{ j }}_awvalid,
+    (* io_buffer_type = "none" *) input  logic[AXI_DATA_BITS-1:0]           m_axi_ddr_{{ j }}_rdata,
+    (* io_buffer_type = "none" *) input  logic[AXI_ID_BITS-1:0]             m_axi_ddr_{{ j }}_rid,
+    (* io_buffer_type = "none" *) input  logic                              m_axi_ddr_{{ j }}_rlast,
+    (* io_buffer_type = "none" *) input  logic[1:0]                         m_axi_ddr_{{ j }}_rresp,
+    (* io_buffer_type = "none" *) output logic                              m_axi_ddr_{{ j }}_rready,
+    (* io_buffer_type = "none" *) input  logic                              m_axi_ddr_{{ j }}_rvalid,
+    (* io_buffer_type = "none" *) output logic[AXI_DATA_BITS-1:0]           m_axi_ddr_{{ j }}_wdata,
+    (* io_buffer_type = "none" *) output logic                              m_axi_ddr_{{ j }}_wlast,
+    (* io_buffer_type = "none" *) output logic[AXI_DATA_BITS/8-1:0]         m_axi_ddr_{{ j }}_wstrb,
+    (* io_buffer_type = "none" *) input  logic                              m_axi_ddr_{{ j }}_wready,
+    (* io_buffer_type = "none" *) output logic                              m_axi_ddr_{{ j }}_wvalid,
+    (* io_buffer_type = "none" *) input  logic[AXI_ID_BITS-1:0]             m_axi_ddr_{{ j }}_bid,
+    (* io_buffer_type = "none" *) input  logic[1:0]                         m_axi_ddr_{{ j }}_bresp,
+    (* io_buffer_type = "none" *) output logic                              m_axi_ddr_{{ j }}_bready,
+    (* io_buffer_type = "none" *) input  logic                              m_axi_ddr_{{ j }}_bvalid,
+{% endfor %}
+
+{% endif %}
     // AXIS
     {% for i in range(0, cnfg.n_schan) %}
     (* io_buffer_type = "none" *) input  logic[AXI_DATA_BITS-1:0]           s_axis_dyn_in_{{ i }}_tdata,
@@ -150,7 +217,7 @@ module shell_top (
     {% endif %}
     {% endif %}
 
-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fpga_arch == 'versal' and cnfg.en_dcard) %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fdev == 'vck5000' and cnfg.en_dcard) %}
     // DDR4 0
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_act_n,
     (* io_buffer_type = "none" *) output logic[16:0]                        c0_ddr4_adr,
@@ -169,10 +236,7 @@ module shell_top (
     {% else %}
     (* io_buffer_type = "none" *) inout  logic[71:0]                        c0_ddr4_dq,
     {% endif %}
-    {% if cnfg.fdev == 'v80' %}
-    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dqs_c,
-    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dqs_t,
-    {% elif cnfg.fdev == 'vck5000' %}
+    {% if cnfg.fdev == 'vck5000' %}
     (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dqs_c,
     (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dqs_t,
     {% else %}
@@ -180,9 +244,7 @@ module shell_top (
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_t,
     {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_odt,
-    {% if cnfg.fdev == 'v80' %}
-    (* io_buffer_type = "none" *) inout  logic[8:0]                         c0_ddr4_dm_n,
-    {% elif cnfg.fdev == 'vck5000' %}
+    {% if cnfg.fdev == 'vck5000' %}
     (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dm_n,
     {% else %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_par,
@@ -489,6 +551,40 @@ module shell_top (
     {% if cnfg.fpga_arch == 'versal' and not cnfg.en_pr %}
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) s_axi_debug_hub ();
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
+    {% endif %}
+    {% if cnfg.fdev == 'v80' and cnfg.shell_idx == 0 %}
+
+    // Arm cores: control aperture from the static layer
+    AXI4L s_axi_arm ();
+    `AXIL_ASSIGN_S2I(s_axi_arm, s_axi_arm)
+    {% if cnfg.en_arm %}
+    // One interface per vFPGA, tied off for vFPGAs without a control window
+    AXI4L axi_arm_ctrl [N_REGIONS] ();
+    logic [15:0] arm_irq;
+    {% endif %}
+    {% if not (cnfg.en_arm and cnfg.en_arm_ctrl) %}
+    // No control window in this shell: a decoupler held decoupled answers every access (OKAY, reads all ones)
+    AXI4L axi_arm_nc ();
+    always_comb axi_arm_nc.tie_off_s();
+    axil_decoupler_rsp inst_arm_tie_off (.aclk(xclk), .aresetn(xresetn), .decouple(1'b1), .s_axi(s_axi_arm), .m_axi(axi_arm_nc));
+    {% endif %}
+    {% if not cnfg.en_arm %}
+    assign m_arm_irq = 16'b0;
+    {% endif %}
+
+    // Card memory ports to the static layer; the ones without a DDR channel are tied off (HBM or no card memory)
+    {% for j in range(0, 4) %}
+    AXI4 m_axi_ddr_{{ j }} ();
+    `AXI_ASSIGN_I2S(m_axi_ddr_{{ j }}, m_axi_ddr_{{ j }})
+    {% if cnfg.en_dcard and j < cnfg.n_mem_chan %}
+    assign m_axi_ddr_{{ j }}.arid = 0;
+    assign m_axi_ddr_{{ j }}.arregion = 0;
+    assign m_axi_ddr_{{ j }}.awid = 0;
+    assign m_axi_ddr_{{ j }}.awregion = 0;
+    {% else %}
+    always_comb m_axi_ddr_{{ j }}.tie_off_m();
+    {% endif %}
+    {% endfor %}
     {% endif %}
 
     shell_ctrl_cc inst_shell_ctrl_cc (
@@ -1345,7 +1441,11 @@ module shell_top (
     // DDR
     // ================-----------------------------------------------------------------
 
+{% if cnfg.fdev == 'v80' %}
+    // Channel i goes to static port i % 4, crossing aclk -> xclk (cr_ddr.tcl)
+{% else %}
     // Each channel has its own NoC port (cr_ddr.tcl)
+{% endif %}
     design_ddr inst_int_ddr (
     {% for i in range(0, cnfg.n_mem_chan ) %}
         .axi_ddr_in_{{ i }}_araddr(axi_mem[{{ i }}].araddr),
@@ -1389,6 +1489,45 @@ module shell_top (
         .axi_ddr_in_{{ i }}_wvalid(axi_mem[{{ i }}].wvalid),
     {% endfor %}
 
+    {% if cnfg.fdev == 'v80' %}
+    {% for j in range(0, cnfg.n_mem_chan if cnfg.n_mem_chan < 4 else 4) %}
+        .axi_ddr_out_{{ j }}_araddr(m_axi_ddr_{{ j }}.araddr),
+        .axi_ddr_out_{{ j }}_arburst(m_axi_ddr_{{ j }}.arburst),
+        .axi_ddr_out_{{ j }}_arcache(m_axi_ddr_{{ j }}.arcache),
+        .axi_ddr_out_{{ j }}_arlen(m_axi_ddr_{{ j }}.arlen),
+        .axi_ddr_out_{{ j }}_arlock(m_axi_ddr_{{ j }}.arlock),
+        .axi_ddr_out_{{ j }}_arprot(m_axi_ddr_{{ j }}.arprot),
+        .axi_ddr_out_{{ j }}_arqos(m_axi_ddr_{{ j }}.arqos),
+        .axi_ddr_out_{{ j }}_arready(m_axi_ddr_{{ j }}.arready),
+        .axi_ddr_out_{{ j }}_arsize(m_axi_ddr_{{ j }}.arsize),
+        .axi_ddr_out_{{ j }}_arvalid(m_axi_ddr_{{ j }}.arvalid),
+        .axi_ddr_out_{{ j }}_awaddr(m_axi_ddr_{{ j }}.awaddr),
+        .axi_ddr_out_{{ j }}_awburst(m_axi_ddr_{{ j }}.awburst),
+        .axi_ddr_out_{{ j }}_awcache(m_axi_ddr_{{ j }}.awcache),
+        .axi_ddr_out_{{ j }}_awlen(m_axi_ddr_{{ j }}.awlen),
+        .axi_ddr_out_{{ j }}_awlock(m_axi_ddr_{{ j }}.awlock),
+        .axi_ddr_out_{{ j }}_awprot(m_axi_ddr_{{ j }}.awprot),
+        .axi_ddr_out_{{ j }}_awqos(m_axi_ddr_{{ j }}.awqos),
+        .axi_ddr_out_{{ j }}_awready(m_axi_ddr_{{ j }}.awready),
+        .axi_ddr_out_{{ j }}_awsize(m_axi_ddr_{{ j }}.awsize),
+        .axi_ddr_out_{{ j }}_awvalid(m_axi_ddr_{{ j }}.awvalid),
+        .axi_ddr_out_{{ j }}_bready(m_axi_ddr_{{ j }}.bready),
+        .axi_ddr_out_{{ j }}_bresp(m_axi_ddr_{{ j }}.bresp),
+        .axi_ddr_out_{{ j }}_bvalid(m_axi_ddr_{{ j }}.bvalid),
+        .axi_ddr_out_{{ j }}_rdata(m_axi_ddr_{{ j }}.rdata),
+        .axi_ddr_out_{{ j }}_rlast(m_axi_ddr_{{ j }}.rlast),
+        .axi_ddr_out_{{ j }}_rready(m_axi_ddr_{{ j }}.rready),
+        .axi_ddr_out_{{ j }}_rresp(m_axi_ddr_{{ j }}.rresp),
+        .axi_ddr_out_{{ j }}_rvalid(m_axi_ddr_{{ j }}.rvalid),
+        .axi_ddr_out_{{ j }}_wdata(m_axi_ddr_{{ j }}.wdata),
+        .axi_ddr_out_{{ j }}_wlast(m_axi_ddr_{{ j }}.wlast),
+        .axi_ddr_out_{{ j }}_wready(m_axi_ddr_{{ j }}.wready),
+        .axi_ddr_out_{{ j }}_wstrb(m_axi_ddr_{{ j }}.wstrb),
+        .axi_ddr_out_{{ j }}_wvalid(m_axi_ddr_{{ j }}.wvalid),
+    {% endfor %}
+
+        .xclk(xclk),
+    {% else %}
         .c0_ddr4_act_n(c0_ddr4_act_n),
         .c0_ddr4_adr(c0_ddr4_adr),
         .c0_ddr4_ba(c0_ddr4_ba),
@@ -1424,10 +1563,9 @@ module shell_top (
         .c{{ i }}_sys_clk_0_clk_p(c{{ i }}_sys_clk_p),
         .c{{ i }}_sys_clk_0_clk_n(c{{ i }}_sys_clk_n),
     {% endfor %}
-    {% if cnfg.fdev == 'vck5000' %}
+    {% endif %}
 
         .aresetn(aresetn),
-    {% endif %}
 
         .aclk(aclk)
     );
