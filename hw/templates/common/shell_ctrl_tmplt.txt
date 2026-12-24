@@ -47,6 +47,14 @@ module shell_ctrl_cc (
 {% if cnfg.fpga_arch == 'versal' and not cnfg.en_pr %}
     AXI4.s              axi_debug_hub,
 {% endif %}
+{% if cnfg.en_arm %}
+
+    // Arm cores: aperture and one control window per vFPGA
+{% if cnfg.en_arm_ctrl %}
+    AXI4L.s             axi_arm,
+{% endif %}
+    AXI4L.m             axi_arm_ctrl [N_REGIONS],
+{% endif %}
 
     input  logic        xclk,
     input  logic        xresetn,
@@ -233,6 +241,54 @@ design_ctrl inst_design_ctrl (
     .axi_debug_hub_wvalid(axi_debug_hub.wvalid),
 {% endif %}
 
+{% if cnfg.en_arm %}
+{% if cnfg.en_arm_ctrl %}
+    .axi_arm_araddr(axi_arm.araddr),
+    .axi_arm_arprot(axi_arm.arprot),
+    .axi_arm_arready(axi_arm.arready),
+    .axi_arm_arvalid(axi_arm.arvalid),
+    .axi_arm_awaddr(axi_arm.awaddr),
+    .axi_arm_awprot(axi_arm.awprot),
+    .axi_arm_awready(axi_arm.awready),
+    .axi_arm_awvalid(axi_arm.awvalid),
+    .axi_arm_bready(axi_arm.bready),
+    .axi_arm_bresp(axi_arm.bresp),
+    .axi_arm_bvalid(axi_arm.bvalid),
+    .axi_arm_rdata(axi_arm.rdata),
+    .axi_arm_rready(axi_arm.rready),
+    .axi_arm_rresp(axi_arm.rresp),
+    .axi_arm_rvalid(axi_arm.rvalid),
+    .axi_arm_wdata(axi_arm.wdata),
+    .axi_arm_wready(axi_arm.wready),
+    .axi_arm_wstrb(axi_arm.wstrb),
+    .axi_arm_wvalid(axi_arm.wvalid),
+
+{% for i in range(0, cnfg.n_reg) %}
+{% if cnfg['arm_ctrl_' ~ i ~ '_size']|int > 0 %}
+    .axi_arm_ctrl_{{ i }}_araddr(axi_arm_ctrl[{{ i }}].araddr),
+    .axi_arm_ctrl_{{ i }}_arprot(axi_arm_ctrl[{{ i }}].arprot),
+    .axi_arm_ctrl_{{ i }}_arready(axi_arm_ctrl[{{ i }}].arready),
+    .axi_arm_ctrl_{{ i }}_arvalid(axi_arm_ctrl[{{ i }}].arvalid),
+    .axi_arm_ctrl_{{ i }}_awaddr(axi_arm_ctrl[{{ i }}].awaddr),
+    .axi_arm_ctrl_{{ i }}_awprot(axi_arm_ctrl[{{ i }}].awprot),
+    .axi_arm_ctrl_{{ i }}_awready(axi_arm_ctrl[{{ i }}].awready),
+    .axi_arm_ctrl_{{ i }}_awvalid(axi_arm_ctrl[{{ i }}].awvalid),
+    .axi_arm_ctrl_{{ i }}_bready(axi_arm_ctrl[{{ i }}].bready),
+    .axi_arm_ctrl_{{ i }}_bresp(axi_arm_ctrl[{{ i }}].bresp),
+    .axi_arm_ctrl_{{ i }}_bvalid(axi_arm_ctrl[{{ i }}].bvalid),
+    .axi_arm_ctrl_{{ i }}_rdata(axi_arm_ctrl[{{ i }}].rdata),
+    .axi_arm_ctrl_{{ i }}_rready(axi_arm_ctrl[{{ i }}].rready),
+    .axi_arm_ctrl_{{ i }}_rresp(axi_arm_ctrl[{{ i }}].rresp),
+    .axi_arm_ctrl_{{ i }}_rvalid(axi_arm_ctrl[{{ i }}].rvalid),
+    .axi_arm_ctrl_{{ i }}_wdata(axi_arm_ctrl[{{ i }}].wdata),
+    .axi_arm_ctrl_{{ i }}_wready(axi_arm_ctrl[{{ i }}].wready),
+    .axi_arm_ctrl_{{ i }}_wstrb(axi_arm_ctrl[{{ i }}].wstrb),
+    .axi_arm_ctrl_{{ i }}_wvalid(axi_arm_ctrl[{{ i }}].wvalid),
+{% endif %}
+{% endfor %}
+
+{% endif %}
+{% endif %}
     .xclk(xclk),
     .xresetn(xresetn),
     .aclk(aclk),
@@ -244,5 +300,14 @@ design_ctrl inst_design_ctrl (
     .lckresetn(lckresetn),
     .sys_reset(sys_reset)
 );
+{% if cnfg.en_arm %}
+
+// vFPGAs without an Arm control window
+{% for i in range(0, cnfg.n_reg) %}
+{% if cnfg['arm_ctrl_' ~ i ~ '_size']|int == 0 %}
+always_comb axi_arm_ctrl[{{ i }}].tie_off_m();
+{% endif %}
+{% endfor %}
+{% endif %}
 
 endmodule

@@ -38,6 +38,12 @@ Status: `confirmed` = the defect was seen in the current code (brackets: what is
 | REC-11 | low | [reconfig_ops.c](../../driver/src/reconfig/reconfig_ops.c) | `IOCTL_PR_WB_STATS` copies `N_HDMA_STAT_CH_REGS` (4) of the 6 `N_PR_WB_STAT_REGS`; unused by SW. | Partial stats. Use `N_PR_WB_STAT_REGS`. | confirmed |
 | REC-12 | low | [pr_cmplt.sv](../../hw/hdl/static/common/pr/pr_cmplt.sv) | After a US+ `-EBADMSG` from a CRC error, `PRERROR` may stay high until the next image's sync word; `pr_cmplt` would then capture it and fail that image once (`-EBADMSG`) although it loaded. | One retry. Fix: ignore `PRERROR` in `pr_cmplt` until the image's first sync word. | unverified (needs a CRC error on hardware) |
 
+## Arm interface (Arm cores, `EN_ARM`)
+
+| ID | Severity | Location | Issue | Impact / suggested fix | Status |
+|---|---|---|---|---|---|
+| ARM-01 | med | [dynamic_top_tmplt.txt](../../hw/templates/common/dynamic_top_tmplt.txt) (`axil_decoupler` on `axi_arm_ctrl_s2`) | The vFPGA decoupler only gates `valid`/`ready`: an Arm access to a vFPGA that is reconfigured (`EN_PR`) is never answered. | The Arm core stalls; do not access a window during reconfiguration. Fix: answer in `dynamic_top` as `axil_decoupler_rsp` does. | confirmed (by reading) |
+
 ## Shell registers (cnfg_slave / shell_slave)
 
 | ID | Severity | Location | Issue | Impact / suggested fix | Status |
@@ -51,6 +57,8 @@ Status: `confirmed` = the defect was seen in the current code (brackets: what is
 | REG-11 | med | [dynamic_top_tmplt.txt](../../hw/templates/common/dynamic_top_tmplt.txt) (`{% elif cnfg.fpga_arch == 'versal' and cnfg.en_pr %}`) | Versal + `EN_PR`: single `s_axi_debug_hub_*` port connected inside the per-region `{% for i in range(0, cnfg.n_reg) %}` loop. | Multiple drivers for `N_REGIONS > 1`; only `N_REGIONS = 1` is safe. | confirmed |
 | REG-13 | low | [shell_data_cc.sv](../../hw/hdl/shell/shell_data_cc.sv) | `shell_data_cc` instance names are swapped (`inst_s*_axis_dyn_out` carries the dyn_in direction). | Cosmetic. Do not remove `shell_split_data` ([shell_top_tmplt.txt](../../hw/templates/common/shell_top_tmplt.txt)): it is the guarded `N_CHAN > N_SCHAN` branch (unreachable with `N_HCHAN=3`) needed if the channel count grows. | confirmed |
 | REG-14 | low | [coyote_defs.h](../../driver/include/coyote_defs.h) (`N_HDMA_STAT_CH_REGS`), [vfpga_ops.c](../../driver/src/vfpga/vfpga_ops.c) | `IOCTL_SHELL_HDMA_STATS` copies 4 words/channel; RTL has 3 ([shell_slave.sv](../../hw/hdl/shell/shell_slave.sv), `HDMA_STAT_*`). `N_NET_STAT_REGS`=10 vs 9 RTL regs (the 10th reads 0). | Misaligned stat read-out. | confirmed |
+| REG-15 | med | [shell_top_tmplt.txt](../../hw/templates/common/shell_top_tmplt.txt) (`shell_ctrl_cc` instance), [shell_ctrl_tmplt.txt](../../hw/templates/common/shell_ctrl_tmplt.txt) | `shell_top` always connects `.axim_ctrl(axim_ctrl)`, but `shell_ctrl_cc` declares the `axim_ctrl` port only with `EN_AVX`. | `EN_AVX=0` shells: xelab rejects the shell ("cannot find port 'axim_ctrl'"); whether Vivado synthesis accepts it is not checked. Guard the connection with `{% if cnfg.en_avx %}`. | confirmed (xelab, by a reviewer) |
+| REG-16 | med | [cr_ctrl.tcl](../../hw/bd/versal/cr_ctrl.tcl) (`axi_interconnect_0`, `ic0_mi`) | Versal: the shell SmartConnect gets 1 + 2·`N_REGIONS` masters with `EN_AVX=1` (`axi_cnfg`, `axi_ctrl_<i>`, `axim_ctrl_<i>`); SmartConnect allows more than 16 only for 32-bit AXI4-Lite masters. | `validate_bd_design` fails for `N_REGIONS` >= 8 with `EN_AVX=1` (`NUM_MI 31 out of range (1,16)` at 15). Use `N_REGIONS` <= 7 or `EN_AVX=0`; fix by cascading or splitting the interconnect. | confirmed (Vivado 2025.2 BD validation, by a reviewer) |
 
 ## MMU
 

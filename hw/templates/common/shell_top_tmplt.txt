@@ -603,6 +603,13 @@ module shell_top (
         .axi_debug_hub(s_axi_debug_hub),
         {% endif %}
 
+        {% if cnfg.en_arm %}
+        {% if cnfg.en_arm_ctrl %}
+        .axi_arm(s_axi_arm),
+        {% endif %}
+        .axi_arm_ctrl(axi_arm_ctrl),
+
+        {% endif %}
         .axi_main(s_axi_main),
         .axi_cnfg(axi_cnfg),
         .axi_ctrl(axi_ctrl),
@@ -716,6 +723,11 @@ module shell_top (
         .s_usr_irq(usr_irq),
         .m_usr_irq(m_usr_irq),
 
+{% if cnfg.en_arm %}
+        .s_arm_irq(arm_irq),
+        .m_arm_irq(m_arm_irq),
+
+{% endif %}
         .s_axis_dyn_in(s_axis_dyn_in),
         .m_axis_dyn_in(axis_dyn_in_int),
         .s_axis_dyn_out(axis_dyn_out_int),
@@ -1867,6 +1879,10 @@ module shell_top (
         .s_decouple_sw(decouple[0+:{{ cnfg.n_reg }}]),
         .s_reset_sw(rst_pr[0+:{{ cnfg.n_reg }}]),
         .m_usr_irq(usr_irq[0+:{{ cnfg.n_reg }}]),
+{% if cnfg.en_arm %}
+        .s_axi_arm_ctrl(axi_arm_ctrl),
+        .m_arm_irq(arm_irq),
+{% endif %}
 {% if cnfg.fpga_arch == 'ultrascale_plus' %}
         .S_BSCAN_drck(m_bscan_drck),
         .S_BSCAN_shift(m_bscan_shift),

@@ -135,6 +135,12 @@ The packed `axi_xbar_*` buses in the template concatenate masters as [lTlb | sTl
 
 **User-CSR address -> BAR address:** user logic sees `axi_ctrl` (64-bit data) addresses starting at `0` on Versal but with the region base still present on US+ (`0x(12+4i)_0000 + offs*8`); user CSR slaves therefore must decode only the low address bits (the generated `user_wrapper`/HLS AXI-Lite slaves do). SW `setCSR(val, offs)` writes `ctrl_reg[offs]` (uint64 index) => BAR2 + `0x100000 + vfid*0x40000 + 0x20000 + offs*8`. The window is 64 KB, so `offs < 8192` (SW `CTRL_REGION_SIZE = 64*1024`).
 
+### 2.4 Arm interface (`EN_ARM`)
+
+V80 only. Every V80 shell (shell 0 with `PCIE_BIFURCATED=1`) has the ports `s_axi_arm_*` and `m_arm_irq`, since the static layer always has the interface; without a control window, `axil_decoupler_rsp` held decoupled answers every access (OKAY, reads all ones), and without `EN_ARM` `m_arm_irq` is 0. Configured by `cfg(arm_ctrl_<i>_offset|size)` and `cfg(arm_irq_<k>_vfpga)`, appended to `cfg(en_arm)` in `base.tcl` only with `EN_ARM` (exported as `ARM_CFG_TCL` for the app flow). Static side: [../static/static_top.md](../static/static_top.md#arm-interface-v80); user ports: [../user/user_top.md](../user/user_top.md#41-arm-cores-interface-v80-en_arm).
+- **Control windows:** `s_axi_arm` (AXI4-Lite 64b, `xclk`) -> `design_ctrl` SmartConnect `axi_interconnect_arm` (one master per window at `0xA800_0000 + offset`; other addresses get DECERR; crosses to `aclk`) -> `dynamic_top.s_axi_arm_ctrl[i]`: `axil_reg_array`, `axil_ccross` to `uclk` with `EN_UCLK`, `axil_reg_array`, `axil_decoupler` -> `axi_arm_ctrl`. Addresses are not remapped.
+- **Interrupts:** `arm_irq_<k>` -> `dynamic_top` (0 while the vFPGA is decoupled; `logic_ccross` from `uclk`) -> `shell_data_cc` (`logic_ccross` `aclk` -> `xclk`, like `usr_irq`) -> `m_arm_irq`. Levels, not pulses: a one-cycle pulse can be lost in the crossings.
+
 ---
 
 ## 3. Shell-level registers: `shell_slave` (`axi_cnfg`)
@@ -281,7 +287,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 | `dclk` | static (US+, 100 MHz) / Versal: `xclk` | - | debug bridge, BSCAN, network init clock |
 
 CDC points:
-- **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
+- **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq; 16-bit `arm_irq` with `EN_ARM`)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
 - **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`, `xpm_cdc_sync_rst` (4 FF) for `s_reset_sw`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
 - **aclk <-> nclk**: inside `network_top` (`CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`).
 - User constraint file ([user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt)): `create_clock -period uclk_p [get_ports aclk]` of the user wrapper (`uclk_p` falls back to `aclk` period when `EN_UCLK=0`, [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)); `CLOCK_BUFFER_TYPE NONE` on `aclk` when `EN_PR` (Vivado AR 73360: no clock buffers across PR boundaries); US+ also constrains `dclk` 10 ns and wires the user debug core `inst_debug_bridge_user` to it.

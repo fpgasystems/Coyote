@@ -35,6 +35,9 @@
 {% if cnfg.en_pr %}
 `define EN_PR
 {% endif %}
+{% if cnfg.en_arm %}
+`define EN_ARM
+{% endif %}
 {% if cnfg.en_avx %}
 `define EN_AVX
 {% endif %}

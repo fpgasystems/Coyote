@@ -204,6 +204,7 @@ set cfg(en_xterm)               ${EN_XTERM}
 set cfg(sim_clock_period)       ${SIM_CLOCK_PERIOD}
 set cfg(data_dest_bits)         ${DATA_DEST_BITS}
 set cfg(vaddr_bits)             ${VADDR_BITS}
+set cfg(en_arm)                 ${EN_ARM}${ARM_CFG_TCL}
 
 ########################################################################################################
 # UTIL
