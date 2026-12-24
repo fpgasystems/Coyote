@@ -234,9 +234,22 @@ Instead of HBM, a shell can use the V80's on-board 4 GB DDR4 memory (the DIMM sl
 
 .. code-block:: bash
 
-    cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0
+    cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr
 
-The prebuilt static layer has no DDR pins and the DDR memory controller is outside the shell floorplan, so DDR shells are built with the static layer, without the shell pblock and without `EN_PR` (no shell or vFPGA reconfiguration).
+The DDR memory controller is part of the static layer (in every V80 build), so DDR shells work in every build flow, with shell and vFPGA reconfiguration. The lower 2 GB of the DDR are reserved for the Arm cores, so DDR card memory is 2 GB, at `0x500_8000_0000`; with `EN_TCP`, its lower 1 GB holds the TCP buffers. A shell is best reconfigured while its vFPGAs do not access card memory: the static layer completes interrupted writes without data, so they are partly lost.
+
+Arm cores (PS) interface
+------------------------------------------
+With `EN_ARM=1`, the Arm cores of the V80's processing system (PS) can access the vFPGAs: each vFPGA can get a control window (an AXI4-Lite slave `axi_arm_ctrl`, like `axi_ctrl`) and drive up to 16 interrupt lines (`arm_irq_<k>`). The windows sit in a 128 MiB aperture at `0xA800_0000`: `ARM_CTRL_VFPGA_<i>_OFFSET` is relative to it, and `ARM_CTRL_VFPGA_<i>_SIZE` is a power of two of at least 4 KiB that divides the offset. `ARM_IRQ_<k>_VFPGA` names the vFPGA driving line `k`. For example, two vFPGAs (`N_REGIONS=2`) with 64 KiB windows and one interrupt each:
+
+.. code-block:: bash
+
+    cmake ../ -DFDEV_NAME=v80 -DEN_ARM=1 \
+        -DARM_CTRL_VFPGA_0_OFFSET=0x0 -DARM_CTRL_VFPGA_0_SIZE=0x10000 \
+        -DARM_CTRL_VFPGA_1_OFFSET=0x10000 -DARM_CTRL_VFPGA_1_SIZE=0x10000 \
+        -DARM_IRQ_0_VFPGA=0 -DARM_IRQ_1_VFPGA=1
+
+The V80 static layer always contains the Arm interface. A shell without control windows, and the static layer while a shell is reconfigured or reset, answer Arm accesses with OKAY: reads return all ones, writes are dropped. A shell without `EN_ARM` keeps the interrupt lines low. A vFPGA's window must not be accessed while that vFPGA is reconfigured (the access would never complete). The interrupts are level-sensitive: a vFPGA holds its line until the Arm handler acknowledges it through its window; the handler can run once more after the acknowledgement, so it should check a status register first. The Arm interface cannot be simulated.
 
 Dynamic reconfiguration
 ------------------------------------------
@@ -255,8 +268,11 @@ To enable vFPGA reconfiguration on the V80, the following must be set during har
     
     # EN_PR enables vFPGA reconfiguration
     # EN_SHELL_PBLOCK=0 disables the shell floorplan
-    cmake -DFDEV_NAME=v80 -DEN_PR=1 -DEN_SHELL_PBLOCK=0 ../
+    # FPLAN_PATH is the vFPGA floorplan (required)
+    cmake -DFDEV_NAME=v80 -DEN_PR=1 -DEN_SHELL_PBLOCK=0 -DFPLAN_PATH=<absolute path to a vFPGA floorplan> ../
     make project && make bitgen
+
+An example floorplan for the V80 is `examples/10_app_reconfiguration/hw/floorplans/example_fplan_v80.xdc`.
 
 .. note:: Reconfiguring the entire shell by definition also reconfigures the vFPGAs, since they are part of the shell (see Example 5 for more details). However, when EN_PR=1, it is possible to reconfigure individual vFPGAs without affecting other vFPGAs or the shell itself.
 

@@ -625,14 +625,15 @@ macro(validation_checks_hw)
             set(HCLK_F 400)
             set(HBM_SIZE 35)
             
-            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address
+            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address.
+            # DDR: the lower 2 GiB are the Arm memory (DDR_LOW0), the upper 2 GiB (DDR_CH1) the card memory
             if(CARD_MEM STREQUAL "ddr")
                 set(MC_SIZE ${DDR_SIZE})
                 set(N_STRIPE_CHAN ${N_DDR_CHAN})
-                set(MEM_OFFSET 5497558138880) # 0x50000000000
+                set(MEM_OFFSET 5499705622528) # 0x50080000000
                 set(MEM_START ${MEM_OFFSET})
                 set(N_MEM_BLOCKS ${N_DDR_CHAN})
-                set(MEM_BLOCK_BITS ${DDR_SIZE})
+                set(MEM_BLOCK_BITS 31)
             else()
                 set(MC_SIZE 30)
                 set(N_STRIPE_CHAN 32)
@@ -649,11 +650,12 @@ macro(validation_checks_hw)
             endif()
 
             # The TCP buffers start at MEM_OFFSET (TCP_MEM_OFFS in shell_slave.sv): the driver's card memory starts one block higher
+            # (DDR: the TOE addresses at most 1 GiB, so DDR_CH1 is split into two 1 GiB blocks)
             # Not with HBM_IMPL=block, where the driver derives the HBM port of a card stream from N_MEM_BLOCKS (vfpga_gup.c)
             if(EN_TCP)
                 if(CARD_MEM STREQUAL "ddr")
-                    MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
-                    set(MEM_BLOCK_BITS 31)
+                    MATH(EXPR MEM_START "${MEM_OFFSET} + 1073741824")
+                    set(MEM_BLOCK_BITS 30)
                 elseif(HBM_IMPL STREQUAL "unified")
                     MATH(EXPR MEM_START "${MEM_OFFSET} + 536870912")
                     set(N_MEM_BLOCKS 63)
@@ -806,6 +808,11 @@ macro(validation_checks_hw)
         # Fail before synthesis; flow_dyn_*.tcl would only find a missing floorplan hours later
         if(BUILD_STATIC AND EN_PR AND "${FPLAN_PATH}" STREQUAL "0")
             message(FATAL_ERROR "Static builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
+        endif()
+
+        # On Versal the shell flow needs it too (flow_dyn_versal.tcl stops without it; nothing provides default vFPGA pblocks)
+        if(EN_PR AND FPGA_ARCH STREQUAL "versal" AND NOT BUILD_STATIC AND "${FPLAN_PATH}" STREQUAL "0")
+            message(FATAL_ERROR "Versal builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
         endif()
 
         # Check if the shell pblock option is valid; the shell floorplan (and shell reconfiguration) can only be disabled when:
@@ -991,12 +998,6 @@ macro(validation_checks_hw)
             set(EN_CARD 1)
         else()
             set(EN_CARD 0)
-        endif()
-
-        # The prebuilt V80 static checkpoints have no DDR pins, the shell pblock has no DDR controller
-        # and the app reconfiguration flow (flow_dyn_versal) does not add the DDR constraints
-        if(EN_DCARD AND FDEV_NAME STREQUAL "v80" AND (NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR))
-            message(FATAL_ERROR "DDR on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
         endif()
 
         if(FPGA_ARCH STREQUAL "versal" AND HBM_SPLIT EQUAL 1)

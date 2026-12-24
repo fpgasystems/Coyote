@@ -45,6 +45,31 @@ module static_top (
     // AXI debug hub control
     AXI4.m                                  m_axi_debug_hub,
 
+{% if cnfg.fdev == 'v80' %}
+    // Arm cores: vFPGA control windows and interrupts
+    AXI4L.m                                 m_axi_arm,
+    input  logic [15:0]                     s_arm_irq,
+
+    // Card memory of the shell (four fixed ports) and the on-board DDR4
+    AXI4.s                                  s_axi_ddr [4],
+    output wire                             c0_ddr4_act_n,
+    output wire[16:0]                       c0_ddr4_adr,
+    output wire[1:0]                        c0_ddr4_ba,
+    output wire[0:0]                        c0_ddr4_bg,
+    output wire[0:0]                        c0_ddr4_ck_c,
+    output wire[0:0]                        c0_ddr4_ck_t,
+    output wire[0:0]                        c0_ddr4_cke,
+    output wire[0:0]                        c0_ddr4_cs_n,
+    inout  wire[8:0]                        c0_ddr4_dm_n,
+    inout  wire[71:0]                       c0_ddr4_dq,
+    inout  wire[8:0]                        c0_ddr4_dqs_c,
+    inout  wire[8:0]                        c0_ddr4_dqs_t,
+    output wire[0:0]                        c0_ddr4_odt,
+    output wire                             c0_ddr4_reset_n,
+    input  wire                             c0_sys_clk_p,
+    input  wire                             c0_sys_clk_n,
+
+{% endif %}
     // AXI4 Stream Data interfaces
     AXI4S.m                                 m_axis_dyn_out [N_SCHAN],
     AXI4S.s                                 s_axis_dyn_in [N_SCHAN],
@@ -138,6 +163,19 @@ module static_top (
     logic eos_resetn_sw;
     logic eos_resetn;
 
+{% if cnfg.fdev == 'v80' %}
+    // Arm cores
+    logic arm_resetn;
+    logic decouple_shell;
+    AXI4L axi_arm_int ();
+    AXI4L axi_arm_s0 ();
+    logic [15:0] arm_irq_int;
+    logic [15:0] arm_irq_s0;
+
+    // Card memory
+    AXI4 axi_ddr_int [4] ();
+
+{% endif %}
     // Stats
     hdma_stat_t hdma_stats_stat;
         
@@ -373,6 +411,92 @@ module static_top (
         .axi_debug_hub_wstrb(m_axi_debug_hub.wstrb),
         .axi_debug_hub_wvalid(m_axi_debug_hub.wvalid),
 
+{% if cnfg.fdev == 'v80' %}
+        // Arm cores
+        .axi_arm_araddr(axi_arm_int.araddr),
+        .axi_arm_arprot(axi_arm_int.arprot),
+        .axi_arm_arready(axi_arm_int.arready),
+        .axi_arm_arvalid(axi_arm_int.arvalid),
+        .axi_arm_awaddr(axi_arm_int.awaddr),
+        .axi_arm_awprot(axi_arm_int.awprot),
+        .axi_arm_awready(axi_arm_int.awready),
+        .axi_arm_awvalid(axi_arm_int.awvalid),
+        .axi_arm_bready(axi_arm_int.bready),
+        .axi_arm_bresp(axi_arm_int.bresp),
+        .axi_arm_bvalid(axi_arm_int.bvalid),
+        .axi_arm_rdata(axi_arm_int.rdata),
+        .axi_arm_rready(axi_arm_int.rready),
+        .axi_arm_rresp(axi_arm_int.rresp),
+        .axi_arm_rvalid(axi_arm_int.rvalid),
+        .axi_arm_wdata(axi_arm_int.wdata),
+        .axi_arm_wready(axi_arm_int.wready),
+        .axi_arm_wstrb(axi_arm_int.wstrb),
+        .axi_arm_wvalid(axi_arm_int.wvalid),
+{% for k in range(16) %}
+        .arm_irq_{{ k }}(arm_irq_int[{{ k }}]),
+{% endfor %}
+        .arm_resetn(arm_resetn),
+
+        // Card memory and the on-board DDR4
+{% for j in range(4) %}
+        .axi_ddr_{{ j }}_araddr(axi_ddr_int[{{ j }}].araddr),
+        .axi_ddr_{{ j }}_arburst(axi_ddr_int[{{ j }}].arburst),
+        .axi_ddr_{{ j }}_arcache(axi_ddr_int[{{ j }}].arcache),
+        .axi_ddr_{{ j }}_arid(axi_ddr_int[{{ j }}].arid),
+        .axi_ddr_{{ j }}_arlen(axi_ddr_int[{{ j }}].arlen),
+        .axi_ddr_{{ j }}_arlock(axi_ddr_int[{{ j }}].arlock),
+        .axi_ddr_{{ j }}_arprot(axi_ddr_int[{{ j }}].arprot),
+        .axi_ddr_{{ j }}_arqos(axi_ddr_int[{{ j }}].arqos),
+        .axi_ddr_{{ j }}_arready(axi_ddr_int[{{ j }}].arready),
+        .axi_ddr_{{ j }}_arregion(axi_ddr_int[{{ j }}].arregion),
+        .axi_ddr_{{ j }}_arsize(axi_ddr_int[{{ j }}].arsize),
+        .axi_ddr_{{ j }}_arvalid(axi_ddr_int[{{ j }}].arvalid),
+        .axi_ddr_{{ j }}_awaddr(axi_ddr_int[{{ j }}].awaddr),
+        .axi_ddr_{{ j }}_awburst(axi_ddr_int[{{ j }}].awburst),
+        .axi_ddr_{{ j }}_awcache(axi_ddr_int[{{ j }}].awcache),
+        .axi_ddr_{{ j }}_awid(axi_ddr_int[{{ j }}].awid),
+        .axi_ddr_{{ j }}_awlen(axi_ddr_int[{{ j }}].awlen),
+        .axi_ddr_{{ j }}_awlock(axi_ddr_int[{{ j }}].awlock),
+        .axi_ddr_{{ j }}_awprot(axi_ddr_int[{{ j }}].awprot),
+        .axi_ddr_{{ j }}_awqos(axi_ddr_int[{{ j }}].awqos),
+        .axi_ddr_{{ j }}_awready(axi_ddr_int[{{ j }}].awready),
+        .axi_ddr_{{ j }}_awregion(axi_ddr_int[{{ j }}].awregion),
+        .axi_ddr_{{ j }}_awsize(axi_ddr_int[{{ j }}].awsize),
+        .axi_ddr_{{ j }}_awvalid(axi_ddr_int[{{ j }}].awvalid),
+        .axi_ddr_{{ j }}_bid(axi_ddr_int[{{ j }}].bid),
+        .axi_ddr_{{ j }}_bready(axi_ddr_int[{{ j }}].bready),
+        .axi_ddr_{{ j }}_bresp(axi_ddr_int[{{ j }}].bresp),
+        .axi_ddr_{{ j }}_bvalid(axi_ddr_int[{{ j }}].bvalid),
+        .axi_ddr_{{ j }}_rdata(axi_ddr_int[{{ j }}].rdata),
+        .axi_ddr_{{ j }}_rid(axi_ddr_int[{{ j }}].rid),
+        .axi_ddr_{{ j }}_rlast(axi_ddr_int[{{ j }}].rlast),
+        .axi_ddr_{{ j }}_rready(axi_ddr_int[{{ j }}].rready),
+        .axi_ddr_{{ j }}_rresp(axi_ddr_int[{{ j }}].rresp),
+        .axi_ddr_{{ j }}_rvalid(axi_ddr_int[{{ j }}].rvalid),
+        .axi_ddr_{{ j }}_wdata(axi_ddr_int[{{ j }}].wdata),
+        .axi_ddr_{{ j }}_wlast(axi_ddr_int[{{ j }}].wlast),
+        .axi_ddr_{{ j }}_wready(axi_ddr_int[{{ j }}].wready),
+        .axi_ddr_{{ j }}_wstrb(axi_ddr_int[{{ j }}].wstrb),
+        .axi_ddr_{{ j }}_wvalid(axi_ddr_int[{{ j }}].wvalid),
+{% endfor %}
+        .c0_ddr4_act_n(c0_ddr4_act_n),
+        .c0_ddr4_adr(c0_ddr4_adr),
+        .c0_ddr4_ba(c0_ddr4_ba),
+        .c0_ddr4_bg(c0_ddr4_bg),
+        .c0_ddr4_ck_c(c0_ddr4_ck_c),
+        .c0_ddr4_ck_t(c0_ddr4_ck_t),
+        .c0_ddr4_cke(c0_ddr4_cke),
+        .c0_ddr4_cs_n(c0_ddr4_cs_n),
+        .c0_ddr4_dm_n(c0_ddr4_dm_n),
+        .c0_ddr4_dq(c0_ddr4_dq),
+        .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
+        .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
+        .c0_ddr4_odt(c0_ddr4_odt),
+        .c0_ddr4_reset_n(c0_ddr4_reset_n),
+        .c0_sys_clk_0_clk_p(c0_sys_clk_p),
+        .c0_sys_clk_0_clk_n(c0_sys_clk_n),
+
+{% endif %}
         // Interrupts
         .usr_irq_valid(usr_irq_valid),
         .usr_irq_vec(usr_irq_vec),
@@ -792,6 +916,29 @@ module static_top (
     );
 
 {% endfor %}
+{% if cnfg.fdev == 'v80' %}
+    // Arm cores: sliced and decoupled at the shell boundary on their own reset; also decoupled while the shell is in reset
+    always_ff @(posedge xclk) begin
+        if(~arm_resetn) begin
+            decouple_shell <= 1'b1;
+        end
+        else begin
+            decouple_shell <= decouple || ~xresetn;
+        end
+    end
+
+    axil_reg_array #(.N_STAGES(N_REG_STAT_S0)) inst_s0_axi_arm (.aclk(xclk), .aresetn(arm_resetn), .s_axi(axi_arm_int), .m_axi(axi_arm_s0));
+    axil_decoupler_rsp inst_s1_axi_arm (.aclk(xclk), .aresetn(arm_resetn), .decouple(decouple_shell), .s_axi(axi_arm_s0), .m_axi(m_axi_arm));
+
+    logic_reg_array_static #(.N_STAGES(N_REG_STAT_S0), .DATA_BITS(16)) inst_s0_arm_irq (.aclk(xclk), .aresetn(arm_resetn), .s_data(arm_irq_s0), .m_data(arm_irq_int));
+    logic_decoupler_static #(.DATA_BITS(16)) inst_s1_arm_irq (.decouple(decouple_shell), .s_data(s_arm_irq), .m_data(arm_irq_s0));
+
+    // Card memory: decoupled like the Arm path, so that a reconfigured or reset shell leaves no half transaction; then sliced
+    for(genvar i = 0; i < 4; i++) begin
+        axi_drain_decoupler_static inst_s1_axi_ddr (.aclk(xclk), .aresetn(arm_resetn), .decouple(decouple_shell), .s_axi(s_axi_ddr[i]), .m_axi(axi_ddr_int[i]));
+    end
+
+{% endif %}
     // ================-----------------------------------------------------------------
     // PR CTRL
     // ================-----------------------------------------------------------------
