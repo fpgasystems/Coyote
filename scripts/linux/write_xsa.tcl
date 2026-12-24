@@ -31,9 +31,11 @@ source [lindex $argv 0]
 # A throwaway project in the current folder (write_hw_platform needs the hardware handoff of a project on disk)
 create_project xsa xsa_prj -part $part -force
 add_files -norecurse "$hw_dir/hdl/static/cpm4_qdma_shim.v" "$hw_dir/hdl/static/axi_rw_split.v"
+update_compile_order -fileset sources_1
 source "$hw_dir/bd/$cfg(fpga_arch)/cr_pci.tcl" -notrace
 cr_bd_design_static ""
 add_files -norecurse [make_wrapper -files [get_files design_static.bd] -top]
 set_property top design_static_wrapper [current_fileset]
+update_compile_order -fileset sources_1
 generate_target all [get_files design_static.bd]
 write_hw_platform -fixed -force [lindex $argv 1]
