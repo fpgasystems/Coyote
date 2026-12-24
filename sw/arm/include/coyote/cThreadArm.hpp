@@ -94,6 +94,9 @@ public:
     /// Size of the shared card memory of a block in bytes (0 before getSharedMem)
     uint64_t getSharedSize() const;
 
+    /// Number of card-memory blocks with memory shared with the Arm cores (N_MEM_BLOCKS; 0 without ARM_SHARED_SIZE)
+    uint32_t getSharedBlocks() const;
+
 private:
     /// vFPGA ID
     int32_t vfid;

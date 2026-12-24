@@ -179,4 +179,12 @@ uint64_t cThreadArm::getSharedSize() const {
     return shared_size;
 }
 
+uint32_t cThreadArm::getSharedBlocks() const {
+    uint32_t n_blocks = 0;
+    while (findUio("coyote-arm-shared" + std::to_string(n_blocks)) != -1) {
+        n_blocks++;
+    }
+    return n_blocks;
+}
+
 }
