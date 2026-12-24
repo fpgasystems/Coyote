@@ -37,7 +37,7 @@
 
 namespace coyote {
 
-// The UIO device (/dev/uio<N>) whose device-tree node is called name, or -1
+// The UIO device (/dev/uio<N>) whose device-tree node is called name, or -1 (Linux names a node with an address name@address)
 static int findUio(const std::string &name) {
     DIR *dir = opendir("/sys/class/uio");
     if (!dir) {
@@ -54,7 +54,7 @@ static int findUio(const std::string &name) {
 
         std::string dev_name;
         std::ifstream f("/sys/class/uio/" + dev + "/name");
-        if (f >> dev_name && dev_name == name) {
+        if (f >> dev_name && dev_name.substr(0, dev_name.find('@')) == name) {
             uio = std::stoi(dev.substr(3));
         }
     }

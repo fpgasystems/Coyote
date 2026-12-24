@@ -77,7 +77,7 @@ if {$cfg(en_pr) eq 0} {
                 } else {
                     exec python fix_bif.py "$bit_dir/cyt_top$sfx.bif"
                 }
-                exec bootgen -arch versal -image "$bit_dir/cyt_top$sfx.bif" -w -o "$bit_dir/cyt_top$sfx.pdi"
+                exec -ignorestderr bootgen -arch versal -image "$bit_dir/cyt_top$sfx.bif" -w -o "$bit_dir/cyt_top$sfx.pdi"
             }
         } else {
             puts "ERROR: Unsupported FPGA architecture: $cfg(fpga_arch)"
@@ -121,7 +121,7 @@ if {$cfg(en_pr) eq 0} {
                 # Add boot_device property and regenerate bitstream
                 exec rm "$bit_dir/cyt_top$sfx.pdi"
                 exec python fix_bif.py "$bit_dir/cyt_top$sfx.bif"
-                exec bootgen -arch versal -image "$bit_dir/cyt_top$sfx.bif" -w -o "$bit_dir/cyt_top$sfx.pdi"
+                exec -ignorestderr bootgen -arch versal -image "$bit_dir/cyt_top$sfx.bif" -w -o "$bit_dir/cyt_top$sfx.pdi"
             }
         } else {
             puts "ERROR: Unsupported FPGA architecture: $cfg(fpga_arch)"
@@ -201,7 +201,7 @@ if {$cfg(en_pr) eq 0} {
                 # Add boot_device property and regenerate bitstream
                 exec rm "$bit_dir/cyt_top$sfx.pdi"
                 exec python fix_bif.py "$bit_dir/cyt_top$sfx.bif"
-                exec bootgen -arch versal -image "$bit_dir/cyt_top$sfx.bif" -w -o "$bit_dir/cyt_top$sfx.pdi"
+                exec -ignorestderr bootgen -arch versal -image "$bit_dir/cyt_top$sfx.bif" -w -o "$bit_dir/cyt_top$sfx.pdi"
             }
         } else {
             puts "ERROR: Unsupported FPGA architecture: $cfg(fpga_arch)"
