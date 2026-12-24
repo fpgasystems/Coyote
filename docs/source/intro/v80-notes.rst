@@ -263,6 +263,8 @@ Linux uses the lower half of the on-board DDR; the upper half is the card memory
 
 **Shared memory.** With `ARM_SHARED_SIZE` (bytes, a multiple of 2 MiB), the top of the card memory is shared between the host, the vFPGAs and the Arm cores (DDR card memory only). On the host, map a buffer onto it with `userMap(..., ARM_SHARED_BLOCK(t))`, where `t` is the card stream the vFPGA uses; on the Arm cores, `cThreadArm::getSharedMem(0)` returns the same memory. All buffers mapped onto it see the same bytes. Like any Coyote buffer, the host buffer moves between host and card memory, and a copy from the host can overwrite what the Arm cores wrote: offload the buffer to the card before the Arm cores write, and again after every `LOCAL_SYNC` or host-stream access. This memory model will be revisited.
 
+Example 17 (`examples/17_arm_cores`) brings these pieces together: the Arm cores measure the latency of a vFPGA's registers and interrupts, and they share card memory with the host and a second vFPGA, which adds two vectors for them.
+
 Dynamic reconfiguration
 ------------------------------------------
 Like on UltraScale+ platforms, Coyote supports dynamic reconfiguration of both the shell and the vFPGAs on the V80; though with some caveats that should be noted.

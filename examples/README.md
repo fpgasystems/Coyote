@@ -13,7 +13,7 @@ Welcome to Coyote - the open-source FPGA shell! Coyote provides typical OS abstr
 [Per-device example overview](#per-device-example-overview)
 
 ## Examples overview
-Coyote currently includes 13 examples, covering the following concepts:
+Coyote currently includes 15 examples, covering the following concepts:
 - **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 - **Example 2: HLS vector addition:** How to deploy high-level synthesis (HLS) kernels with Coyote and enable multiple data streams at once.
 - **Example 3: Multiple, parallel AES encryption blocks:** How to set control registers on the FPGA from C++ and deploy multiple, parallel and indendent applications (vFPGAs) on hardware.
@@ -27,7 +27,8 @@ Coyote currently includes 13 examples, covering the following concepts:
 - **Example 11: Packet sniffer [ADVANCED]:** Shows a custom-built Coyote service and user application which can capture all incoming traffic in real-time, filter it based on header rules and export it to a .pcap file for analysis with Wireshark.
 - **Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
 - **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
-- **Example 16: Matrix multiplication on the AI Engine:** Shows how a vFPGA offloads computation to the AI Engine array of the VCK5000 over AXI streams, with a graph compiled by Coyote from the app's `aie/` folder.
+- **Example 14: Matrix multiplication on the AI Engine:** Shows how a vFPGA offloads computation to the AI Engine array of the VCK5000 over AXI streams, with a graph compiled by Coyote from the app's `aie/` folder.
+- **Example 15: Arm cores:** Shows how deploy software on the Arm cores of the V80 and VCK5000 and establish a control and data path between the vFPGAs and the Arm cores.
 
 ## Building the examples
 #### Hardware synthesis
@@ -173,4 +174,5 @@ The following table shows the status of each example on Coyote-supported platfor
 | 11 Traffic sniffer       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 12 Spinal HDL       	    |  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
 | 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 16 AI Engine (VCK5000 only) 	|  ❌  	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
+| 14 AI Engine (VCK5000 only) 	|  ❌  	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
+| 15 Arm cores (V80, VCK5000) 	|  ✅  	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
