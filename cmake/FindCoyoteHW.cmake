@@ -700,8 +700,8 @@ macro(validation_checks_hw)
             # The static layer runs on the user clock of the CPM4 QDMA
             set(SCLK_F 250)
 
-            # Four 4 GiB DDR4 controllers (cr_pci.tcl): a 2 GiB block each at 0x8_0000_0000 + c * 2 GiB, card stream t uses block
-            # t % N_MEM_BLOCKS (no striping); the lower half of controller 0 is the Arm memory (DDR_LOW0)
+            # Four 4 GiB DDR4 controllers (cr_pci.tcl): controller 0 is the Arm memory (DDR_LOW0, DDR_LOW1), controllers 1..3 the
+            # card memory, a 4 GiB block each at 0x9_0000_0000 + (c - 1) * 4 GiB; card stream t uses block t % N_MEM_BLOCKS (no striping)
             set(DDR_SIZE 32)
             set(N_DDR_CHAN 4)
 
@@ -711,10 +711,10 @@ macro(validation_checks_hw)
 
             set(MC_SIZE ${DDR_SIZE})
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
-            set(MEM_OFFSET 34359738368) # 0x800000000
+            set(MEM_OFFSET 38654705664) # 0x900000000
             set(MEM_START ${MEM_OFFSET})
-            set(N_MEM_BLOCKS 4)
-            set(MEM_BLOCK_BITS 31)
+            set(N_MEM_BLOCKS 3)
+            set(MEM_BLOCK_BITS 32)
 
             # There is no prebuilt static checkpoint and no shell floorplan
             if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
@@ -726,13 +726,13 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
             endif()
 
-            # Networking through QSFP port 0. The TCP buffers take block 0 (controller 0), the card memory the other three (MEM-13)
+            # Networking through QSFP port 0. The TCP buffers take block 0 (controller 1), the card memory the other two (MEM-13)
             if(EN_NET_1)
                 message(FATAL_ERROR "The VCK5000 only supports networking through QSFP port 0 (EN_NET_1=0).")
             endif()
             if(EN_TCP)
-                MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
-                set(N_MEM_BLOCKS 3)
+                MATH(EXPR MEM_START "${MEM_OFFSET} + 4294967296")
+                set(N_MEM_BLOCKS 2)
             endif()
 
         # Fail on unsupported device
@@ -980,10 +980,18 @@ macro(validation_checks_hw)
             endif()
             string(APPEND ARM_CFG_TCL "\nset cfg(arm_shared_size)        ${ARM_SHARED_SIZE}")
 
+            # Linux memory: the memory of the Arm cores only, V80 DDR_LOW0 (2 GiB at 0x0), VCK5000 controller 0 (DDR_LOW0 and its
+            # upper half in DDR_LOW1, at 0x8_0000_0000); system-user.dtsi deletes the card-memory nodes, build_linux.sh checks system.dtb
+            if(FDEV_NAME STREQUAL "vck5000")
+                set(ARM_LINUX_MEM "0x0 0x0 0x0 0x80000000 0x8 0x0 0x0 0x80000000")
+            else()
+                set(ARM_LINUX_MEM "0x0 0x0 0x0 0x80000000")
+            endif()
+
             # Device-tree fragment for Linux on the Arm cores
             file(WRITE "${CMAKE_BINARY_DIR}/bitstreams/coyote_arm.dtsi"
-                "// Coyote vFPGA nodes for Linux on the Arm cores (generated); boot with uio_pdrv_genirq.of_id=generic-uio\n"
-                "/ {\n${ARM_DTS}};\n")
+                "// Coyote nodes for Linux on the Arm cores (generated): its memory and the vFPGA nodes; boot with uio_pdrv_genirq.of_id=generic-uio\n"
+                "/ {\n\tmemory@0 {\n\t\treg = <${ARM_LINUX_MEM}>;\n\t};\n${ARM_DTS}};\n")
 
             # Appended to the en_arm line of base.tcl (and export.cmake), so that builds without EN_ARM gain only that line
             set(ARM_CFG_TCL "\nset cfg(en_arm_ctrl)            ${EN_ARM_CTRL}${ARM_CFG_TCL}")

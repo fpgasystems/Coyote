@@ -26,8 +26,9 @@
 
 # Versal card memory (DDR): the controllers are in the static layer (cr_pci.tcl), with fixed ports on xclk (axi_ddr_<p>).
 # V80: memory channel i goes to port i % 4 through a SmartConnect per port.
-# VCK5000: two SmartConnects, one per port pair q (port 4q + c to controller c, cr_pci.tcl), route the channels by address,
-# so each channel reaches every controller; card stream t uses pair (t / N_MEM_BLOCKS) % 2, the sync and TCP channels pair 0.
+# VCK5000: two SmartConnects, one per port pair q (port 3q + c - 1 to card controller c = 1..3, cr_pci.tcl), route the channels
+# by address, so each channel reaches every card controller; card stream t uses pair (t / N_MEM_BLOCKS) % 2, the sync and TCP
+# channels pair 0.
 # The SmartConnects also cross aclk -> xclk.
 proc cr_bd_design_ddr { parentCell } {
    upvar #0 cfg cnfg
@@ -162,7 +163,7 @@ proc cr_bd_design_ddr { parentCell } {
 # Create components
 ########################################################################################################
    # Ports to the static layer (shell_top ties off the ones not created here)
-   set n_ports [expr {$cnfg(fdev) eq "v80" ? min($cnfg(n_mem_chan), 4) : ($cnfg(n_mem_chan) - $cnfg(n_net_chan) - 1 > $cnfg(n_mem_blocks) ? 8 : 4)}]
+   set n_ports [expr {$cnfg(fdev) eq "v80" ? min($cnfg(n_mem_chan), 4) : ($cnfg(n_mem_chan) - $cnfg(n_net_chan) - 1 > $cnfg(n_mem_blocks) ? 6 : 3)}]
    set busif {}
    for {set j 0}  {$j < $n_ports} {incr j} {
       set axi_ddr_out [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_out_$j ]
@@ -205,19 +206,19 @@ proc cr_bd_design_ddr { parentCell } {
          set t [expr {$i - $cnfg(n_net_chan) - 1}]
          lappend chans([expr {$t >= 0 ? ($t / $cnfg(n_mem_blocks)) % 2 : 0}]) $i
       }
-      for {set q 0}  {$q < $n_ports / 4} {incr q} {
+      for {set q 0}  {$q < $n_ports / 3} {incr q} {
          set sc [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_ddr_$q ]
-         set_property -dict [list CONFIG.NUM_SI [llength $chans($q)] CONFIG.NUM_MI {4} CONFIG.NUM_CLKS {2}] $sc
+         set_property -dict [list CONFIG.NUM_SI [llength $chans($q)] CONFIG.NUM_MI {3} CONFIG.NUM_CLKS {2}] $sc
          set k 0
          foreach i $chans($q) {
             connect_bd_intf_net [get_bd_intf_ports axi_ddr_in_$i] [get_bd_intf_pins [format "smartconnect_ddr_$q/S%02d_AXI" $k]]
             incr k
-            for {set c 0}  {$c < 4} {incr c} {
-               assign_bd_address -offset [format 0x%x [expr {0x800000000 + $c * 0x80000000}]] -range 2G -target_address_space [get_bd_addr_spaces axi_ddr_in_$i] [get_bd_addr_segs axi_ddr_out_[expr {4 * $q + $c}]/Reg] -force
+            for {set b 0}  {$b < 3} {incr b} {
+               assign_bd_address -offset [format 0x%x [expr {0x900000000 + $b * 0x100000000}]] -range 4G -target_address_space [get_bd_addr_spaces axi_ddr_in_$i] [get_bd_addr_segs axi_ddr_out_[expr {3 * $q + $b}]/Reg] -force
             }
          }
-         for {set c 0}  {$c < 4} {incr c} {
-            connect_bd_intf_net [get_bd_intf_pins [format "smartconnect_ddr_$q/M%02d_AXI" $c]] [get_bd_intf_ports axi_ddr_out_[expr {4 * $q + $c}]]
+         for {set b 0}  {$b < 3} {incr b} {
+            connect_bd_intf_net [get_bd_intf_pins [format "smartconnect_ddr_$q/M%02d_AXI" $b]] [get_bd_intf_ports axi_ddr_out_[expr {3 * $q + $b}]]
          }
          connect_bd_net [get_bd_ports aclk] [get_bd_pins smartconnect_ddr_$q/aclk]
          connect_bd_net [get_bd_ports xclk] [get_bd_pins smartconnect_ddr_$q/aclk1]

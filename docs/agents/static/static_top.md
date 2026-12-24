@@ -55,7 +55,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | PCIe pins | `pcie_clk_clk_{n,p}`, `pcie_x16_{rx,tx}{n,p}[15:0]` | `pcie_clk_clk_{n,p}`, `pcie_{rx,tx}{n,p}[PCIE_GT_BITS-1:0]` (16 for Gen4x16, 8 for Gen5x8) |
 | Extra to shell | `dyn_bscan_*` (BSCAN master to shell debug) | `m_axi_debug_hub` (AXI4 128-bit, to shell's debug hub IP) |
 | Arm cores | - | `m_axi_arm` (AXI4-Lite 64-bit), `s_arm_irq[15:0]`; see [Arm interface](#arm-interface-versal) |
-| Card memory and DDR | - | `s_axi_ddr[4]` (V80) or `s_axi_ddr[8]` (VCK5000) (AXI4 512-bit, from the shell) and the DDR4 pins; see [V80](#card-memory-and-ddr-v80), [VCK5000](#card-memory-and-ddr-vck5000) |
+| Card memory and DDR | - | `s_axi_ddr[4]` (V80) or `s_axi_ddr[6]` (VCK5000) (AXI4 512-bit, from the shell) and the DDR4 pins; see [V80](#card-memory-and-ddr-v80), [VCK5000](#card-memory-and-ddr-vck5000) |
 | Common | `s_usr_irq[14:0]`, `m_axi_main`, `m_axis_dyn_out[N_SCHAN]`, `s_axis_dyn_in[N_SCHAN]`, `s_dma_rd_req[N_SCHAN]`, `s_dma_wr_req[N_SCHAN]`, `s_wback` | same |
 
 Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/WB channel:
@@ -98,7 +98,7 @@ Static side of the control windows and interrupts between the Arm cores and the 
 - Reset: the Arm path runs on `arm_resetn` (`proc_sys_reset_arm`), not on the shell or PCIe reset.
 - VCK5000: `xclk` is the CPM4 user clock, so a PCIe link reset stalls Arm accesses to the vFPGAs (ARM-02 in [known_issues.md](../known_issues.md)).
 - Interrupts: `s_arm_irq[15:0]` -> `logic_decoupler_static` -> `logic_reg_array_static` -> `pl_ps_irq<k>` (`LEVEL_HIGH`).
-- Memory: the APU (`FPD_CCI_NOC_0..3`) sees `DDR_LOW0` (2 GiB at `0x0`) and the DDR card memory at its card address (V80 `DDR_CH1`; VCK5000 the four blocks from `0x8_0000_0000`). HBM is not reachable: its controllers are in the shell, and the locked static layer cannot get a NoC path into it.
+- Memory: the APU (`FPD_CCI_NOC_0..3`) sees `DDR_LOW0` (2 GiB at `0x0`) and the DDR card memory at its card address (V80 `DDR_CH1`; VCK5000 the three blocks from `0x9_0000_0000`); the VCK5000 adds `DDR_LOW1` (2 GiB at `0x8_0000_0000`, the upper half of controller 0). HBM is not reachable: its controllers are in the shell, and the locked static layer cannot get a NoC path into it.
 - XSA and boot: `make linux` writes the XSA of the static layer from its block design ([write_xsa.tcl](../../../scripts/linux/write_xsa.tcl)); `make linux_pdi` adds the Linux images in `<build>/linux/` to `cyt_top.pdi` ([build_top.md](../build/build_top.md)).
 
 ### Card memory and DDR (V80)
@@ -110,8 +110,8 @@ The on-board DDR4 controller is in the static layer on every V80 build: the Arm 
 
 ### Card memory and DDR (VCK5000)
 
-The four DDR4 controllers are in the static layer on every VCK5000 build, so that the Arm cores reach them. As on the V80, the shell connects through fixed ports (`s_axi_ddr[8]` on `xclk`, drain decoupler and `NR_ST_S0` slices), so that a prebuilt static layer can serve every shell. Layout: [../services/memory.md](../services/memory.md) section 5.5.
-- `cr_pci.tcl` (block `DDR`, VCK5000 branch): `inst_ddrmc_noc` (a NoC per controller; per port `axi_rw_split.v` and a read and a write NMU in the controller's column), `axi_noc_arm` (APU, NMU remaps to the card addresses) and the PMC's INI link to controller 0, which is split into `DDR_LOW0` (Arm) and `DDR_LOW1` (card block 0). Pins in [static/impl](../../../hw/constraints/vck5000/static/impl/).
+The four DDR4 controllers are in the static layer on every VCK5000 build, so that the Arm cores reach them. As on the V80, the shell connects through fixed ports (`s_axi_ddr[6]` on `xclk`, drain decoupler and `NR_ST_S0` slices), so that a prebuilt static layer can serve every shell. Layout: [../services/memory.md](../services/memory.md) section 5.5.
+- `cr_pci.tcl` (block `DDR`, VCK5000 branch): `inst_ddrmc_noc` (a NoC per controller; per port `axi_rw_split.v` and a read and a write NMU in the controller's column), `axi_noc_arm` (APU, NMU remaps to the card addresses) and the PMC's INI link to controller 0. Controller 0 is the Arm memory (`DDR_LOW0` and `DDR_LOW1`) and has no shell port; controllers 1..3 have two ports each. Pins in [static/impl](../../../hw/constraints/vck5000/static/impl/).
 
 ## 3. UltraScale+ vs Versal
 
