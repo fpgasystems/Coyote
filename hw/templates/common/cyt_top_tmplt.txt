@@ -385,7 +385,7 @@ module cyt_top (
     wire [15:0] arm_irq;
 
     // Card memory (DDR controllers in the static layer), fixed ports
-    AXI4 axi_ddr_sh2st [{{ 4 if cnfg.fdev == 'v80' else 8 }}] ();
+    AXI4 axi_ddr_sh2st [{{ 4 if cnfg.fdev == 'v80' else 6 }}] ();
 {% endif %}
 {% if cnfg.pcie_bifurcated %}
 
@@ -665,7 +665,7 @@ module cyt_top (
         .m_arm_irq(arm_irq),
 
         // Card memory
-    {% for j in range(0, 4 if cnfg.fdev == 'v80' else 8) %}
+    {% for j in range(0, 4 if cnfg.fdev == 'v80' else 6) %}
         .m_axi_ddr_{{ j }}_araddr(axi_ddr_sh2st[{{ j }}].araddr),
         .m_axi_ddr_{{ j }}_arburst(axi_ddr_sh2st[{{ j }}].arburst),
         .m_axi_ddr_{{ j }}_arcache(axi_ddr_sh2st[{{ j }}].arcache),

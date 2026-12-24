@@ -96,10 +96,11 @@ petalinux-config --silentconfig
 
 petalinux-build
 touch .coyote_built
-# Linux must see DDR_LOW0 only: one memory node, 2 GiB at 0x0
+# Linux must see the memory of the Arm cores only: one memory node, memory@0 of coyote_arm.dtsi (V80 2 GiB at 0x0; VCK5000 also
+# 2 GiB at 0x8_0000_0000)
 MEM=$(fdtget -l images/linux/system.dtb / | grep '^memory' | tr '\n' ' ')
-if [ "$MEM" != "memory@0 " ] || [ "$(fdtget -t x images/linux/system.dtb /memory@0 reg)" != "0 0 0 80000000" ]; then
-    echo "ERROR: system.dtb must have one memory node, 2 GiB at 0x0 (found: $MEM); delete the others in scripts/linux/system-user.dtsi"
+if [ "$MEM" != "memory@0 " ] || [ "$(fdtget -t x images/linux/system.dtb /memory@0 reg)" != "$(echo @ARM_LINUX_MEM@ | sed 's/0x//g')" ]; then
+    echo "ERROR: system.dtb must have one memory node, memory@0 = <@ARM_LINUX_MEM@> (found: $MEM); delete the others in scripts/linux/system-user.dtsi"
     exit 1
 fi
 cp images/linux/bl31.elf images/linux/u-boot.elf images/linux/system.dtb images/linux/image.ub "$B/linux/"

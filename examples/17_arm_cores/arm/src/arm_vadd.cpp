@@ -37,7 +37,7 @@
 #define IRQ_ACK_REG 2
 
 int main() {
-    // vFPGA 1's shared memory is in its card-memory block: block 1 on the VCK5000 (one block per DDR controller),
+    // vFPGA 1's shared memory is in its card-memory block: block 1 on the VCK5000 (one block per card-memory controller),
     // the only block (0) on the V80
     coyote::cThreadArm arm_thread(1);
     uint32_t block = arm_thread.getSharedBlocks() > 1 ? 1 : 0;

@@ -31,9 +31,9 @@ import lynxTypes::*;
 `include "axi_macros.svh"
 `include "lynx_macros.svh"
 
-{# Versal: fixed card-memory ports to the static layer (V80 4, VCK5000 8); the shell DDR BD drives the first n_ddr_used #}
-{% set n_ddr_port = 4 if cnfg.fdev == 'v80' else 8 %}
-{% set n_ddr_used = 0 if not cnfg.en_dcard else ([cnfg.n_mem_chan, 4]|min if cnfg.fdev == 'v80' else (8 if cnfg.n_mem_chan - cnfg.n_net_chan - 1 > cnfg.n_mem_blocks else 4)) %}
+{# Versal: fixed card-memory ports to the static layer (V80 4, VCK5000 6); the shell DDR BD drives the first n_ddr_used #}
+{% set n_ddr_port = 4 if cnfg.fdev == 'v80' else 6 %}
+{% set n_ddr_used = 0 if not cnfg.en_dcard else ([cnfg.n_mem_chan, 4]|min if cnfg.fdev == 'v80' else (6 if cnfg.n_mem_chan - cnfg.n_net_chan - 1 > cnfg.n_mem_blocks else 3)) %}
 module shell_top (
     // Shell clocks
     (* io_buffer_type = "none" *) input  logic                              xresetn,

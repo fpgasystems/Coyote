@@ -1133,9 +1133,9 @@ proc cr_bd_design_static { parentCell } {
 ########################################################################################################
 # DDR: memory of the Arm cores and card memory of the shell
 ########################################################################################################
-  # Card memory of the shell: fixed ports on xclk (V80 4, VCK5000 8), so that every shell links into the same static layer,
+  # Card memory of the shell: fixed ports on xclk (V80 4, VCK5000 6), so that every shell links into the same static layer,
   # each with NR_ST_S0 register slices at the shell boundary; ddr_in($p) is the last slice
-  set n_ddr_port [expr {$cnfg(fdev) eq "v80" ? 4 : 8}]
+  set n_ddr_port [expr {$cnfg(fdev) eq "v80" ? 4 : 6}]
   set ddr_busif {}
   for {set p 0} {$p < $n_ddr_port} {incr p} {
     set ddr_in($p) [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_$p ]
@@ -1248,21 +1248,22 @@ proc cr_bd_design_static { parentCell } {
     # VCK5000: the four DDR4 controllers, in the static layer so that the Arm cores reach them
     update_compile_order -fileset sources_1
 
-    # One NoC and address region per controller (4 GiB); DDR_LOW0 (lower half of controller 0) is the Arm memory.
-    # Card window of controller c: 2 GiB at 0x8_0000_0000 + c * 2 GiB (controller 0: DDR_LOW1). Port p goes to controller p % 4
-    # through axi_rw_split.v, which moves the window to the controller's region (other addresses go to 0, an error), and a read
-    # and a write NMU in the controller's column: rows 0 and 1 (MC ports 0 and 1) for ports 0..3, rows 2 and 3 (MC ports 2 and 3)
-    # for ports 4..7. QoS: 10 GB/s per NMU, reads in the route group Sel1 and writes in Sel2; ports 0..3 are exclusive (excl_group)
+    # One NoC and address region per controller (4 GiB). Controller 0 is the Arm memory: DDR_LOW0 (2 GiB at 0x0) and DDR_LOW1
+    # (its upper half, at 0x8_0000_0000). Controllers 1..3 are the card memory: block c - 1 at 0x9_0000_0000 + (c - 1) * 4 GiB.
+    # Port p goes to controller 1 + p % 3 through axi_rw_split.v, which moves the block to the controller's region (other addresses
+    # go to 0, an error), and a read and a write NMU in the controller's column: rows 0 and 1 (MC ports 0 and 1) for ports 0..2,
+    # rows 2 and 3 (MC ports 2 and 3) for ports 3..5. QoS: 10 GB/s per NMU, reads in the route group Sel1 and writes in Sel2;
+    # ports 0..2 are exclusive (excl_group)
     set n_mc $cnfg(n_ddr_chan)
     set regions {DDR_LOW0 DDR_CH1 DDR_CH2 DDR_CH3}
-    set noc_addr {0x800000000 0x50000000000 0x60000000000 0x70000000000}
+    set noc_addr {0x0 0x50000000000 0x60000000000 0x70000000000}
 
     current_bd_instance [create_bd_cell -type hier inst_ddrmc_noc]
     create_bd_pin -dir I -type clk aclk0
     create_bd_pin -dir I -type rst aresetn
 
     # One NoC per controller, with INI links from the Arm cores (MC port 3) and, on controller 0, the PMC (boot images).
-    # MC ports 0 and 1 are reserved by excl_group G1 (ports 0..3): the NoC compiler fails with the Arm cores there
+    # MC ports 0 and 1 are reserved by excl_group G1 (ports 0..2): the NoC compiler fails with the Arm cores there
     for {set c 0} {$c < $n_mc} {incr c} {
       set noc [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc noc_$c]
       set_property -dict [list \
@@ -1278,13 +1279,13 @@ proc cr_bd_design_static { parentCell } {
         CONFIG.MC_ROWADDRESSWIDTH {16} \
         CONFIG.MC_STACKHEIGHT {1} \
         CONFIG.MC_SYSTEM_CLOCK {Differential} \
-        CONFIG.NUM_CLKS {1} \
+        CONFIG.NUM_CLKS [expr {$c > 0}] \
         CONFIG.NUM_MC {1} \
         CONFIG.NUM_MCP {4} \
         CONFIG.NUM_MI {0} \
         CONFIG.NUM_NMI {0} \
         CONFIG.NUM_NSI [expr {1 + ($c == 0)}] \
-        CONFIG.NUM_SI {4} \
+        CONFIG.NUM_SI [expr {4 * ($c > 0)}] \
       ] $noc
       set_property CONFIG.CONNECTIONS {MC_3 {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_$c/S00_INI]
       create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 apu_ini_$c
@@ -1294,9 +1295,10 @@ proc cr_bd_design_static { parentCell } {
         set_property CONFIG.CONNECTIONS {MC_2 {read_bw {100} write_bw {100} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_0/S01_INI]
         create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 pmc_ini
         connect_bd_intf_net [get_bd_intf_pins pmc_ini] [get_bd_intf_pins noc_0/S01_INI]
+      } else {
+        set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins noc_$c/aclk0]
+        connect_bd_net [get_bd_pins aclk0] [get_bd_pins noc_$c/aclk0]
       }
-      set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins noc_$c/aclk0]
-      connect_bd_net [get_bd_pins aclk0] [get_bd_pins noc_$c/aclk0]
 
       create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 CH0_DDR4_$c
       create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 sys_clk$c
@@ -1307,14 +1309,14 @@ proc cr_bd_design_static { parentCell } {
 
     # Each port: axi_rw_split.v and a SmartConnect for each direction
     for {set p 0} {$p < $n_ddr_port} {incr p} {
-      set c [expr {$p % $n_mc}]
-      set row [expr {2 * ($p / $n_mc)}]
+      set c [expr {1 + $p % ($n_mc - 1)}]
+      set row [expr {2 * ($p / ($n_mc - 1))}]
       create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 [format "S%02d_AXI" $p]
       create_bd_cell -type module -reference axi_rw_split split_$p
       set_property -dict [list \
-        CONFIG.BLOCK_BITS {31} \
-        CONFIG.BLOCK [expr {(0x800000000 >> 31) + $c}] \
-        CONFIG.NOC_BLOCK [expr {[lindex $noc_addr $c] >> 31}] \
+        CONFIG.BLOCK_BITS {32} \
+        CONFIG.BLOCK [expr {(0x900000000 >> 32) + $c - 1}] \
+        CONFIG.NOC_BLOCK [expr {[lindex $noc_addr $c] >> 32}] \
       ] [get_bd_cells split_$p]
       connect_bd_intf_net [get_bd_intf_pins [format "S%02d_AXI" $p]] [get_bd_intf_pins split_$p/s_axi]
       connect_bd_net [get_bd_pins aclk0] [get_bd_pins split_$p/aclk]
@@ -1362,7 +1364,7 @@ proc cr_bd_design_static { parentCell } {
       connect_bd_intf_net [get_bd_intf_ports c${c}_sys_clk_0] [get_bd_intf_pins inst_ddrmc_noc/sys_clk$c]
     }
 
-    # APU (FPD_CCI_NOC_0..3): an INI link to each controller; NMU remaps put block c at its card address, as for the host
+    # APU (FPD_CCI_NOC_0..3): an INI link to each controller; NMU remaps put each card block at its card address, as for the host
     set axi_noc_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc axi_noc_arm ]
     set_property -dict [list CONFIG.NUM_CLKS {4} CONFIG.NUM_MI {0} CONFIG.NUM_NMI $n_mc CONFIG.NUM_SI {4}] $axi_noc_arm
     set apu_conn {}
@@ -1372,7 +1374,7 @@ proc cr_bd_design_static { parentCell } {
       connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/$ini] [get_bd_intf_pins inst_ddrmc_noc/apu_ini_$c]
       lappend apu_conn $ini {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}
       if {$c > 0} {
-        lappend apu_remaps $ini [list [list [format 0x%x [expr {0x800000000 + $c * 0x80000000}]] [lindex $noc_addr $c] 0x80000000]]
+        lappend apu_remaps $ini [list [list [format 0x%x [expr {0x900000000 + ($c - 1) * 0x100000000}]] [lindex $noc_addr $c] 0x100000000]]
       }
     }
     for {set i 0} {$i < 4} {incr i} {
@@ -1389,9 +1391,8 @@ proc cr_bd_design_static { parentCell } {
     set_property CONFIG.CONNECTIONS "[get_property CONFIG.CONNECTIONS $pmc] M00_INI {read_bw {100} write_bw {100}}" $pmc
     connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M00_INI] [get_bd_intf_pins inst_ddrmc_noc/pmc_ini]
 
-    # The ports see only the card memory (axi_rw_split.v sends other addresses to 0, which must not reach DDR_LOW0)
+    # Each port sees only its controller (axi_rw_split.v sends other addresses to 0, which is not mapped)
     assign_bd_address [get_bd_addr_segs {inst_ddrmc_noc/noc_*/S*_AXI/* inst_ddrmc_noc/noc_*/S*_INI/* inst_ddrmc_noc/split_*/s_axi/*}]
-    exclude_bd_addr_seg [get_bd_addr_segs inst_ddrmc_noc/split_*/m_axi_*/SEG_*DDR_LOW0]
   }
 
 ########################################################################################################
