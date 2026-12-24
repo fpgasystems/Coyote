@@ -216,6 +216,14 @@ set(COMPRESSED_BITSTREAM 1 CACHE STRING "Write compressed bitstreams/PDIs")
 set(UNCOMPRESSED_BITSTREAM 0 CACHE STRING "Write uncompressed bitstreams/PDIs (suffix _uncompressed)")
 
 ##
+## ARM CORES (Versal PS)
+##
+# Control windows and interrupts between the Arm cores and the vFPGAs (V80). Plain variables, set after N_REGIONS:
+# ARM_CTRL_VFPGA_<i>_OFFSET/_SIZE: window of vFPGA i in bytes, offset from 0xA8000000 (size 0 or unset: none);
+# ARM_IRQ_<k>_VFPGA: vFPGA driving interrupt line k = 0..15 (-1 or unset: unused)
+set(EN_ARM 0 CACHE STRING "Enable the Arm cores interface: vFPGA control windows and interrupts")
+
+##
 ## CLOCKS
 ##
 # Default system clock
@@ -842,6 +850,90 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "Versal devices do not support nested reconfiguration yet; to enable application-level reconfiguration (EN_PR=1), disable shell reconfiguration (EN_SHELL_PBLOCK=0)")
         endif()
 
+        ##
+        ## Arm cores
+        ##
+        set(ARM_CFG_TCL "")
+        set(ARM_CFG_CMAKE "")
+        if(EN_ARM)
+            if(NOT FDEV_NAME STREQUAL "v80")
+                message(FATAL_ERROR "EN_ARM=1 is only supported on the V80.")
+            endif()
+            if(PCIE_BIFURCATED)
+                message(FATAL_ERROR "EN_ARM=1 is not supported with PCIE_BIFURCATED=1.")
+            endif()
+            if(EN_TCP AND CARD_MEM STREQUAL "ddr")
+                message(FATAL_ERROR "EN_ARM=1 is not supported with EN_TCP=1 and DDR card memory (CARD_MEM=ddr).")
+            endif()
+            if(N_REGIONS LESS 1)
+                message(FATAL_ERROR "EN_ARM=1 needs at least one vFPGA (N_REGIONS >= 1).")
+            endif()
+
+            # Control windows: power-of-two size >= 4 KiB, aligned, inside the 128 MiB aperture, no overlap
+            set(EN_ARM_CTRL 0)
+            math(EXPR ARM_MAX_REGION "${N_REGIONS} - 1")
+            foreach(i RANGE ${ARM_MAX_REGION})
+                if(NOT DEFINED ARM_CTRL_VFPGA_${i}_OFFSET)
+                    set(ARM_CTRL_VFPGA_${i}_OFFSET 0)
+                endif()
+                if(NOT DEFINED ARM_CTRL_VFPGA_${i}_SIZE)
+                    set(ARM_CTRL_VFPGA_${i}_SIZE 0)
+                endif()
+                math(EXPR ARM_OFFSET_${i} "${ARM_CTRL_VFPGA_${i}_OFFSET}")
+                math(EXPR ARM_SIZE_${i} "${ARM_CTRL_VFPGA_${i}_SIZE}")
+                math(EXPR ARM_END_${i} "${ARM_OFFSET_${i}} + ${ARM_SIZE_${i}}")
+
+                if(ARM_SIZE_${i} GREATER 0)
+                    set(EN_ARM_CTRL 1)
+                    math(EXPR ARM_POW2_ERR "${ARM_SIZE_${i}} & (${ARM_SIZE_${i}} - 1)")
+                    math(EXPR ARM_ALIGN_ERR "${ARM_OFFSET_${i}} % ${ARM_SIZE_${i}}")
+                    if(ARM_SIZE_${i} LESS 4096 OR ARM_POW2_ERR OR ARM_ALIGN_ERR OR ARM_OFFSET_${i} LESS 0 OR ARM_END_${i} GREATER 134217728)
+                        message(FATAL_ERROR "Arm control window of vFPGA ${i}: the size must be a power of two of at least 4 KiB, the offset a multiple of the size and the window inside the 128 MiB aperture (offset + size <= 0x8000000).")
+                    endif()
+
+                    if(i GREATER 0)
+                        math(EXPR ARM_PREV_REGION "${i} - 1")
+                        foreach(j RANGE ${ARM_PREV_REGION})
+                            if(ARM_SIZE_${j} GREATER 0 AND ARM_OFFSET_${i} LESS ARM_END_${j} AND ARM_OFFSET_${j} LESS ARM_END_${i})
+                                message(FATAL_ERROR "Arm control windows of vFPGA ${j} and vFPGA ${i} overlap.")
+                            endif()
+                        endforeach()
+                    endif()
+                elseif(NOT ARM_OFFSET_${i} EQUAL 0)
+                    message(FATAL_ERROR "ARM_CTRL_VFPGA_${i}_OFFSET is set, but ARM_CTRL_VFPGA_${i}_SIZE is not.")
+                endif()
+
+                string(APPEND ARM_CFG_TCL "\nset cfg(arm_ctrl_${i}_offset)      ${ARM_OFFSET_${i}}")
+                string(APPEND ARM_CFG_TCL "\nset cfg(arm_ctrl_${i}_size)        ${ARM_SIZE_${i}}")
+            endforeach()
+
+            # Interrupt lines: pl_ps_irq<k> is GIC SPI 84 + k, level-high
+            set(EN_ARM_IRQ 0)
+            foreach(k RANGE 15)
+                if(NOT DEFINED ARM_IRQ_${k}_VFPGA)
+                    set(ARM_IRQ_${k}_VFPGA -1)
+                endif()
+                math(EXPR ARM_IRQ_${k}_VFPGA "${ARM_IRQ_${k}_VFPGA}")
+
+                if(ARM_IRQ_${k}_VFPGA LESS -1 OR NOT ARM_IRQ_${k}_VFPGA LESS N_REGIONS)
+                    message(FATAL_ERROR "ARM_IRQ_${k}_VFPGA=${ARM_IRQ_${k}_VFPGA} must be -1 (unused) or a vFPGA id below N_REGIONS=${N_REGIONS}.")
+                endif()
+                if(ARM_IRQ_${k}_VFPGA GREATER -1)
+                    set(EN_ARM_IRQ 1)
+                endif()
+
+                string(APPEND ARM_CFG_TCL "\nset cfg(arm_irq_${k}_vfpga)        ${ARM_IRQ_${k}_VFPGA}")
+            endforeach()
+
+            if(NOT EN_ARM_CTRL AND NOT EN_ARM_IRQ)
+                message(FATAL_ERROR "EN_ARM=1 needs at least one control window (ARM_CTRL_VFPGA_<i>_SIZE) or interrupt line (ARM_IRQ_<k>_VFPGA).")
+            endif()
+
+            # Appended to the en_arm line of base.tcl (and export.cmake), so that builds without EN_ARM gain only that line
+            set(ARM_CFG_TCL "\nset cfg(en_arm_ctrl)            ${EN_ARM_CTRL}${ARM_CFG_TCL}")
+            set(ARM_CFG_CMAKE "\nset(ARM_CFG_TCL \"${ARM_CFG_TCL}\")")
+        endif()
+
         # Period
         period_calc("1000.0 / ${ACLK_F}" ACLK_P)
         period_calc("1000.0 / ${NCLK_F}" NCLK_P)
@@ -1180,10 +1272,21 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "PR not enabled in the shell.")
         endif()
 
+        # An EN_ARM shell exports its Arm keys (ARM_CFG_TCL); without them the templates cannot be rendered
+        if(EN_ARM AND NOT DEFINED ARM_CFG_TCL)
+            message(FATAL_ERROR "EN_ARM=1, but the shell at SHELL_PATH was not built with EN_ARM=1 (no ARM_CFG_TCL in its export.cmake).")
+        endif()
     endif()
 
     if(NOT COMPRESSED_BITSTREAM AND NOT UNCOMPRESSED_BITSTREAM)
         message(FATAL_ERROR "At least one of COMPRESSED_BITSTREAM and UNCOMPRESSED_BITSTREAM must be enabled.")
+    endif()
+
+    # base.tcl and the block designs compare with 1, so convert any CMake boolean (ON, TRUE, ...) to 1 or 0
+    if(EN_ARM)
+        set(EN_ARM 1)
+    else()
+        set(EN_ARM 0)
     endif()
 
     # bitgen.tcl compares with 1, so convert any CMake boolean (ON, TRUE, ...) to 1 or 0
@@ -1604,14 +1707,22 @@ macro(gen_targets)
 
     # Sim
     # -----------------------------------
-    add_custom_target(sim
-        ${HLS_SYNTH_CMD}
-        ${SPINAL_HDL_GEN_CMD}
-        ${SIM_PRJCT_CMD}
-    )
-    # Compile DPI-C library for test bench
-    add_subdirectory(${CYT_DIR}/sim/hw/dpi ${CMAKE_BINARY_DIR}/dpi)
-    add_dependencies(sim sim_dpi_c)
+    if(EN_ARM)
+        # The simulation environment has no model of the Arm cores
+        add_custom_target(sim
+            COMMAND ${CMAKE_COMMAND} -E echo "EN_ARM=1 is not supported in simulation."
+            COMMAND ${CMAKE_COMMAND} -E false
+        )
+    else()
+        add_custom_target(sim
+            ${HLS_SYNTH_CMD}
+            ${SPINAL_HDL_GEN_CMD}
+            ${SIM_PRJCT_CMD}
+        )
+        # Compile DPI-C library for test bench
+        add_subdirectory(${CYT_DIR}/sim/hw/dpi ${CMAKE_BINARY_DIR}/dpi)
+        add_dependencies(sim sim_dpi_c)
+    endif()
 
     # Project
     # -----------------------------------

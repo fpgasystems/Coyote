@@ -124,6 +124,12 @@ module design_dynamic_top #(
     // IRQ
     output logic[N_REGIONS-1:0]                 m_usr_irq,
 
+{% if cnfg.en_arm %}
+    // Arm cores: control windows and interrupts
+    AXI4L.s                                     s_axi_arm_ctrl [N_REGIONS],
+    output logic[15:0]                          m_arm_irq,
+
+{% endif %}
 {% if cnfg.fpga_arch == 'ultrascale_plus' %}
     // Debug
     input  logic [N_REGIONS-1:0]                S_BSCAN_drck,
@@ -1191,6 +1197,56 @@ module design_dynamic_top #(
     meta_decoupler (.decouple(decouple_uclk), .s_meta(bpss_wr_sq_ul), .m_meta(bpss_wr_sq_s1));
     meta_decoupler (.decouple(decouple_uclk), .s_meta(bpss_rd_cq_s1), .m_meta(bpss_rd_cq_ul));
     meta_decoupler (.decouple(decouple_uclk), .s_meta(bpss_wr_cq_s1), .m_meta(bpss_wr_cq_ul));
+{% if cnfg.en_arm %}
+
+    // ================-----------------------------------------------------------------
+    // ARM CORES
+    // ================-----------------------------------------------------------------
+    // Control windows: same stages as the user CSRs (slice, clock crossing, slice, decoupler)
+    AXI4L axi_arm_ctrl_s0 [N_REGIONS] ();
+    AXI4L axi_arm_ctrl_s1 [N_REGIONS] ();
+    AXI4L axi_arm_ctrl_s2 [N_REGIONS] ();
+    AXI4L axi_arm_ctrl_ul [N_REGIONS] ();
+
+{% for i in range(0, cnfg.n_reg) %}
+{% if cnfg['arm_ctrl_' ~ i ~ '_size']|int > 0 %}
+    axil_reg_array #(.N_STAGES(N_REG_DYN_HOST_S0)) (.aclk(aclk), .aresetn(aresetn), .s_axi(s_axi_arm_ctrl[{{ i }}]), .m_axi(axi_arm_ctrl_s0[{{ i }}]));
+{% if cnfg.en_uclk %}
+    axil_ccross (.s_aclk(aclk), .s_aresetn(aresetn), .m_aclk(uclk), .m_aresetn(uresetn), .s_axi(axi_arm_ctrl_s0[{{ i }}]), .m_axi(axi_arm_ctrl_s1[{{ i }}]));
+    axil_reg_array #(.N_STAGES(N_REG_DYN_HOST_S0)) (.aclk(uclk), .aresetn(uresetn), .s_axi(axi_arm_ctrl_s1[{{ i }}]), .m_axi(axi_arm_ctrl_s2[{{ i }}]));
+{% else %}
+    `AXIL_ASSIGN(axi_arm_ctrl_s0[{{ i }}], axi_arm_ctrl_s1[{{ i }}])
+    axil_reg_array #(.N_STAGES(N_REG_DYN_HOST_S0)) (.aclk(aclk), .aresetn(aresetn), .s_axi(axi_arm_ctrl_s1[{{ i }}]), .m_axi(axi_arm_ctrl_s2[{{ i }}]));
+{% endif %}
+{% else %}
+    // vFPGA {{ i }} has no Arm control window
+    always_comb s_axi_arm_ctrl[{{ i }}].tie_off_s();
+{% endif %}
+{% endfor %}
+
+    axil_decoupler (.decouple(decouple_uclk), .s_axi(axi_arm_ctrl_s2), .m_axi(axi_arm_ctrl_ul));
+
+    // Interrupts: level-sensitive; low while the vFPGA is decoupled
+    logic [15:0] arm_irq_ul;
+    logic [15:0] arm_irq_s0;
+    logic [15:0] arm_irq_s1;
+
+{% for k in range(0, 16) %}
+{% if cnfg['arm_irq_' ~ k ~ '_vfpga']|int >= 0 %}
+    assign arm_irq_s0[{{ k }}] = decouple_uclk[{{ cnfg['arm_irq_' ~ k ~ '_vfpga']|int }}] ? 1'b0 : arm_irq_ul[{{ k }}];
+{% else %}
+    assign arm_irq_ul[{{ k }}] = 1'b0;
+    assign arm_irq_s0[{{ k }}] = 1'b0;
+{% endif %}
+{% endfor %}
+
+{% if cnfg.en_uclk %}
+    logic_ccross #(.DATA_BITS(16)) (.s_aclk(uclk), .s_aresetn(uresetn), .m_aclk(aclk), .m_aresetn(aresetn), .s_data(arm_irq_s0), .m_data(arm_irq_s1));
+{% else %}
+    assign arm_irq_s1 = arm_irq_s0;
+{% endif %}
+    logic_reg_array #(.N_STAGES(N_REG_DYN_HOST_S1), .DATA_BITS(16)) (.aclk(aclk), .aresetn(aresetn), .s_data(arm_irq_s1), .m_data(m_arm_irq));
+{% endif %}
 
     // ================-----------------------------------------------------------------
 	// MMU and CONFIG 
@@ -1461,6 +1517,36 @@ module design_dynamic_top #(
         .filter_config_valid(m_filter_config.valid),
 {% endif %}
 
+{% if cnfg.en_arm %}
+{% if cnfg['arm_ctrl_' ~ i ~ '_size']|int > 0 %}
+        // ARM CONTROL WINDOW
+        .axi_arm_ctrl_araddr             (axi_arm_ctrl_ul[{{ i }}].araddr),
+        .axi_arm_ctrl_arprot             (axi_arm_ctrl_ul[{{ i }}].arprot),
+        .axi_arm_ctrl_arready            (axi_arm_ctrl_ul[{{ i }}].arready),
+        .axi_arm_ctrl_arvalid            (axi_arm_ctrl_ul[{{ i }}].arvalid),
+        .axi_arm_ctrl_awaddr             (axi_arm_ctrl_ul[{{ i }}].awaddr),
+        .axi_arm_ctrl_awprot             (axi_arm_ctrl_ul[{{ i }}].awprot),
+        .axi_arm_ctrl_awready            (axi_arm_ctrl_ul[{{ i }}].awready),
+        .axi_arm_ctrl_awvalid            (axi_arm_ctrl_ul[{{ i }}].awvalid),
+        .axi_arm_ctrl_bready             (axi_arm_ctrl_ul[{{ i }}].bready),
+        .axi_arm_ctrl_bresp              (axi_arm_ctrl_ul[{{ i }}].bresp),
+        .axi_arm_ctrl_bvalid             (axi_arm_ctrl_ul[{{ i }}].bvalid),
+        .axi_arm_ctrl_rdata              (axi_arm_ctrl_ul[{{ i }}].rdata),
+        .axi_arm_ctrl_rready             (axi_arm_ctrl_ul[{{ i }}].rready),
+        .axi_arm_ctrl_rresp              (axi_arm_ctrl_ul[{{ i }}].rresp),
+        .axi_arm_ctrl_rvalid             (axi_arm_ctrl_ul[{{ i }}].rvalid),
+        .axi_arm_ctrl_wdata              (axi_arm_ctrl_ul[{{ i }}].wdata),
+        .axi_arm_ctrl_wready             (axi_arm_ctrl_ul[{{ i }}].wready),
+        .axi_arm_ctrl_wstrb              (axi_arm_ctrl_ul[{{ i }}].wstrb),
+        .axi_arm_ctrl_wvalid             (axi_arm_ctrl_ul[{{ i }}].wvalid),
+{% endif %}
+{% for k in range(0, 16) %}
+{% if cnfg['arm_irq_' ~ k ~ '_vfpga']|int == i %}
+        .arm_irq_{{ k }}                       (arm_irq_ul[{{ k }}]),
+{% endif %}
+{% endfor %}
+
+{% endif %}
 {% if cnfg.fpga_arch == 'ultrascale_plus' %}
         .S_BSCAN_drck(S_BSCAN_drck[{{ i }}]),
         .S_BSCAN_shift(S_BSCAN_shift[{{ i }}]),

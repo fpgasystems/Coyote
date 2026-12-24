@@ -235,6 +235,36 @@ module design_user_wrapper_{{ c_reg }} (
     (* io_buffer_type = "none" *) input  logic                                filter_config_ready,
     (* io_buffer_type = "none" *) output logic                                filter_config_valid,
 {% endif %}
+{% if cnfg.en_arm %}
+
+    // Arm cores
+{% if cnfg['arm_ctrl_' ~ c_reg ~ '_size']|int > 0 %}
+    (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]             axi_arm_ctrl_araddr,
+    (* io_buffer_type = "none" *) input  logic[2:0]                           axi_arm_ctrl_arprot,
+    (* io_buffer_type = "none" *) output logic                                axi_arm_ctrl_arready,
+    (* io_buffer_type = "none" *) input  logic                                axi_arm_ctrl_arvalid,
+    (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]             axi_arm_ctrl_awaddr,
+    (* io_buffer_type = "none" *) input  logic[2:0]                           axi_arm_ctrl_awprot,
+    (* io_buffer_type = "none" *) output logic                                axi_arm_ctrl_awready,
+    (* io_buffer_type = "none" *) input  logic                                axi_arm_ctrl_awvalid,
+    (* io_buffer_type = "none" *) input  logic                                axi_arm_ctrl_bready,
+    (* io_buffer_type = "none" *) output logic[1:0]                           axi_arm_ctrl_bresp,
+    (* io_buffer_type = "none" *) output logic                                axi_arm_ctrl_bvalid,
+    (* io_buffer_type = "none" *) output logic[AXIL_DATA_BITS-1:0]            axi_arm_ctrl_rdata,
+    (* io_buffer_type = "none" *) input  logic                                axi_arm_ctrl_rready,
+    (* io_buffer_type = "none" *) output logic[1:0]                           axi_arm_ctrl_rresp,
+    (* io_buffer_type = "none" *) output logic                                axi_arm_ctrl_rvalid,
+    (* io_buffer_type = "none" *) input  logic[AXIL_DATA_BITS-1:0]            axi_arm_ctrl_wdata,
+    (* io_buffer_type = "none" *) output logic                                axi_arm_ctrl_wready,
+    (* io_buffer_type = "none" *) input  logic[(AXIL_DATA_BITS/8)-1:0]        axi_arm_ctrl_wstrb,
+    (* io_buffer_type = "none" *) input  logic                                axi_arm_ctrl_wvalid,
+{% endif %}
+{% for k in range(0, 16) %}
+{% if cnfg['arm_irq_' ~ k ~ '_vfpga']|int == c_reg %}
+    (* io_buffer_type = "none" *) output logic                                arm_irq_{{ k }},
+{% endif %}
+{% endfor %}
+{% endif %}
 
 {% if cnfg.fpga_arch == 'ultrascale_plus' %}
     // Debug
@@ -595,6 +625,31 @@ module design_user_wrapper_{{ c_reg }} (
     assign filter_config.valid       = filter_config_valid;
 {% endif %}
 
+{% if cnfg.en_arm and cnfg['arm_ctrl_' ~ c_reg ~ '_size']|int > 0 %}
+    // Arm control window
+    AXI4L axi_arm_ctrl_user(.*);
+
+    assign axi_arm_ctrl_user.araddr              = axi_arm_ctrl_araddr;
+    assign axi_arm_ctrl_user.arprot              = axi_arm_ctrl_arprot;
+    assign axi_arm_ctrl_user.arvalid             = axi_arm_ctrl_arvalid;
+    assign axi_arm_ctrl_user.awaddr              = axi_arm_ctrl_awaddr;
+    assign axi_arm_ctrl_user.awprot              = axi_arm_ctrl_awprot;
+    assign axi_arm_ctrl_user.awvalid             = axi_arm_ctrl_awvalid;
+    assign axi_arm_ctrl_user.bready              = axi_arm_ctrl_bready;
+    assign axi_arm_ctrl_user.rready              = axi_arm_ctrl_rready;
+    assign axi_arm_ctrl_user.wdata               = axi_arm_ctrl_wdata;
+    assign axi_arm_ctrl_user.wstrb               = axi_arm_ctrl_wstrb;
+    assign axi_arm_ctrl_user.wvalid              = axi_arm_ctrl_wvalid;
+    assign axi_arm_ctrl_arready                  = axi_arm_ctrl_user.arready;
+    assign axi_arm_ctrl_awready                  = axi_arm_ctrl_user.awready;
+    assign axi_arm_ctrl_bresp                    = axi_arm_ctrl_user.bresp;
+    assign axi_arm_ctrl_bvalid                   = axi_arm_ctrl_user.bvalid;
+    assign axi_arm_ctrl_rdata                    = axi_arm_ctrl_user.rdata;
+    assign axi_arm_ctrl_rresp                    = axi_arm_ctrl_user.rresp;
+    assign axi_arm_ctrl_rvalid                   = axi_arm_ctrl_user.rvalid;
+    assign axi_arm_ctrl_wready                   = axi_arm_ctrl_user.wready;
+
+{% endif %}
 {% if cnfg.en_user_reg %}
     // 
     // REG STAGE
@@ -1309,6 +1364,16 @@ module design_user_wrapper_{{ c_reg }} (
         .axis_rx_sniffer(rx_sniffer),
         .axis_tx_sniffer(tx_sniffer),
         .filter_config(filter_config),
+    {% endif %}
+    {% if cnfg.en_arm %}
+    {% if cnfg['arm_ctrl_' ~ c_reg ~ '_size']|int > 0 %}
+        .axi_arm_ctrl(axi_arm_ctrl_user),
+    {% endif %}
+    {% for k in range(0, 16) %}
+    {% if cnfg['arm_irq_' ~ k ~ '_vfpga']|int == c_reg %}
+        .arm_irq_{{ k }}(arm_irq_{{ k }}),
+    {% endif %}
+    {% endfor %}
     {% endif %}
         .aclk(aclk),
 	    .aresetn(aresetn)
