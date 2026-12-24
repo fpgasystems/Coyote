@@ -31,6 +31,9 @@ import lynxTypes::*;
 `include "axi_macros.svh"
 `include "lynx_macros.svh"
 
+{# Versal: fixed card-memory ports to the static layer (V80 4, VCK5000 8); the shell DDR BD drives the first n_ddr_used #}
+{% set n_ddr_port = 4 if cnfg.fdev == 'v80' else 8 %}
+{% set n_ddr_used = 0 if not cnfg.en_dcard else ([cnfg.n_mem_chan, 4]|min if cnfg.fdev == 'v80' else (8 if cnfg.n_mem_chan - cnfg.n_net_chan - 1 > cnfg.n_mem_blocks else 4)) %}
 module shell_top (
     // Shell clocks
     (* io_buffer_type = "none" *) input  logic                              xresetn,
@@ -104,7 +107,7 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              s_axi_main_bready,
     (* io_buffer_type = "none" *) output logic                              s_axi_main_bvalid,
 
-{% if cnfg.fdev == 'v80' and cnfg.shell_idx == 0 %}
+{% if cnfg.fpga_arch == 'versal' and cnfg.shell_idx == 0 %}
     // Arm cores: vFPGA control windows and interrupts
     (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]           s_axi_arm_araddr,
     (* io_buffer_type = "none" *) input  logic[2:0]                         s_axi_arm_arprot,
@@ -127,8 +130,8 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              s_axi_arm_wvalid,
     (* io_buffer_type = "none" *) output logic [15:0]                       m_arm_irq,
 
-    // Card memory: the DDR controller is in the static layer, which takes four fixed ports (tied off if unused)
-{% for j in range(0, 4) %}
+    // Card memory: the DDR controllers are in the static layer, which takes fixed ports (tied off if unused)
+{% for j in range(0, n_ddr_port) %}
     (* io_buffer_type = "none" *) output logic[AXI_ADDR_BITS-1:0]           m_axi_ddr_{{ j }}_araddr,
     (* io_buffer_type = "none" *) output logic[1:0]                         m_axi_ddr_{{ j }}_arburst,
     (* io_buffer_type = "none" *) output logic[3:0]                         m_axi_ddr_{{ j }}_arcache,
@@ -217,38 +220,21 @@ module shell_top (
     {% endif %}
     {% endif %}
 
-    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' or (cnfg.fdev == 'vck5000' and cnfg.en_dcard) %}
+    {% if cnfg.fdev == 'u250' or cnfg.fdev == 'u200' or cnfg.fdev == 'u280' %}
     // DDR4 0
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_act_n,
     (* io_buffer_type = "none" *) output logic[16:0]                        c0_ddr4_adr,
     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_ba,
-    {% if cnfg.fpga_arch == 'versal' %}
-    (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_bg,
-    {% else %}
     (* io_buffer_type = "none" *) output logic[1:0]                         c0_ddr4_bg,
-    {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_c,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_ck_t,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cke,
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_cs_n,
-    {% if cnfg.fdev == 'vck5000' %}
-    (* io_buffer_type = "none" *) inout  logic[63:0]                        c0_ddr4_dq,
-    {% else %}
     (* io_buffer_type = "none" *) inout  logic[71:0]                        c0_ddr4_dq,
-    {% endif %}
-    {% if cnfg.fdev == 'vck5000' %}
-    (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dqs_c,
-    (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dqs_t,
-    {% else %}
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_c,
     (* io_buffer_type = "none" *) inout  logic[17:0]                        c0_ddr4_dqs_t,
-    {% endif %}
     (* io_buffer_type = "none" *) output logic[0:0]                         c0_ddr4_odt,
-    {% if cnfg.fdev == 'vck5000' %}
-    (* io_buffer_type = "none" *) inout  logic[7:0]                         c0_ddr4_dm_n,
-    {% else %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_par,
-    {% endif %}
     (* io_buffer_type = "none" *) output logic                              c0_ddr4_reset_n,
     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_p,
     (* io_buffer_type = "none" *) input  logic                              c0_sys_clk_n,
@@ -308,27 +294,6 @@ module shell_top (
     (* io_buffer_type = "none" *) output logic                              c3_ddr4_reset_n,
     (* io_buffer_type = "none" *) input  logic                              c3_sys_clk_p,
     (* io_buffer_type = "none" *) input  logic                              c3_sys_clk_n,
-    {% endif %}
-    {% if cnfg.fdev == 'vck5000' and cnfg.en_dcard %}
-    {% for i in range(1, cnfg.n_ddr_chan) %}
-    // DDR4 {{ i }}
-    (* io_buffer_type = "none" *) output logic                              c{{ i }}_ddr4_act_n,
-    (* io_buffer_type = "none" *) output logic[16:0]                        c{{ i }}_ddr4_adr,
-    (* io_buffer_type = "none" *) output logic[1:0]                         c{{ i }}_ddr4_ba,
-    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_bg,
-    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_ck_c,
-    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_ck_t,
-    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_cke,
-    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_cs_n,
-    (* io_buffer_type = "none" *) inout  logic[7:0]                         c{{ i }}_ddr4_dm_n,
-    (* io_buffer_type = "none" *) inout  logic[63:0]                        c{{ i }}_ddr4_dq,
-    (* io_buffer_type = "none" *) inout  logic[7:0]                         c{{ i }}_ddr4_dqs_c,
-    (* io_buffer_type = "none" *) inout  logic[7:0]                         c{{ i }}_ddr4_dqs_t,
-    (* io_buffer_type = "none" *) output logic[0:0]                         c{{ i }}_ddr4_odt,
-    (* io_buffer_type = "none" *) output logic                              c{{ i }}_ddr4_reset_n,
-    (* io_buffer_type = "none" *) input  logic                              c{{ i }}_sys_clk_p,
-    (* io_buffer_type = "none" *) input  logic                              c{{ i }}_sys_clk_n,
-    {% endfor %}
     {% endif %}
     {% if cnfg.en_aie %}
     // AI Engine streams, to (m_axis_aie) and from (s_axis_aie) the array in the static layer (cr_aie.tcl), at aie_aclk
@@ -552,7 +517,7 @@ module shell_top (
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) s_axi_debug_hub ();
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
-    {% if cnfg.fdev == 'v80' and cnfg.shell_idx == 0 %}
+    {% if cnfg.fpga_arch == 'versal' and cnfg.shell_idx == 0 %}
 
     // Arm cores: control aperture from the static layer
     AXI4L s_axi_arm ();
@@ -572,11 +537,11 @@ module shell_top (
     assign m_arm_irq = 16'b0;
     {% endif %}
 
-    // Card memory ports to the static layer; the ones without a DDR channel are tied off (HBM or no card memory)
-    {% for j in range(0, 4) %}
+    // Card memory ports to the static layer; the ones the DDR BD does not drive are tied off
+    {% for j in range(0, n_ddr_port) %}
     AXI4 m_axi_ddr_{{ j }} ();
     `AXI_ASSIGN_I2S(m_axi_ddr_{{ j }}, m_axi_ddr_{{ j }})
-    {% if cnfg.en_dcard and j < cnfg.n_mem_chan %}
+    {% if j < n_ddr_used %}
     assign m_axi_ddr_{{ j }}.arid = 0;
     assign m_axi_ddr_{{ j }}.arregion = 0;
     assign m_axi_ddr_{{ j }}.awid = 0;
@@ -1453,11 +1418,7 @@ module shell_top (
     // DDR
     // ================-----------------------------------------------------------------
 
-{% if cnfg.fdev == 'v80' %}
-    // Channel i goes to static port i % 4, crossing aclk -> xclk (cr_ddr.tcl)
-{% else %}
-    // Each channel has its own NoC port (cr_ddr.tcl)
-{% endif %}
+    // The channels go to the static ports, crossing aclk -> xclk (cr_ddr.tcl)
     design_ddr inst_int_ddr (
     {% for i in range(0, cnfg.n_mem_chan ) %}
         .axi_ddr_in_{{ i }}_araddr(axi_mem[{{ i }}].araddr),
@@ -1501,8 +1462,7 @@ module shell_top (
         .axi_ddr_in_{{ i }}_wvalid(axi_mem[{{ i }}].wvalid),
     {% endfor %}
 
-    {% if cnfg.fdev == 'v80' %}
-    {% for j in range(0, cnfg.n_mem_chan if cnfg.n_mem_chan < 4 else 4) %}
+    {% for j in range(0, n_ddr_used) %}
         .axi_ddr_out_{{ j }}_araddr(m_axi_ddr_{{ j }}.araddr),
         .axi_ddr_out_{{ j }}_arburst(m_axi_ddr_{{ j }}.arburst),
         .axi_ddr_out_{{ j }}_arcache(m_axi_ddr_{{ j }}.arcache),
@@ -1539,43 +1499,6 @@ module shell_top (
     {% endfor %}
 
         .xclk(xclk),
-    {% else %}
-        .c0_ddr4_act_n(c0_ddr4_act_n),
-        .c0_ddr4_adr(c0_ddr4_adr),
-        .c0_ddr4_ba(c0_ddr4_ba),
-        .c0_ddr4_bg(c0_ddr4_bg),
-        .c0_ddr4_ck_c(c0_ddr4_ck_c),
-        .c0_ddr4_ck_t(c0_ddr4_ck_t),
-        .c0_ddr4_cke(c0_ddr4_cke),
-        .c0_ddr4_cs_n(c0_ddr4_cs_n),
-        .c0_ddr4_dm_n(c0_ddr4_dm_n),
-        .c0_ddr4_dq(c0_ddr4_dq),
-        .c0_ddr4_dqs_c(c0_ddr4_dqs_c),
-        .c0_ddr4_dqs_t(c0_ddr4_dqs_t),
-        .c0_ddr4_odt(c0_ddr4_odt),
-        .c0_ddr4_reset_n(c0_ddr4_reset_n),
-        .c0_sys_clk_0_clk_n(c0_sys_clk_n),
-        .c0_sys_clk_0_clk_p(c0_sys_clk_p),
-    {% for i in range(1, cnfg.n_ddr_chan) %}
-
-        .c{{ i }}_ddr4_act_n(c{{ i }}_ddr4_act_n),
-        .c{{ i }}_ddr4_adr(c{{ i }}_ddr4_adr),
-        .c{{ i }}_ddr4_ba(c{{ i }}_ddr4_ba),
-        .c{{ i }}_ddr4_bg(c{{ i }}_ddr4_bg),
-        .c{{ i }}_ddr4_ck_c(c{{ i }}_ddr4_ck_c),
-        .c{{ i }}_ddr4_ck_t(c{{ i }}_ddr4_ck_t),
-        .c{{ i }}_ddr4_cke(c{{ i }}_ddr4_cke),
-        .c{{ i }}_ddr4_cs_n(c{{ i }}_ddr4_cs_n),
-        .c{{ i }}_ddr4_dm_n(c{{ i }}_ddr4_dm_n),
-        .c{{ i }}_ddr4_dq(c{{ i }}_ddr4_dq),
-        .c{{ i }}_ddr4_dqs_c(c{{ i }}_ddr4_dqs_c),
-        .c{{ i }}_ddr4_dqs_t(c{{ i }}_ddr4_dqs_t),
-        .c{{ i }}_ddr4_odt(c{{ i }}_ddr4_odt),
-        .c{{ i }}_ddr4_reset_n(c{{ i }}_ddr4_reset_n),
-        .c{{ i }}_sys_clk_0_clk_p(c{{ i }}_sys_clk_p),
-        .c{{ i }}_sys_clk_0_clk_n(c{{ i }}_sys_clk_n),
-    {% endfor %}
-    {% endif %}
 
         .aresetn(aresetn),
 

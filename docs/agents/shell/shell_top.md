@@ -58,6 +58,7 @@ shell_top
  ├─ network_top              -> if EN_NET (RDMA / TCP / sniffer); see ../services/network.md
  ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc; PCIE_BIFURCATED: one HBM stack per shell)   -> if EN_CARD; see ../services/memory.md
  │    V80 DDR: design_ddr only brings the channels (aclk) to ports m_axi_ddr_0..3 (xclk); the DDR controller is static
+ │    VCK5000 DDR: design_ddr routes the channels by address to ports m_axi_ddr_0..7 (xclk); the controllers are static
  ├─ design_dynamic_top (dynamic_top_tmplt)
  │    ├─ dcpl_select, decoupling of all vFPGA-facing interfaces (axis/dma/axil/meta decouplers)
  │    ├─ host path (EN_STRM): dma_reg_array -> mux_host -> [axis_ccross to uclk] -> slices -> decoupler
@@ -137,7 +138,7 @@ The packed `axi_xbar_*` buses in the template concatenate masters as [lTlb | sTl
 
 ### 2.4 Arm interface (`EN_ARM`)
 
-V80 only. Every V80 shell (shell 0 with `PCIE_BIFURCATED=1`) has the ports `s_axi_arm_*` and `m_arm_irq`, since the static layer always has the interface; without a control window, `axil_decoupler_rsp` held decoupled answers every access (OKAY, reads all ones), and without `EN_ARM` `m_arm_irq` is 0. Configured by `cfg(arm_ctrl_<i>_offset|size)` and `cfg(arm_irq_<k>_vfpga)`, appended to `cfg(en_arm)` in `base.tcl` only with `EN_ARM` (exported as `ARM_CFG_TCL` for the app flow). Static side: [../static/static_top.md](../static/static_top.md#arm-interface-v80); user ports: [../user/user_top.md](../user/user_top.md#41-arm-cores-interface-v80-en_arm).
+Versal only. Every Versal shell (shell 0 with `PCIE_BIFURCATED=1`) has the ports `s_axi_arm_*` and `m_arm_irq`, since the static layer always has the interface; without a control window, `axil_decoupler_rsp` held decoupled answers every access (OKAY, reads all ones), and without `EN_ARM` `m_arm_irq` is 0. Configured by `cfg(arm_ctrl_<i>_offset|size)` and `cfg(arm_irq_<k>_vfpga)`, appended to `cfg(en_arm)` in `base.tcl` only with `EN_ARM` (exported as `ARM_CFG_TCL` for the app flow). Static side: [../static/static_top.md](../static/static_top.md#arm-interface-versal); user ports: [../user/user_top.md](../user/user_top.md#41-arm-cores-interface-versal-en_arm).
 - **Control windows:** `s_axi_arm` (AXI4-Lite 64b, `xclk`) -> `design_ctrl` SmartConnect `axi_interconnect_arm` (one master per window at `0xA800_0000 + offset`; other addresses get DECERR; crosses to `aclk`) -> `dynamic_top.s_axi_arm_ctrl[i]`: `axil_reg_array`, `axil_ccross` to `uclk` with `EN_UCLK`, `axil_reg_array`, `axil_decoupler` -> `axi_arm_ctrl`. Addresses are not remapped.
 - **Interrupts:** `arm_irq_<k>` -> `dynamic_top` (0 while the vFPGA is decoupled; `logic_ccross` from `uclk`) -> `shell_data_cc` (`logic_ccross` `aclk` -> `xclk`, like `usr_irq`) -> `m_arm_irq`. Levels, not pulses: a one-cycle pulse can be lost in the crossings.
 
