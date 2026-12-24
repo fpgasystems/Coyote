@@ -162,6 +162,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (per-vFPGA reset, to `dynamic_top.s_reset_sw`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid` and `1ULL << (32 + vfid)`) |
 | 10 (0x50) | `CTRL_DP_REG_CLR` | W1C | clears bits of reg 9 | `reconfig_dcpl_app_clr` (`reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`) |
 | 11 (0x58) | `MEM_START_REG` | R | `MEM_START`: first card-memory address the driver hands out (64 bit) | `mem_start` -> `bd_data->mem_start` |
+| 12 (0x60) | `ARM_SHARED_REG` | R | `ARM_SHARED_SIZE` with `EN_ARM` (else 0): bytes at the top of every card-memory block shared with the Arm cores | `arm_shared_size` -> `bd_data->arm_shared_size` |
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
 | 34 (0x110) | `TCP_OFFS_REG` | RW | DDR/HBM offset for TCP buffers -> `m_ddr_offset_addr_tcp` | `tcp_offs` |
@@ -175,9 +176,9 @@ Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET` = 0, i.e. all vFPGAs c
 Aliasing: `shell_slave` decodes only `ADDR_MSB = log2(128)` index bits (1 KB) of the 32 KB `axi_cnfg` aperture, so offsets repeat every 0x400. Stats-ioctl mismatch: `IOCTL_SHELL_HDMA_STATS` copies `n_fpga_chan * N_HDMA_STAT_CH_REGS` words, and `N_HDMA_STAT_CH_REGS = 12/XDMA_MAX_NUM_CHANNELS(3) = 4`, but RTL/sysfs ([coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), `cyt_attr_hstats_show`) use **3 regs per channel**, so ioctl channel 1 data is shifted by one register.
 
 ### 3.1 How to add a shell-level register
-1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..10, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
+1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..12, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
 2. Wire the new port in [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) `shell_slave inst_shell_slave (...)` (guard with `{% if cnfg.en_* %}` and mirror with `` `ifdef`` in the module).
-3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 11..31 = `reserved_0[21]`, 36..63 = `reserved_2[28]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
+3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 13..31 = `reserved_0[19]`, 36..63 = `reserved_2[28]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
 4. Rebuild shell *and* driver; bump `SHELL_PROBE` if the driver must reject old shells.
 
 ---
@@ -307,7 +308,7 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | `axi_main` source | XDMA bypass AXI | CPM bridge; interrupts via `qdma_interrupt_wrapper`; QDMA queues > `3*N_OUTSTANDING` constraint |
 | Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB; `0x0202_8000_0000` in the second shell of `PCIE_BIFURCATED`, `cfg(shell_idx)=1`); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead (`debug_hub_user`, same per-shell address from `cfg(shell_idx)`, [user_infrastructure.tcl](../../../scripts/ip_inst/user_infrastructure.tcl)) |
 | HBM | `design_hbm` BD (+RAMA IP striping); `hclk` from the HBM reference pins via `IBUFDS`, `hresetn = lckresetn`, `hclk`/`hresetn`/`dclk` into `design_hbm` | `clk_gen_hbm` + per-channel `hbm_cc_dwc` (dwc 512->256 + CDC) + `design_hbm` NoC; `BLOCK_MEM_IMPL_EN` in `MEM_CNFG_REG[15]` |
-| Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 4 GiB from 5 TiB (CMake device block, [memory.md](../services/memory.md) section 8) |
+| Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 2 GiB from `0x500_8000_0000` (`DDR_CH1`; the lower 2 GiB are the Arm memory) (CMake device block, [memory.md](../services/memory.md) section 8) |
 
 ---
 

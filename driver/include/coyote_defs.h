@@ -470,6 +470,10 @@ extern bool en_hmm;
 #define CARD_ACCESS 0
 #define HOST_ACCESS 1
 
+// Memory block of a buffer mapped onto the card memory shared with the Arm cores, in the block of card stream t: -2 - t
+// (ARM_SHARED_BLOCK(t) in the software); its user_pages keep t in mem_block and set arm_shared
+#define ARM_SHARED_BLOCK(t) (-2 - (t))
+
 //////////////////////////////////////////////
 //              REGISTERS MAPS             //
 ////////////////////////////////////////////
@@ -569,7 +573,8 @@ struct cyt_shell_cnfg_regs {
     uint64_t reconfig_dcpl_app_set;
     uint64_t reconfig_dcpl_app_clr;
     uint64_t mem_start;
-    uint64_t reserved_0[20];
+    uint64_t arm_shared_size;
+    uint64_t reserved_0[19];
     uint64_t net_ip;
     uint64_t net_mac; 
     uint64_t tcp_offs; 
@@ -779,6 +784,9 @@ struct user_pages {
 
     /// Memory block requested by the user for the card memory, -1 if none
     int32_t mem_block;
+
+    /// Mapped onto the card memory shared with the Arm cores, in the block of card stream mem_block (ARM_SHARED_BLOCK)
+    bool arm_shared;
 
     /// Array of physical addresses on the host, one for each page in the pages array, simply obtained by calling page_to_phys on each page
     uint64_t *hpages;
@@ -1190,6 +1198,7 @@ struct bus_driver_data {
     uint64_t mem_start;                     /* Card memory: first physical address handed out */
     uint64_t n_small_chunks;                /* Card memory: 4 KiB chunks for regular pages, per block */
     uint64_t n_large_chunks;                /* Card memory: 4 KiB chunks for huge pages, per block */
+    uint64_t arm_shared_size;               /* Card memory shared with the Arm cores, at the top of every block; never allocated [B] */
     int en_pr;                              /* vFPGA partial reconfiguration is enabled */
     int en_shell_pblock;                    /* Shell dynamic reconfiguration is enabled */
     int en_rdma;                            /* Shell is built with RDMA support */

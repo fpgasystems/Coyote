@@ -107,6 +107,26 @@ static int alloc_user_card_pages(struct vfpga_dev *device, struct user_pages *us
         return -EINVAL;
     }
 
+    // The memory shared with the Arm cores: fixed pages from the start of the shared memory at the top of the block of card stream mem_block,
+    // never allocated or freed
+    if (user_pg->arm_shared) {
+        if ((uint64_t) user_pg->n_pages * device->bd_data->stlb_meta->page_size > device->bd_data->arm_shared_size) {
+            pr_warn("buffer larger than the card memory shared with the Arm cores, vFPGA %d\n", device->id);
+            return -ENOMEM;
+        }
+
+        int32_t block = (device->id * device->bd_data->n_card_axi + user_pg->mem_block) % device->bd_data->n_mem_blocks;
+        uint64_t shared_start = device->bd_data->mem_start + (block + 1) * device->bd_data->mem_block_size - device->bd_data->arm_shared_size;
+        uint64_t *cpages = vmalloc(user_pg->n_pages * sizeof(uint64_t));
+        if (!cpages)
+            return -ENOMEM;
+        for (int i = 0; i < user_pg->n_pages; i++)
+            cpages[i] = shared_start + (uint64_t) i * device->bd_data->stlb_meta->page_size;
+
+        user_pg->cpages = cpages;
+        return 0;
+    }
+
     ret_val = get_card_target_block(device, user_pg->mem_block, &target_block);
     if (ret_val)
         return ret_val;
@@ -137,7 +157,8 @@ static void free_user_card_pages(struct vfpga_dev *device, struct user_pages *us
     if (!user_pg->cpages)
         return;
 
-    free_card_memory(device, user_pg->cpages, user_pg->n_pages, user_pg->huge);
+    if (!user_pg->arm_shared)
+        free_card_memory(device, user_pg->cpages, user_pg->n_pages, user_pg->huge);
     vfree(user_pg->cpages);
     user_pg->cpages = NULL;
 }
@@ -207,7 +228,8 @@ int mmu_handler_gup(struct vfpga_dev *device, uint64_t vaddr, uint64_t len, int3
             }
         } else if(stream == CARD_ACCESS) {
             // DDR shells with several blocks: each card stream is kept in its own block (get_card_target_block), so the fault is dropped
-            if (mem_block != -1 && user_pg->mem_block != -1 && (mem_block - user_pg->mem_block) % device->bd_data->n_mem_blocks != 0) {
+            if (mem_block != -1 && user_pg->mem_block != -1 &&
+                (mem_block - user_pg->mem_block) % device->bd_data->n_mem_blocks != 0) {
                 pr_warn("card stream %d cannot access a buffer in the DDR block of card stream %d, vFPGA %d\n", mem_block, user_pg->mem_block, device->id);
                 ret_val = -EINVAL;
                 goto out;
@@ -429,6 +451,11 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
     if (pf_desc->n_pages == 0)
         return NULL;
 
+    // A buffer on the card memory shared with the Arm cores (mem_block = ARM_SHARED_BLOCK(t) = -2 - t): kept as card stream t
+    bool arm_shared = mem_block <= -2 && bd_data->arm_shared_size;
+    if (arm_shared)
+        mem_block = -2 - mem_block;
+
     // Validate the memory block up front, so that lazily allocated buffers fail when they are mapped and not on the first card access
     if (bd_data->en_card_mem) {
         int32_t target_block;
@@ -556,6 +583,7 @@ struct user_pages* tlb_get_user_pages(struct vfpga_dev *device, struct pf_aligne
     user_pg->host = HOST_ACCESS;
     user_pg->cpages = NULL;
     user_pg->mem_block = mem_block;
+    user_pg->arm_shared = arm_shared;
 
     // Allocate memory on the card if available. Lazily allocated card memory is allocated once the pages are migrated to the card
     if (bd_data->en_card_mem && !lazy_card_alloc) {

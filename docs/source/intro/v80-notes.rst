@@ -257,7 +257,9 @@ With `-DBUILD_LINUX=1`, the build also produces a Linux image for the Arm cores 
 
 With `-DARM_APP_DIR=<folder>`, `make linux` also builds the `CMakeLists.txt` in that folder for the Arm cores, against `sw/arm` (link `coyote_arm`, include `<coyote/cThreadArm.hpp>`), and its `install(TARGETS <program> DESTINATION bin)` puts the programs into `/usr/bin` of the image.
 
-The shell build writes `bitstreams/coyote_arm.dtsi`, generic-uio device-tree nodes for the windows and interrupt lines, which the library in `sw/arm` (`cThreadArm`) opens.
+The shell build writes `bitstreams/coyote_arm.dtsi`, generic-uio device-tree nodes for the windows and interrupt lines and the shared memory, which the library in `sw/arm` (`cThreadArm`) opens.
+
+With `ARM_SHARED_SIZE` (DDR card memory only), the top of every card-memory block is shared (the V80 has one block): the driver does not allocate it, the host maps a page-aligned buffer onto the region of the block of card stream `t` with `userMap(..., ARM_SHARED_BLOCK(t))`, and the Arm cores map it with `cThreadArm::getSharedMem(block)`. All buffers mapped onto one block share its region, on the V80 every vFPGA and card stream. The buffer is not pinned and migrates like any other: while it is on the host (after mapping, a `LOCAL_SYNC` or a host access), a card access or `LOCAL_OFFLOAD` copies the host copy over the shared memory. So offload it before the Arm cores write, and again right after every `LOCAL_SYNC` or host-stream access. The memory layout of host, vFPGAs and Arm cores will be revisited.
 
 Linux uses the lower half of the on-board DDR; the upper half is the card memory, which the Arm cores can also access. The V80 has no serial port for the Arm cores, so their console runs over JTAG: after programming the card, start `xsdb` and open `jtagterminal` on the first Arm core to follow the boot and log in. The boot waits until this console is open; the host and the vFPGAs are not affected. Close `xsdb` before programming the card again.
 

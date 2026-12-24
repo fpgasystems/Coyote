@@ -258,6 +258,8 @@ Card-memory layout: set per board in [FindCoyoteHW.cmake](../../../cmake/FindCoy
 On US+, the 8 GiB block only sizes the two 4 GiB chunk ranges; it is not the memory size (u55c: 16 GiB HBM, of which 8 GiB are handed out; u280 HBM: MEM-07).
 `PCIE_BIFURCATED=1`: per-shell layout in 5.7.
 
+Memory shared with the Arm cores (`ARM_SHARED_SIZE`, per block): the top of every card-memory block (end of its huge-page half), reported in `ARM_SHARED_REG` and never allocated; a buffer mapped with `ARM_SHARED_BLOCK(t)` gets the pages of the block of card stream `t` ([driver.md](../driver.md)), and card streams of other blocks cannot use it, as for other buffers. DDR only: the V80 has one region (`DDR_CH1`), the VCK5000 one per block (4; `EN_ARM` does not support TCP with DDR). The buffer is not pinned and migrates like any other: while it is on the host (after mapping, a `LOCAL_SYNC` or a host access), a card access or `LOCAL_OFFLOAD` copies the host copy over the shared memory, so **offload it before the Arm cores write, and again right after every `LOCAL_SYNC`**. The memory layout of host, vFPGAs and Arm cores will be revisited.
+
 ## 9. Gotchas
 - **Channel 0 is not always sync/offload.** With RDMA/TCP on a US+ board, `axi_mem[0..N_NET_CHAN-1]` are network channels and sync/offload is `axi_mem[N_NET_CHAN]`. The statement "channel 0 = sync/offload" holds on Versal only (no net).
 - **`mem_block` semantics differ by arch:** ignored on US+; on Versal `block` it is mandatory and indexes *per-vFPGA* card streams (0..`N_CARD_AXI-1`), not global PCs; mismatching `.dest` stalls the transfer.
