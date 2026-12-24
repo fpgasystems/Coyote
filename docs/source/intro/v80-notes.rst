@@ -251,9 +251,13 @@ With `EN_ARM=1`, the Arm cores of the V80's processing system (PS) can access th
         -DARM_CTRL_VFPGA_1_OFFSET=0x10000 -DARM_CTRL_VFPGA_1_SIZE=0x10000 \
         -DARM_IRQ_0_VFPGA=0 -DARM_IRQ_1_VFPGA=1
 
-The V80 static layer always contains the Arm interface. A shell without control windows, and the static layer while a shell is reconfigured or reset, answer Arm accesses with OKAY: reads return all ones, writes are dropped. A shell without `EN_ARM` keeps the interrupt lines low. A vFPGA's window must not be accessed while that vFPGA is reconfigured (the access would never complete). The interrupts are level-sensitive: a vFPGA holds its line until the Arm handler acknowledges it through its window; the handler can run once more after the acknowledgement, so it should check a status register first. The Arm interface cannot be simulated.
+The V80 static layer always contains the Arm interface. A shell without control windows, and the static layer while a shell is reconfigured or reset, answer Arm accesses with OKAY: reads return all ones, writes are dropped. A shell without `EN_ARM` keeps the interrupt lines low. The window of a vFPGA that is reconfigured also answers with OKAY, so do not access a window then. The interrupts are level-sensitive: a vFPGA holds its line until the Arm handler acknowledges it through its window; the handler can run once more after the acknowledgement, so it should check a status register first. The Arm interface cannot be simulated.
 
 With `-DBUILD_LINUX=1`, the build also produces a Linux image for the Arm cores and includes it in the device image, so that Linux boots every time the card is programmed. This needs PetaLinux, installed and sourced, in the same release as Vivado (PetaLinux's host requirements apply, e.g. `/bin/sh` must be bash). `make linux` rebuilds only Linux, without rebuilding the hardware. Linux images built elsewhere can be placed in `<build>/linux/` and added with `make linux_pdi`.
+
+With `-DARM_APP_DIR=<folder>`, `make linux` also builds the `CMakeLists.txt` in that folder for the Arm cores, against `sw/arm` (link `coyote_arm`, include `<coyote/cThreadArm.hpp>`), and its `install(TARGETS <program> DESTINATION bin)` puts the programs into `/usr/bin` of the image.
+
+The shell build writes `bitstreams/coyote_arm.dtsi`, generic-uio device-tree nodes for the windows and interrupt lines, which the library in `sw/arm` (`cThreadArm`) opens.
 
 Linux uses the lower half of the on-board DDR; the upper half is the card memory, which the Arm cores can also access. The V80 has no serial port for the Arm cores, so their console runs over JTAG: after programming the card, start `xsdb` and open `jtagterminal` on the first Arm core to follow the boot and log in. The boot waits until this console is open; the host and the vFPGAs are not affected. Close `xsdb` before programming the card again.
 

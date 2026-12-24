@@ -137,7 +137,8 @@ Gives each vFPGA a control window in the address space of the Arm cores and up t
 - **Window:** `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE` place vFPGA `i` at `0xA800_0000 + offset` (size a power of two >= 4 KiB, aligned, inside the 128 MiB aperture). `axi_arm_ctrl` is a second AXI4-Lite slave like `axi_ctrl`; addresses arrive unchanged, so decode only the low bits. Accesses outside every window get a decode error (fatal for writes under Linux).
 - **Interrupts:** `arm_irq_<k>` goes to GIC SPI `84 + k` (level). Hold it high until the Arm handler acknowledges it through `axi_arm_ctrl`. The line drops a few cycles after the acknowledging write, so the handler should check a status register first.
 - The static layer lets one Arm access per direction be in flight at a time ([static_top.md](../static/static_top.md#arm-interface-versal)).
-- While the shell is decoupled (shell reconfiguration) or in reset, the static layer answers every Arm access itself with OKAY: reads return all ones, writes are dropped (a write that was in flight may or may not have reached the vFPGA). An access to a vFPGA that is decoupled (app reconfiguration) is never answered and stalls the Arm core ([known_issues.md](../known_issues.md), ARM-01).
+- **Linux:** the shell build writes `bitstreams/coyote_arm.dtsi` (generic-uio nodes `coyote-vfpga<i>-ctrl`, `coyote-vfpga<i>-irq<k>`); the library `cThreadArm` ([software.md](../software.md#arm-cores-swarm)) gives `setCSR`/`getCSR` and `waitIrq`.
+- While the shell or a vFPGA is reconfigured or reset, Arm accesses to it get OKAY (reads all ones, writes dropped), also one in flight (ARM-01); do not access a window then.
 
 ## 5. Wrapper internals ([user_wrapper_tmplt.txt](../../../hw/templates/common/user_wrapper_tmplt.txt), [hw/hdl/user/](../../../hw/hdl/user/))
 
