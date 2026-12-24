@@ -225,10 +225,15 @@ set(UNCOMPRESSED_BITSTREAM 0 CACHE STRING "Write uncompressed bitstreams/PDIs (s
 ##
 ## ARM CORES (Versal PS)
 ##
-# Control windows and interrupts between the Arm cores and the vFPGAs (V80, VCK5000). Plain variables, set after N_REGIONS:
-# ARM_CTRL_VFPGA_<i>_OFFSET/_SIZE: window of vFPGA i in bytes, offset from 0xA8000000 (size 0 or unset: none);
-# ARM_IRQ_<k>_VFPGA: vFPGA driving interrupt line k = 0..15 (-1 or unset: unused)
+# Control windows and interrupts between the Arm cores and the vFPGAs (V80, VCK5000)
 set(EN_ARM 0 CACHE STRING "Enable the Arm cores interface: vFPGA control windows and interrupts")
+foreach(i RANGE 14)
+    set(ARM_CTRL_VFPGA_${i}_OFFSET 0 CACHE STRING "Arm control window of vFPGA ${i}: offset in bytes in the 128 MiB aperture")
+    set(ARM_CTRL_VFPGA_${i}_SIZE 0 CACHE STRING "Arm control window of vFPGA ${i}: size in bytes (0: none)")
+endforeach()
+foreach(k RANGE 15)
+    set(ARM_IRQ_${k}_VFPGA -1 CACHE STRING "vFPGA driving Arm interrupt line ${k} (-1: unused)")
+endforeach()
 set(ARM_SHARED_SIZE 0 CACHE STRING "Bytes at the top of every DDR card-memory block shared with the Arm cores (0: none)")
 
 # Linux for the Arm cores, built with PetaLinux (its settings.sh sourced) into <build>/linux and packaged into cyt_top.pdi:
@@ -899,12 +904,6 @@ macro(validation_checks_hw)
             set(ARM_DTS "")
             math(EXPR ARM_MAX_REGION "${N_REGIONS} - 1")
             foreach(i RANGE ${ARM_MAX_REGION})
-                if(NOT DEFINED ARM_CTRL_VFPGA_${i}_OFFSET)
-                    set(ARM_CTRL_VFPGA_${i}_OFFSET 0)
-                endif()
-                if(NOT DEFINED ARM_CTRL_VFPGA_${i}_SIZE)
-                    set(ARM_CTRL_VFPGA_${i}_SIZE 0)
-                endif()
                 math(EXPR ARM_OFFSET_${i} "${ARM_CTRL_VFPGA_${i}_OFFSET}")
                 math(EXPR ARM_SIZE_${i} "${ARM_CTRL_VFPGA_${i}_SIZE}")
                 math(EXPR ARM_END_${i} "${ARM_OFFSET_${i}} + ${ARM_SIZE_${i}}")
@@ -944,9 +943,6 @@ macro(validation_checks_hw)
             # Interrupt lines: pl_ps_irq<k> is GIC SPI 84 + k, level-high
             set(EN_ARM_IRQ 0)
             foreach(k RANGE 15)
-                if(NOT DEFINED ARM_IRQ_${k}_VFPGA)
-                    set(ARM_IRQ_${k}_VFPGA -1)
-                endif()
                 math(EXPR ARM_IRQ_${k}_VFPGA "${ARM_IRQ_${k}_VFPGA}")
 
                 if(ARM_IRQ_${k}_VFPGA LESS -1 OR NOT ARM_IRQ_${k}_VFPGA LESS N_REGIONS)
