@@ -59,7 +59,7 @@ The PL interface tiles are columns 6 to 44 (39 sites `AIE_PL_X5Y0`..`AIE_PL_X43Y
 ## 6. Loading
 
 - **Boot mode (implemented):** `bitgen.tcl` passes `<build>/aie/Work/ps/cdo` to `fix_bif.py`, which appends the image `aie_image` (`id 0x1c000000`, one `cdo` partition each for `aie_cdo_{reset,clock_gating,error_handling,elfs,init,enable}.bin`) to `cyt_top.bif` before `bootgen`. The PLM configures and starts the graph after the PL when `cyt_top.pdi` is programmed; the graph runs forever. The host needs nothing new (no registers, driver or libcoyote changes).
-- **ARM mode (not implemented):** load AIE-only xclbins with XRT from Linux on the APU (prototype in `extra/coyote_arm_aie_benchmark`); needs the VCK5000 ARM/Linux bring-up, the APU path to `S00_AXI` and the GMIOs. Nothing in boot mode blocks it.
+- **ARM mode (not implemented):** load AIE-only xclbins with XRT from Linux on the APU; needs the VCK5000 ARM/Linux bring-up, the APU path to `S00_AXI` and the GMIOs. Nothing in boot mode blocks it.
 
 ## 7. Simulation
 
