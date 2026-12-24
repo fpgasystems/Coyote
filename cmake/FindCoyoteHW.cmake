@@ -1177,6 +1177,12 @@ macro(validation_checks_hw)
             MATH(EXPR N_MEM_CHAN "${N_NET_CHAN} + ${N_MEM_CHAN}")
         endif()
 
+        # DDR card memory: at most 15 card streams (16 interconnect inputs, one for the sync channel)
+        MATH(EXPR N_CARD_STRM "${N_REGIONS} * ${N_CARD_AXI}")
+        if(EN_MEM AND AV_DDR AND N_CARD_STRM GREATER 15)
+            message(FATAL_ERROR "DDR card memory supports at most 15 card streams (N_REGIONS * N_CARD_AXI = ${N_CARD_STRM}).")
+        endif()
+
         # Most boards only up to 4
         if(EN_DCARD)
             if((N_DDR_CHAN GREATER 4) OR (N_DDR_CHAN LESS 1))
