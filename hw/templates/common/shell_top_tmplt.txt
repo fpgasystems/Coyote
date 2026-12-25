@@ -107,7 +107,8 @@ module shell_top (
     (* io_buffer_type = "none" *) input  logic                              s_axi_main_bready,
     (* io_buffer_type = "none" *) output logic                              s_axi_main_bvalid,
 
-{% if cnfg.fpga_arch == 'versal' and cnfg.shell_idx == 0 %}
+{# Both shells of PCIe bifurcation are the module shell_top, with the same ports; the second has no Arm cores or DDR and ties them off #}
+{% if cnfg.fpga_arch == 'versal' %}
     // Arm cores: vFPGA control windows and interrupts
     (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]           s_axi_arm_araddr,
     (* io_buffer_type = "none" *) input  logic[2:0]                         s_axi_arm_arprot,
@@ -518,7 +519,7 @@ module shell_top (
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) s_axi_debug_hub ();
     `AXI_ASSIGN_S2I(s_axi_debug_hub, s_axi_debug_hub)
     {% endif %}
-    {% if cnfg.fpga_arch == 'versal' and cnfg.shell_idx == 0 %}
+    {% if cnfg.fpga_arch == 'versal' %}
 
     // Arm cores: control aperture from the static layer
     AXI4L s_axi_arm ();
