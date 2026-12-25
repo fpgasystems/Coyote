@@ -77,7 +77,7 @@ cp "$C/coyote-arm.bb" project-spec/meta-user/recipes-apps/coyote-arm/
 cp "$C/kernel.cfg" project-spec/meta-user/recipes-kernel/linux/linux-xlnx/bsp.cfg
 cp "$C/u-boot.cfg" project-spec/meta-user/recipes-bsp/u-boot/files/bsp.cfg
 BSP=project-spec/meta-user/conf/petalinuxbsp.conf
-sed -i '/^SERIAL_CONSOLES\|coyote-arm\|usermod -p/d' $BSP
+sed -i '/^SERIAL_CONSOLES\|coyote-arm\|usermod -p\| xrt"/d' $BSP
 # Root login (root/root) on the console: PetaLinux 2025 leaves root locked
 echo "EXTRA_USERS_PARAMS:append = \" usermod -p '$(openssl passwd -6 root | sed 's/\$/\\$/g')' root;\"" >> $BSP
 echo 'SERIAL_CONSOLES = "115200;hvc0"' >> $BSP
@@ -92,8 +92,18 @@ if [ "@ARM_APP_DIR@" != "0" ]; then
     echo 'EXTERNALSRC:pn-coyote-arm-app = "@ARM_APP_DIR@"' >> $BSP
     echo 'IMAGE_INSTALL:append = " coyote-arm-app"' >> $BSP
 fi
+# AIE_ARM: XRT (with its driver zocl), which loads the AI Engine graphs; the programs of ARM_APP_DIR may install the xclbins of <build>/aie
+# (CYT_AIE_DIR), which are outside their sources, so they are rebuilt on every run
+if [ "@AIE_ARM@" = "1" ]; then
+    echo 'IMAGE_INSTALL:append = " xrt"' >> $BSP
+    echo 'DEPENDS:append:pn-coyote-arm-app = " xrt"' >> $BSP
+    echo 'EXTRA_OECMAKE:append:pn-coyote-arm-app = " -DCYT_AIE_DIR=@CMAKE_BINARY_DIR@/aie"' >> $BSP
+fi
 petalinux-config --silentconfig
 
+if [ "@AIE_ARM@" = "1" ] && [ "@ARM_APP_DIR@" != "0" ]; then
+    petalinux-build -c coyote-arm-app -x cleansstate
+fi
 petalinux-build
 touch .coyote_built
 # Linux must see the memory of the Arm cores only: one memory node, memory@0 of coyote_arm.dtsi (V80 2 GiB at 0x0; VCK5000 also

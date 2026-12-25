@@ -31,3 +31,6 @@ LICENSE = "CLOSED"
 inherit cmake externalsrc
 EXTERNALSRC_SYMLINKS = ""
 DEPENDS = "coyote-arm"
+
+# Data of the programs, e.g. AI Engine xclbins (AIE_ARM), in /usr/share/coyote
+FILES:${PN} += "${datadir}/coyote"
