@@ -175,7 +175,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_AIE`, `N_AIE_AXI`, `AIE_F`, `NR_AIE` | 0, 1, 1000, 6 | 0/1, `N_REGIONS*N_AIE_AXI` 1..8, MHz, stages | AI Engine streams `axis_aie_send/recv[N_AIE_AXI]`, graphs from the apps' `aie/` folders ([aie.md](../services/aie.md)) | VCK5000 only; needs `aiecompiler` on the `PATH` |
-| `AIE_ARM` | 0 | 0/1 | The Arm cores reach the AI Engine configuration port, for Linux on them ([aie.md](../services/aie.md)) | `EN_AIE`, `EN_ARM`, `BUILD_LINUX` |
+| `AIE_ARM` | 0 | 0/1 | Linux on the Arm cores loads the AI Engine graphs (xclbins) instead of the device image ([aie.md](../services/aie.md#6-loading)) | `EN_AIE`, `EN_ARM`, `BUILD_LINUX`; needs `xclbinutil` (Vitis) on the `PATH` |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
 | `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_WBS`=4 | |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
@@ -244,7 +244,7 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1, vck5000: 4), not a user parameter.
-- `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`; `AIE_ARM` without `EN_AIE`, `EN_ARM` or `BUILD_LINUX`.
+- `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`; `AIE_ARM` without `EN_AIE`, `EN_ARM` or `BUILD_LINUX`, or without `xclbinutil` on the `PATH`.
 - `RANDOM_VAR` not an integer in 0..4294967295 (all flows; checked after the app flow's `export.cmake` import).
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell. An `EN_ARM` shell exports its Arm keys (`ARM_CFG_TCL` in `export.cmake`), so apps get the same `axi_arm_ctrl`/`arm_irq_<k>` ports; the Versal app flow itself is unsupported (BLD-06).
 - `EN_ARM`: device not V80 or VCK5000; `PCIE_BIFURCATED=1`; `EN_TCP` with DDR card memory; a window or interrupt line breaking the rules in §4.1; neither a window nor a line (allowed with `AIE_ARM`). `make sim` fails (no PS model).
@@ -333,9 +333,9 @@ Defined in `gen_targets` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake
 | `flow_dyn_versal.tcl` | `app` (PR, Versal) | No subdivide/recombine: loads `static_synthed_<dev>_gen<N>.dcp` (scoped `inst_static`; static flow: this build's `static_synthed.dcp`, unscoped as in `link.tcl`), `shell_synthed.dcp`, user dcps + `FPLAN_PATH`; PnR each config; config 0 also saved as `shell_{linked,opted,placed,phys_opted,routed}.dcp`. Requires `FPLAN_PATH`, `EN_SHELL_PBLOCK=0`. `PCIE_BIFURCATED`: also `static/bifurcated`, shell 1's netlist and user dcps (suffix `_1`) and its `cfg(n_reg_1)` wrappers as further reconfig partitions |
 | `flow_app.tcl` | `app` (app flow) | Per config: link user dcps against `${SHELL_PATH}/checkpoints/shell_routed_locked.dcp` and PnR |
 | `bitgen.tcl` | `bitgen` | Non-PR: open `shell_routed.dcp`; PR: open each `config_<i>/shell_routed_c<i>.dcp` for the vFPGA partials, then (shell/static flow) US+ nested: open `shell_recombined.dcp` -> `shell_top.bin` + `cyt_top.bit`; US+ `EN_SHELL_PBLOCK=0` and Versal: reopen `shell_routed.dcp` (saved from config 0 by `flow_dyn`) -> `cyt_top.*` only; writes `.ltx` probes. Every image is written once per enabled variant (`variants`, see `COMPRESSED_BITSTREAM`) |
-| `fix_bif.py` | `bitgen`, `linux_pdi` (Versal) | Inserts `boot_device { pcie }` into the `.bif` after the `id =` of the top-level section (`bitstream_master:` on the V80, `new_bif:` on the VCK5000), and fails if there is none; with a second argument (`EN_AIE`, static flow without PR) appends the AI Engine graph as `aie_image`; then `bootgen -arch versal` regenerates `cyt_top.pdi` so it can be loaded through PCIe. `--linux`: the `linux_pdi` target (§6) |
+| `fix_bif.py` | `bitgen`, `linux_pdi` (Versal) | Inserts `boot_device { pcie }` into the `.bif` after the `id =` of the top-level section (`bitstream_master:` on the V80, `new_bif:` on the VCK5000), and fails if there is none; with a second argument (`EN_AIE` without `AIE_ARM`, static flow without PR) appends the AI Engine graph as `aie_image`; then `bootgen -arch versal` regenerates `cyt_top.pdi` so it can be loaded through PCIe. `--linux`: the `linux_pdi` target (§6) |
 | `comp_hls.tcl` | `project` | For each `hls/<kernel>/` dir: copies sources, `csynth_design`, `export_design -ipname <kernel>_hls_ip -vendor user.org -version 1.0`, copies to `iprepo/<kernel>_hls_ip`. Clock = `UCLK_P` if `EN_UCLK` else `ACLK_P`, uncertainty `HLS_CLOCK_UNCERTAINTY`%. Top function name must equal directory/file name `<kernel>` |
-| `comp_aie.tcl` | `project` (`EN_AIE`) | PLIO placement per vFPGA band; writes `<build>/aie/aie_pins.xdc` (added by `link.tcl`), `coyote_plio.h`, `aie_top.cpp` (the vFPGAs' `aie/graph.h`), runs `aiecompiler` into `<build>/aie/Work` (skipped without graphs); see [aie.md](../services/aie.md) |
+| `comp_aie.tcl` | `project` (`EN_AIE`) | PLIO placement per vFPGA band; writes `<build>/aie/aie_pins.xdc` (added by `link.tcl`), `coyote_plio.h`, `aie_top.cpp` (the vFPGAs' `aie/graph.h`), runs `aiecompiler` into `<build>/aie/Work` (skipped without graphs); `AIE_ARM`: also the `aie/graph_<v>.h` variants (`aie_top_<v>.cpp`, `Work_<v>`) and an xclbin per variant (`bootgen`, `xclbinutil`); see [aie.md](../services/aie.md) |
 | `comp_spinal.tcl` | `project` | For each `spinal/<kernel>/*.scala`: copies [build.sbt](../../../scripts/apps/build.sbt) (SpinalHDL 1.14.2, Scala 2.13.18), `sbt "runMain <kernel>Verilog"`, expects `gen/*.v`; needs `sbt` + JDK >= 11; exits silently if no spinal kernels |
 
 ### IP instantiation scripts ([scripts/ip_inst/](../../../scripts/ip_inst/))
@@ -362,7 +362,7 @@ Build dir layout (`<build>` = cmake binary dir):
 | `checkpoints/{static,shell,config_<i>}/`, `checkpoints/*.dcp` | `*_synthed.dcp`, `shell_{linked,opted,placed,phys_opted,routed}.dcp`, `shell_subdivided/recombined/routed_locked.dcp`, `static_routed_locked.dcp` (static flow with `EN_SHELL_PBLOCK=1`) |
 | `reports/`, `logs/` | utilization/timing/DRC per stage and config |
 | `bitstreams/` | Final images, below |
-| `aie/` | `EN_AIE`: `comp_aie.tcl` outputs (`aie_pins.xdc`, `coyote_plio.h`, `aie_top.cpp`, `aiecompiler.log`, `Work/` with the CDOs for `bitgen`) |
+| `aie/` | `EN_AIE`: `comp_aie.tcl` outputs (`aie_pins.xdc`, `coyote_plio.h`, `aie_top.cpp`, `aiecompiler.log`, `Work/` with the CDOs for `bitgen`); `AIE_ARM`: also `aie_top_<v>.cpp`, `Work_<v>/` and the xclbins `graph.xclbin`, `graph_<v>.xclbin` |
 | `*_1`, `*_1.tcl`, `iprepo_1/` | `PCIE_BIFURCATED`: shell 1's scripts, projects, HLS IPs, netlists and reports, named as shell 0's with `_1` appended (§2.1) |
 
 | Flow / arch | File | Use |

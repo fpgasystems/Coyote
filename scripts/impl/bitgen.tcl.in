@@ -71,8 +71,8 @@ if {$cfg(en_pr) eq 0} {
                 # Therefore, a utility script 'fix_bif.py' is provided to modify the BIF file accordingly
                 # Once the modified BIF file is created, bootgen is used to generate the "new" PDI
                 exec rm "$bit_dir/cyt_top$sfx.pdi"
-                if {$cfg(en_aie) eq 1 && [file exists "$build_dir/aie/Work/ps/cdo"]} {
-                    # The AI Engine graph (comp_aie.tcl), which the PLM loads and starts with the device
+                if {$cfg(en_aie) eq 1 && $cfg(aie_arm) eq 0 && [file exists "$build_dir/aie/Work/ps/cdo"]} {
+                    # The AI Engine graph (comp_aie.tcl), which the PLM loads and starts with the device; with AIE_ARM, Linux loads it
                     exec python fix_bif.py "$bit_dir/cyt_top$sfx.bif" "$build_dir/aie/Work/ps/cdo"
                 } else {
                     exec python fix_bif.py "$bit_dir/cyt_top$sfx.bif"

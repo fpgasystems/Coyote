@@ -189,8 +189,8 @@ set(N_AIE_AXI 1 CACHE STRING "Number of AI Engine streams per vFPGA")
 # Clock of the AI Engine array
 set(AIE_F 1000 CACHE STRING "AI Engine clock frequency [MHz]")
 
-# The Arm cores also reach the configuration port of the array, so that Linux on them can load and control graphs (XRT); needs EN_ARM=1
-# and BUILD_LINUX=1
+# Graphs loaded and controlled at run time by Linux on the Arm cores (XRT), instead of with the device image: the Arm cores reach the
+# configuration port of the array, and each graph (aie/graph.h, aie/graph_<v>.h) becomes an AIE-only xclbin; needs EN_ARM=1 and BUILD_LINUX=1
 set(AIE_ARM 0 CACHE STRING "Load the AI Engine graphs from Linux on the Arm cores")
 
 ##
@@ -796,6 +796,10 @@ macro(validation_checks_hw)
                 set(AIE_ARM 1)
                 if(NOT EN_ARM OR NOT BUILD_LINUX)
                     message(FATAL_ERROR "AIE_ARM=1 needs EN_ARM=1 and BUILD_LINUX=1.")
+                endif()
+                find_program(XCLBINUTIL xclbinutil)
+                if(NOT XCLBINUTIL)
+                    message(FATAL_ERROR "AIE_ARM=1 requires xclbinutil (Vitis) on the PATH.")
                 endif()
             else()
                 set(AIE_ARM 0)
