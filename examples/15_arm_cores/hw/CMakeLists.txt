@@ -30,8 +30,8 @@ set(CYT_DIR ${CMAKE_SOURCE_DIR}/../../../)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CYT_DIR}/cmake)
 find_package(CoyoteHW REQUIRED)
 
-project(example_17_arm_cores)
-message("*** Coyote Example 17: Arm cores [Hardware] ***")
+project(example_15_arm_cores)
+message("*** Coyote Example 15: Arm cores [Hardware] ***")
 
 set(BUILD_STATIC 1)
 set(BUILD_SHELL 0)

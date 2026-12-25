@@ -26,7 +26,7 @@
 
 # CMake configuration
 cmake_minimum_required(VERSION 3.16)
-project(example_17_arm_cores)
+project(example_15_arm_cores)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -35,7 +35,7 @@ endif()
 # The Arm cores cannot be simulated, so this example has no simulation build (EN_SIM)
 add_subdirectory(../../../sw ${CMAKE_BINARY_DIR}/coyote)
 
-message("*** Coyote Example 17: Arm cores [Software] ***")
+message("*** Coyote Example 15: Arm cores [Software] ***")
 
 # Directory containing the executable(s) to be compiled
 set(TARGET_DIR "${CMAKE_SOURCE_DIR}/src/")

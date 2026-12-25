@@ -29,8 +29,8 @@ set(CYT_DIR ${CMAKE_SOURCE_DIR}/../../../)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CYT_DIR}/cmake)
 find_package(CoyoteHW REQUIRED)
 
-project(example_16_aie_matmul)
-message("*** Coyote Example 16: Matrix multiplication on the AI Engine [Hardware] ***")
+project(example_14_aie_matmul)
+message("*** Coyote Example 14: Matrix multiplication on the AI Engine [Hardware] ***")
 
 # The AI Engine is only supported on the VCK5000, which has no prebuilt static layer: static flow, without a shell floorplan
 set(BUILD_STATIC 1)

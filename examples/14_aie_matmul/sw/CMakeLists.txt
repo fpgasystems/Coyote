@@ -28,7 +28,7 @@
 # Coyote has its own internal build system, which must be sourced when compiling software
 # This can be done using find_package(CoyoteSW REQUIRED)
 cmake_minimum_required(VERSION 3.16)
-project(example_16_aie_matmul)
+project(example_14_aie_matmul)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)

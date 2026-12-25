@@ -27,7 +27,7 @@
 # Programs for the Arm cores, built into their Linux image (ARM_APP_DIR in hw/CMakeLists.txt) and installed into /usr/bin
 # They can also be built on the Arm cores, or cross-compiled against an installed sw/arm
 cmake_minimum_required(VERSION 3.16)
-project(example_17_arm_cores_arm CXX)
+project(example_15_arm_cores_arm CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED True)

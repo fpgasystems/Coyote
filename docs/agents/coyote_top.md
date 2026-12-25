@@ -118,8 +118,8 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [10_app_reconfiguration](../../examples/10_app_reconfiguration/) | App reconfiguration + background service | `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `cService`, `cFunc`, `cConn` |
 | [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+, VCK5000) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
-| [16_aie_matmul](../../examples/16_aie_matmul/) | Matrix multiplication on the AI Engine (VCK5000) | `EN_AIE`, `axis_aie_*`, `aie/graph.h` ([aie.md](services/aie.md)) |
-| [17_arm_cores](../../examples/17_arm_cores/) | Arm cores (V80, VCK5000): latency of control windows and interrupts; vector addition in card memory shared with the host and the Arm cores | `EN_ARM`, `axi_arm_ctrl`, `arm_irq_<k>`, `ARM_SHARED_SIZE`, `BUILD_LINUX`, `ARM_APP_DIR`, `cThreadArm` |
+| [14_aie_matmul](../../examples/14_aie_matmul/) | Matrix multiplication on the AI Engine (VCK5000) | `EN_AIE`, `axis_aie_*`, `aie/graph.h` ([aie.md](services/aie.md)) |
+| [15_arm_cores](../../examples/15_arm_cores/) | Arm cores (V80, VCK5000): latency of control windows and interrupts; vector addition in card memory shared with the host and the Arm cores | `EN_ARM`, `axi_arm_ctrl`, `arm_irq_<k>`, `ARM_SHARED_SIZE`, `BUILD_LINUX`, `ARM_APP_DIR`, `cThreadArm` |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 

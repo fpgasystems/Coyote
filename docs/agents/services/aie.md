@@ -12,7 +12,7 @@ Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every othe
 | [fix_bif.py.in](../../../scripts/impl/fix_bif.py.in) (`add_aie_image`), [bitgen.tcl.in](../../../scripts/impl/bitgen.tcl.in) | add the graph (`aie_image`, CDOs from `aiecompiler`) to `cyt_top.pdi` (boot mode only) |
 | [link.tcl.in](../../../scripts/impl/link.tcl.in) | adds `<build>/aie/aie_pins.xdc` |
 | [cr_sim.tcl.in](../../../scripts/cr_prjcts/cr_sim.tcl.in) | `make sim` fails with `EN_AIE` (no AI Engine model) |
-| [examples/16_aie_matmul](../../../examples/16_aie_matmul/) | 32x32 int16 matrix multiplication on one AIE tile: A and B on two streams in, C on one out, one vFPGA |
+| [examples/14_aie_matmul](../../../examples/14_aie_matmul/) | 32x32 int16 matrix multiplication on one AIE tile: A and B on two streams in, C on one out, one vFPGA |
 
 ## 1. Configuration ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake))
 
