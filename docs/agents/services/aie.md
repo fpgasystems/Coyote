@@ -63,6 +63,8 @@ The PL interface tiles are columns 6 to 44 (39 sites `AIE_PL_X5Y0`..`AIE_PL_X43Y
 - **ARM mode (`AIE_ARM=1`):** Linux on the Arm cores loads, configures and swaps graphs at run time with XRT, without reprogramming the FPGA. `bitgen.tcl` adds no `aie_image`, so the array has no graph at boot.
   - Graphs: `comp_aie.tcl` compiles one top graph per variant: `aie_top.cpp` (the `graph.h` of every vFPGA) into `Work`, and for the suffix `_<v>` of each `aie/graph_<v>.h`, `aie_top_<v>.cpp` into `Work_<v>`, in which the vFPGAs without a `graph_<v>.h` keep their `graph.h`. All variants share `coyote_plio.h`, the PLIO names and `--pl-freq`, so each fits the PLIO placement of the bitstream.
   - xclbins: each variant becomes `<build>/aie/graph.xclbin` or `graph_<v>.xclbin` (log `xclbin[_<v>].log`): `bootgen` packs the CDOs `aie_cdo_{reset,clock_gating,error_handling,elfs,init}.bin` into a PDI (no `enable`: `xrt::graph::run` starts the graph), `xclbinutil` adds the sections `PDI`, `AIE_METADATA` (`Work/ps/c_rts/aie_control_config.json`) and `AIE_RESOURCES` (`Work/config/aie_resources.bin`) and the action mask `LOAD_AIE`. The graph is `top` in XRT; its run-time parameters have the names of `aie_control_config.json` (e.g. `top.vfpga_0.<kernel>.in[<i>]`).
+  - Linux ([build_linux.sh.in](../../../scripts/linux/build_linux.sh.in)): XRT (with `libxaiengine`; it pulls in its driver `zocl`) in the image; `coyote_arm.dtsi` adds the node `zyxclmm_drm` (`xlnx,zocl-versal`), the AI Engine node comes from the XSA (APU path, §2). The programs of `ARM_APP_DIR` are built against XRT and get `-DCYT_AIE_DIR=<build>/aie`, from which they may install xclbins into `/usr/share/coyote`. Loading (XRT, `xrt::aie::device`): `load_xclbin`, `reset_array()`, `load_xclbin` again ([AIE-05](../known_issues.md#ai-engine-vck5000)); zocl hands the `PDI` section to the PLM (fpga_manager, PMC path), the AI Engine driver controls the array through the APU path. Then `xrt::graph(device, uuid, "top")`: `run` and `update` of run-time parameters.
+  - Swap: the vFPGA stops sending and reads all outputs before the next load; data still in the graph is lost (AIE-02). Without a graph (at boot, or between loads) the PLIOs are not configured (unverified: `tready` low).
 
 ## 7. Simulation
 
@@ -70,4 +72,4 @@ Not supported: `make sim` stops with an error when `EN_AIE` is set (`cr_sim.tcl`
 
 ## 8. Limits
 
-Known issues AIE-01 to AIE-04 in [known_issues.md](../known_issues.md#ai-engine-vck5000). At most 8 streams per direction (one per PLIO pair, `N_REGIONS * N_AIE_AXI <= 8`): 8 x 128 bits x 250 MHz = 32 GB/s per direction, far below the array's PLIO total (39 tiles x 8 in / 6 out x 64 bits).
+Known issues AIE-01 to AIE-05 in [known_issues.md](../known_issues.md#ai-engine-vck5000). At most 8 streams per direction (one per PLIO pair, `N_REGIONS * N_AIE_AXI <= 8`): 8 x 128 bits x 250 MHz = 32 GB/s per direction, far below the array's PLIO total (39 tiles x 8 in / 6 out x 64 bits).

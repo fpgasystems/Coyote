@@ -1006,6 +1006,11 @@ macro(validation_checks_hw)
             endif()
             string(APPEND ARM_CFG_TCL "\nset cfg(arm_shared_size)        ${ARM_SHARED_SIZE}")
 
+            # AIE_ARM: XRT's driver zocl, which loads the AI Engine graphs (the AI Engine node comes from the hardware description)
+            if(AIE_ARM)
+                string(APPEND ARM_DTS "\tzyxclmm_drm {\n\t\tcompatible = \"xlnx,zocl-versal\";\n\t};\n")
+            endif()
+
             # Linux memory: the memory of the Arm cores only, V80 DDR_LOW0 (2 GiB at 0x0), VCK5000 controller 0 (DDR_LOW0 and its
             # upper half in DDR_LOW1, at 0x8_0000_0000); system-user.dtsi deletes the card-memory nodes, build_linux.sh checks system.dtb
             if(FDEV_NAME STREQUAL "vck5000")
