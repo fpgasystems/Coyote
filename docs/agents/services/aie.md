@@ -6,7 +6,7 @@ Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every othe
 
 | Path | Role |
 |---|---|
-| [cr_aie.tcl](../../../hw/bd/versal/cr_aie.tcl) | `create_aie`: `ai_engine_0` in the static block design (`design_static`, sourced from [cr_pci.tcl](../../../hw/bd/versal/cr_pci.tcl)), configuration path from the PMC, `N_REGIONS * N_AIE_AXI` ports `axis_aie_in_<k>`/`axis_aie_out_<k>`, and `aie_aclk` |
+| [cr_aie.tcl](../../../hw/bd/versal/cr_aie.tcl) | `create_aie`: `ai_engine_0` in the static block design (`design_static`, sourced from [cr_pci.tcl](../../../hw/bd/versal/cr_pci.tcl)), configuration path from the PMC, `N_REGIONS * N_AIE_AXI` ports `axis_aie_in_<k>`/`axis_aie_out_<k>`, and `aie_aclk`; `connect_aie_arm` (`AIE_ARM`): configuration path from the APU |
 | [comp_aie.tcl.in](../../../scripts/apps/comp_aie.tcl.in) | `make project` step: PLIO placement and bands, writes `<build>/aie/{aie_pins.xdc, coyote_plio.h, aie_top.cpp}`, runs `aiecompiler` into `<build>/aie/Work` |
 | [dynamic_top_tmplt.txt](../../../hw/templates/common/dynamic_top_tmplt.txt) (`AI ENGINE`) | `axis_reg_array` (128-bit `axis_reg`, IP `axis_register_slice_128`) -> clock crossing (`EN_UCLK`, `axis_clock_converter_aie`) -> `axis_decoupler` -> user wrapper |
 | [fix_bif.py.in](../../../scripts/impl/fix_bif.py.in) (`add_aie_image`), [bitgen.tcl.in](../../../scripts/impl/bitgen.tcl.in) | add the graph (`aie_image`, CDOs from `aiecompiler`) to `cyt_top.pdi` |
@@ -22,6 +22,7 @@ Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every othe
 | `N_AIE_AXI` | 1 | streams per vFPGA and direction; `1 <= N_REGIONS * N_AIE_AXI <= 8` |
 | `AIE_F` | 1000 | AIE clock in MHz (`AIE_CORE_REF_CTRL_FREQMHZ` of `ai_engine_0`) |
 | `NR_AIE` | 6 | register slices (`axis_reg_array`) per stream and direction |
+| `AIE_ARM` | 0 | the APU also reaches the configuration port of the array (§2), for Linux on the Arm cores; normalised to 0/1; needs `EN_ARM=1` and `BUILD_LINUX=1`, and the vFPGAs then need no Arm control window or interrupt line |
 
 `lynx_pkg` (only with `EN_AIE`): `` `define EN_AIE``, `N_AIE_AXI`, `N_AIE_CHAN = N_REGIONS * N_AIE_AXI`, `AXI_AIE_BITS = 128`, `N_REG_DYN_AIE`. `EN_AIE` is independent of the ARM cores.
 
@@ -33,7 +34,7 @@ Single-architecture: Versal, **VCK5000 only** (`EN_AIE=1` is fatal on every othe
 - Back-pressure is per stream through the PLIO. The vFPGA must keep reading `axis_aie_recv`, or its graph stalls.
 - Shell path per stream (`dynamic_top`, at `aclk`): `axis_reg_array #(.DATA_BITS(AXI_AIE_BITS))` (`NR_AIE` stages) -> `axis_clock_converter_aie` to `uclk` (only with `EN_UCLK`) -> `axis_decoupler` with the decouple bit of the owning vFPGA (pass-through without `EN_PR`, which the VCK5000 does not support) -> `user_wrapper` (no registers, no credits) -> user logic.
 - Up the hierarchy (`N_AIE_CHAN` streams): `dynamic_top` `s/m_axis_aie[N_AIE_CHAN]` -> `shell_top` flat ports `s/m_axis_aie_<k>_*` and `aie_aclk` (= `aclk`) -> `cyt_top` -> `static_top` `s/m_axis_aie`, `aie_aclk` -> `design_static` ports `axis_aie_in/out_<k>` -> `ai_engine_0` `S<k>_AXIS`/`M<k>_AXIS` (128 bits, `IS_REGISTERED`). The PLIOs run on the shell clock (`ACLK_F`); `aiecompiler --pl-freq=ACLK_F`.
-- Configuration of the array: `axi_noc_0` `M04_AXI` (category `aie`, clock `ai_engine_0/s00_axi_aclk` on `aclk5`) -> `ai_engine_0/S00_AXI`, reached from `PMC_NOC_AXI_0` at `0x200_0000_0000` (4 GiB, `AIE_ARRAY_0`). GMIOs (`NUM_MI_AXI 0`) and the APU path are not connected.
+- Configuration of the array: `axi_noc_0` `M04_AXI` (category `aie`, clock `ai_engine_0/s00_axi_aclk` on `aclk5`) -> `ai_engine_0/S00_AXI`, reached from `PMC_NOC_AXI_0` at `0x200_0000_0000` (4 GiB, `AIE_ARRAY_0`). With `AIE_ARM`, also from the APU: `connect_aie_arm` (called at the end of the VCK5000 DDR block of `cr_pci.tcl`) adds an INI master `M<N_DDR_CHAN>_INI` to `axi_noc_arm` (`FPD_CCI_NOC_0..3`), routed to `axi_noc_0/S00_INI` -> `M04_AXI`, and maps `AIE_ARRAY_0` at the same address for `FPD_CCI_NOC_0..3`. GMIOs (`NUM_MI_AXI 0`) are not connected.
 
 ## 3. PLIO placement and bands ([comp_aie.tcl.in](../../../scripts/apps/comp_aie.tcl.in))
 
