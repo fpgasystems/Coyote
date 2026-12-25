@@ -11,7 +11,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | [static_top_tmplt.txt (Versal)](../../../hw/templates/versal/static_top_tmplt.txt) | Jinja template of `static_top` for V80 (QDMA, `pr_ctrl_versal`) |
 | [cr_pci.tcl (US+)](../../../hw/bd/ultrascale_plus/cr_pci.tcl) | Block design `design_static`: XDMA, clk_wiz, reset controllers, address segments |
 | [cr_pci.tcl (Versal)](../../../hw/bd/versal/cr_pci.tcl) | Block design `design_static`: CIPS (CPM5 QDMA), AXI NoC, smartconnects, clk_wizard |
-| [cr_aie.tcl](../../../hw/bd/versal/cr_aie.tcl) | VCK5000 with `EN_AIE`: `ai_engine_0` in `design_static`, configured from the PMC through `axi_noc_0/M04_AXI` (`0x200_0000_0000`), `N_REGIONS * N_AIE_AXI` streams `axis_aie_in/out_<k>` at the input clock `aie_aclk` ([aie.md](../services/aie.md)) |
+| [cr_aie.tcl](../../../hw/bd/versal/cr_aie.tcl) | VCK5000 with `EN_AIE`: `ai_engine_0` in `design_static`, configured from the PMC through `axi_noc_0/M04_AXI` (`0x200_0000_0000`), with `AIE_ARM` also from the APU (`connect_aie_arm`, [aie.md](../services/aie.md#2-interface-and-data-path)), `N_REGIONS * N_AIE_AXI` streams `axis_aie_in/out_<k>` at the input clock `aie_aclk` ([aie.md](../services/aie.md)) |
 | [static_slave.sv](../../../hw/hdl/static/static_slave.sv) | Static AXI4-Lite register file (PR control, DMA stats, QDMA prefetch tag) |
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv) | Selects decouple/eos_resetn source: SW register vs VIO |
 | [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Register slicing + decoupling of all static<->shell interfaces; instantiates `wback_dma` |
@@ -112,7 +112,7 @@ The on-board DDR4 controller is in the static layer on every V80 build: the Arm 
 ### Card memory and DDR (VCK5000)
 
 The four DDR4 controllers are in the static layer on every VCK5000 build, so that the Arm cores reach them. As on the V80, the shell connects through fixed ports (`s_axi_ddr[6]` on `xclk`, drain decoupler and `NR_ST_S0` slices), so that a prebuilt static layer can serve every shell. Layout: [../services/memory.md](../services/memory.md) section 5.5.
-- `cr_pci.tcl` (block `DDR`, VCK5000 branch): `inst_ddrmc_noc` (a NoC per controller; per port `axi_rw_split.v` and a read and a write NMU in the controller's column), `axi_noc_arm` (APU, NMU remaps to the card addresses) and the PMC's INI link to controller 0. Controller 0 is the Arm memory (`DDR_LOW0` and `DDR_LOW1`) and has no shell port; controllers 1..3 have two ports each. Pins in [static/impl](../../../hw/constraints/vck5000/static/impl/).
+- `cr_pci.tcl` (block `DDR`, VCK5000 branch): `inst_ddrmc_noc` (a NoC per controller; per port `axi_rw_split.v` and a read and a write NMU in the controller's column), `axi_noc_arm` (APU, NMU remaps to the card addresses; with `AIE_ARM` one more INI link, to the AI Engine: `connect_aie_arm`) and the PMC's INI link to controller 0. Controller 0 is the Arm memory (`DDR_LOW0` and `DDR_LOW1`) and has no shell port; controllers 1..3 have two ports each. Pins in [static/impl](../../../hw/constraints/vck5000/static/impl/).
 
 ## 3. UltraScale+ vs Versal
 

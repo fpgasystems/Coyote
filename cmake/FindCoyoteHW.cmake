@@ -193,6 +193,10 @@ set(N_AIE_AXI 1 CACHE STRING "Number of AI Engine streams per vFPGA")
 # Clock of the AI Engine array
 set(AIE_F 1000 CACHE STRING "AI Engine clock frequency [MHz]")
 
+# The Arm cores also reach the configuration port of the array, so that Linux on them can load and control graphs (XRT); needs EN_ARM=1
+# and BUILD_LINUX=1
+set(AIE_ARM 0 CACHE STRING "Load the AI Engine graphs from Linux on the Arm cores")
+
 ##
 ## RECONFIGURATION
 ##
@@ -791,8 +795,20 @@ macro(validation_checks_hw)
             if(NOT AIE_COMPILER)
                 message(FATAL_ERROR "EN_AIE requires aiecompiler (Vitis) on the PATH.")
             endif()
+            if(AIE_ARM)
+                set(AIE_ARM 1)
+                if(NOT EN_ARM OR NOT BUILD_LINUX)
+                    message(FATAL_ERROR "AIE_ARM=1 needs EN_ARM=1 and BUILD_LINUX=1.")
+                endif()
+            else()
+                set(AIE_ARM 0)
+            endif()
         else()
             set(EN_AIE 0)
+            if(AIE_ARM)
+                message(FATAL_ERROR "AIE_ARM=1 needs EN_AIE=1.")
+            endif()
+            set(AIE_ARM 0)
         endif()
 
         # Number of configurations needs to be 1 without PR
@@ -960,8 +976,9 @@ macro(validation_checks_hw)
                 string(APPEND ARM_CFG_TCL "\nset cfg(arm_irq_${k}_vfpga)        ${ARM_IRQ_${k}_VFPGA}")
             endforeach()
 
-            if(NOT EN_ARM_CTRL AND NOT EN_ARM_IRQ)
-                message(FATAL_ERROR "EN_ARM=1 needs at least one control window (ARM_CTRL_VFPGA_<i>_SIZE) or interrupt line (ARM_IRQ_<k>_VFPGA).")
+            # With AIE_ARM, the Arm cores load the AI Engine graphs, so the vFPGAs need no window or line
+            if(NOT EN_ARM_CTRL AND NOT EN_ARM_IRQ AND NOT AIE_ARM)
+                message(FATAL_ERROR "EN_ARM=1 needs at least one control window (ARM_CTRL_VFPGA_<i>_SIZE) or interrupt line (ARM_IRQ_<k>_VFPGA), or AIE_ARM=1.")
             endif()
 
             # Shared memory: the top of every card-memory block, which the driver does not allocate (ARM_SHARED_REG). DDR only (no APU path to HBM)

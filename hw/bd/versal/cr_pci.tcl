@@ -1437,6 +1437,11 @@ proc cr_bd_design_static { parentCell } {
     set_property CONFIG.CONNECTIONS "[get_property CONFIG.CONNECTIONS $pmc] M00_INI {read_bw {100} write_bw {100}}" $pmc
     connect_bd_intf_net [get_bd_intf_pins axi_noc_0/M00_INI] [get_bd_intf_pins inst_ddrmc_noc/pmc_ini]
 
+    # AIE_ARM: the APU also reaches the AI Engine configuration port (cr_aie.tcl)
+    if {$cnfg(aie_arm) eq 1} {
+      connect_aie_arm
+    }
+
     # Each port sees only its controller (axi_rw_split.v sends other addresses to 0, which is not mapped)
     assign_bd_address [get_bd_addr_segs {inst_ddrmc_noc/noc_*/S*_AXI/* inst_ddrmc_noc/noc_*/S*_INI/* inst_ddrmc_noc/split_*/s_axi/*}]
   }

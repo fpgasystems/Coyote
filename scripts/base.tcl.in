@@ -105,6 +105,7 @@ set cfg(en_wb)                  ${EN_WB}
 set cfg(en_aie)                 ${EN_AIE}
 set cfg(n_aie_axi)              ${N_AIE_AXI}
 set cfg(aie_f)                  ${AIE_F}
+set cfg(aie_arm)                ${AIE_ARM}
 set cfg(en_rdma)                ${EN_RDMA}
 set cfg(en_tcp)                 ${EN_TCP}   
 set cfg(en_sniffer)             ${EN_SNIFFER}

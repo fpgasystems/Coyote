@@ -176,6 +176,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
 | `EN_AIE`, `N_AIE_AXI`, `AIE_F`, `NR_AIE` | 0, 1, 1000, 6 | 0/1, `N_REGIONS*N_AIE_AXI` 1..8, MHz, stages | AI Engine streams `axis_aie_send/recv[N_AIE_AXI]`, graphs from the apps' `aie/` folders ([aie.md](../services/aie.md)) | VCK5000 only; needs `aiecompiler` on the `PATH` |
+| `AIE_ARM` | 0 | 0/1 | The Arm cores reach the AI Engine configuration port, for Linux on them ([aie.md](../services/aie.md)) | `EN_AIE`, `EN_ARM`, `BUILD_LINUX` |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
 | `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_RDMA_CHAN`, `N_WBS`=4 | Not V80 (fatal) |
 | `N_RDMA_AXI` | 1 | >=1 | RDMA AXI streams/vFPGA | |
@@ -242,9 +243,9 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1, vck5000: 4), not a user parameter.
-- `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`.
+- `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`; `AIE_ARM` without `EN_AIE`, `EN_ARM` or `BUILD_LINUX`.
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell. An `EN_ARM` shell exports its Arm keys (`ARM_CFG_TCL` in `export.cmake`), so apps get the same `axi_arm_ctrl`/`arm_irq_<k>` ports; the Versal app flow itself is unsupported (BLD-06).
-- `EN_ARM`: device not V80 or VCK5000; `PCIE_BIFURCATED=1`; `EN_TCP` or `EN_RDMA` with DDR card memory; a window or interrupt line breaking the rules in §4.1; neither a window nor a line. `make sim` fails (no PS model).
+- `EN_ARM`: device not V80 or VCK5000; `PCIE_BIFURCATED=1`; `EN_TCP` or `EN_RDMA` with DDR card memory; a window or interrupt line breaking the rules in §4.1; neither a window nor a line (allowed with `AIE_ARM`). `make sim` fails (no PS model).
 - Warnings: `SHELL_PROBE == STATIC_PROBE` in shell flow; Versal+`HBM_SPLIT=1` (reset to 0).
 - `load_apps()` fatals on wrong argument count, missing `VFPGA_C<i>_<j>` key or a key with != 1 value.
 

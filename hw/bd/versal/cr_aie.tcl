@@ -26,7 +26,8 @@
 # AI Engine (EN_AIE, VCK5000): the ai_engine IP and its streams to and from the vFPGAs, in the static block design. The PLM loads the graph
 # (aie_image in cyt_top.pdi, bitgen.tcl) through the NoC, from PMC_NOC_AXI_0 to the configuration port of the array. Each of the
 # N_REGIONS * N_AIE_AXI streams has 128 bits per direction, axis_aie_in_<k> into the array and axis_aie_out_<k> out of it, at aie_aclk (the
-# shell clock aclk); comp_aie.tcl places their PLIOs (aie_pins.xdc). GMIOs and the APU path to the array are not connected.
+# shell clock aclk); comp_aie.tcl places their PLIOs (aie_pins.xdc). GMIOs are not connected; the APU path to the array only with AIE_ARM
+# (connect_aie_arm).
 proc create_aie {} {
   upvar #0 cfg cnfg
   set n [expr {$cnfg(n_reg) * $cnfg(n_aie_axi)}]
@@ -67,4 +68,26 @@ proc create_aie {} {
     }
   }
   set_property CONFIG.ASSOCIATED_BUSIF [join $busif :] $aclk
+}
+
+# AIE_ARM: the APU (FPD_CCI_NOC_0..3 on axi_noc_arm, VCK5000 DDR in cr_pci.tcl) also reaches the configuration port of the array, through
+# an INI link to axi_noc_0 and its M04_AXI, so that Linux (AI Engine driver, XRT) loads and controls the graphs. Called after axi_noc_arm is
+# created; the PMC path stays, as the PLM writes the graph's PDI
+proc connect_aie_arm {} {
+  set noc_arm [get_bd_cells axi_noc_arm]
+  set n [get_property CONFIG.NUM_NMI $noc_arm]
+  set ini [format "M%02d_INI" $n]
+  set_property CONFIG.NUM_NMI [expr {$n + 1}] $noc_arm
+  for {set i 0} {$i < 4} {incr i} {
+    set si [get_bd_intf_pins axi_noc_arm/S0${i}_AXI]
+    set_property CONFIG.CONNECTIONS "[get_property CONFIG.CONNECTIONS $si] $ini {read_bw {100} write_bw {100} read_avg_burst {4} write_avg_burst {4}}" $si
+  }
+
+  set_property CONFIG.NUM_NSI {1} [get_bd_cells axi_noc_0]
+  set_property CONFIG.CONNECTIONS {M04_AXI {read_bw {100} write_bw {100} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins axi_noc_0/S00_INI]
+  connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/$ini] [get_bd_intf_pins axi_noc_0/S00_INI]
+
+  for {set i 0} {$i < 4} {incr i} {
+    assign_bd_address -offset 0x020000000000 -range 4G -target_address_space [get_bd_addr_spaces versal_cips_0/FPD_CCI_NOC_$i] [get_bd_addr_segs ai_engine_0/S00_AXI/AIE_ARRAY_0] -force
+  }
 }
