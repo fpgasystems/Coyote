@@ -133,7 +133,9 @@ report_drc -ruledeck bitstream_checks -name cyt_top -file "$rprt_dir/shell_drc_b
 ########################################################################################################
 # LOCK & SUBDIVIDE DESIGN
 ########################################################################################################
-if {$cfg(build_static) eq 1} {
+# Only with the shell pblock, which makes inst_shell a reconfigurable partition: without it, the checkpoint could not be reused,
+# and the lock can fail, since opt_design and place_design optimise across the shell boundary
+if {$cfg(build_static) eq 1 && $cfg(en_shell_pblock) eq 1} {
     update_design -cell inst_shell -black_box
     lock_design -level routing
     write_checkpoint -force "$dcp_dir/static_routed_locked.dcp"
