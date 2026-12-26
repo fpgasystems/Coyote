@@ -312,6 +312,9 @@ set(ROUTE_DIRECTIVE "" CACHE STRING "route_design directive")
 set(ROUTE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-route phys_opt_design directive")
 # place_design -subdirective list (Versal only, needs PLACE_DIRECTIVE), e.g. "GPlace.ForceSpreading.high;DPlace.ReducePinDensity.high"
 set(PLACE_SUBDIRECTIVE "" CACHE STRING "place_design subdirectives (Versal), separated by ';'")
+# Over-constrains the placement: extra setup uncertainty (ns) on Coyote's clocks from place_design until route_design,
+# which leaves the router that margin; 0 keeps the flow as it is
+set(PNR_OVERCONSTRAIN 0 CACHE STRING "Extra setup clock uncertainty during placement (ns)")
 
 ##
 ## DESIGN CHECKPOINTS
@@ -391,7 +394,7 @@ set(SHELL_EQUAL_VARS
     FDEV_NAME BUILD_STATIC BUILD_SHELL BUILD_APP PCIE_GEN PCIE_BIFURCATED SCLK_F N_OUTSTANDING
     N_CONFIG EN_PR EN_SHELL_PBLOCK FPLAN_PATH EOS_TIME STATIC_PROBE NR_ST_S0 NR_ST_S1 NR_SD NR_HST NR_DH_S0 NR_PR
     COMP_CORES BUILD_OPT OPT_DIRECTIVE PLACE_DIRECTIVE PLACE_SUBDIRECTIVE PLACE_PHYS_OPT_DIRECTIVE
-    ROUTE_DIRECTIVE ROUTE_PHYS_OPT_DIRECTIVE COMPRESSED_BITSTREAM UNCOMPRESSED_BITSTREAM STATIC_PATH
+    ROUTE_DIRECTIVE ROUTE_PHYS_OPT_DIRECTIVE PNR_OVERCONSTRAIN COMPRESSED_BITSTREAM UNCOMPRESSED_BITSTREAM STATIC_PATH
 )
 # Shell a script is rendered for (base.tcl cfg(shell_idx)) and the suffix of that shell's scripts, projects and netlists:
 # 0 and none for shell 0; 1 and _1 for shell 1 (PCIe bifurcation, config_shell_1())
