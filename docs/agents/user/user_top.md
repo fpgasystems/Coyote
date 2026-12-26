@@ -67,6 +67,8 @@ Present-conditions come from [user_logic_tmplt.txt](../../../hw/templates/common
 | `axis_tcp_send[N_TCP_AXI]` | `AXI4SR.m` | TCP TX payload | `EN_TCP` | data of TCP `sq_wr` (`strm=STRM_TCP`, `sid`, `len`, `dest`): exactly `len` bytes, `tlast`/`tkeep` ignored; `cq_wr` if `last` (see [network.md](../services/network.md#5-per-vfpga-multiplexing-and-ids)) |
 | `axis_rx_sniffer`, `axis_tx_sniffer` | `AXI4S.s` (512-bit net) | slave | `EN_SNIFFER` and `SNIFFER_VFPGA_ID == vfid` | raw RX/TX Ethernet frames |
 | `filter_config` | `metaIntf.m` of `logic[63:0]` | master | same | sniffer filter word |
+| `axi_arm_ctrl` | `AXI4L.s` (64-bit addr, 64-bit data) | slave | `EN_ARM` and `ARM_CTRL_VFPGA_<vfid>_SIZE > 0` | control window of the Arm cores ([below](#41-arm-cores-interface-versal-en_arm)) |
+| `arm_irq_<k>` | `output logic` | | `EN_ARM` and `ARM_IRQ_<k>_VFPGA == vfid` | interrupt line `k` to the Arm cores (level) |
 | `aclk`, `aresetn` | `input wire` | | always | **`aclk` is `uclk` when `EN_UCLK=1`**; `aresetn` is also pulsed after an app reconfiguration |
 
 Interface definitions ([axi_intf.sv](../../../hw/hdl/pkg/axi_intf.sv), [lynx_intf.sv](../../../hw/hdl/pkg/lynx_intf.sv)):
@@ -128,6 +130,16 @@ Constants: `PMTU_BYTES` (default 4096), `N_OUTSTANDING` (default 8), `QUEUE_DEPT
 
 - **CSRs:** host `setCSR(val, idx)` writes the 64-bit word at byte offset `idx*8` of the vFPGA's 64 KiB user window (`MMAP_CTRL`, `CTRL_REGION_SIZE`); the vFPGA sees it on `axi_ctrl` (address low bits `[ADDR_LSB+:...]` with `ADDR_LSB=3`). BAR2 address = `0x100000 + vfid*0x40000 + 0x20000 + idx*8`; xbar/window details: [shell/shell_top.md](../shell/shell_top.md). Recipes: parse AXI4-Lite manually (see `aes_axi_ctrl_parser.sv` in examples 03/08, `perf_fpga_axi_ctrl_parser.sv` in 07, `packet_sniffer_slv.sv` in 11; all hand-written slaves, 64-bit registers, `wstrb`-aware).
 - **Interrupts:** drive `notify.valid`, `notify.data.{pid,value}`; wait for `ready`. `pid` selects which `cThread` (`ctid`) callback fires; `value` is passed to `uisr(int)`. Host-side: section 7 and 8. `cnfg_slave` takes a `notify` only when no other interrupt is pending (`~irq_pending`; shared with page faults), so `notify.ready` can stay low for a while; hold `valid` until `ready`. The wrapper does not rate-limit; the driver serialises per `ctid` (a new interrupt for a ctid blocks until the previous `uisr` returned).
+
+### 4.1 Arm cores interface (Versal, `EN_ARM`)
+
+Gives each vFPGA a control window in the address space of the Arm cores and up to 16 interrupt lines to them; the host path (`axi_ctrl`, `notify`) is unchanged. Both build flows, with reconfiguration; no simulation model. Options: [build_top.md](../build/build_top.md#41-user-facing); data path: [shell_top.md](../shell/shell_top.md#24-arm-interface-en_arm).
+- **Window:** `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE` place vFPGA `i` at `0xA800_0000 + offset` (size a power of two >= 4 KiB, aligned, inside the 128 MiB aperture). `axi_arm_ctrl` is a second AXI4-Lite slave like `axi_ctrl`; addresses arrive unchanged, so decode only the low bits. Accesses outside every window get a decode error (fatal for writes under Linux).
+- **Interrupts:** `arm_irq_<k>` goes to GIC SPI `84 + k` (level). Hold it high until the Arm handler acknowledges it through `axi_arm_ctrl`. The line drops a few cycles after the acknowledging write, so the handler should check a status register first.
+- The static layer lets one Arm access per direction be in flight at a time ([static_top.md](../static/static_top.md#arm-interface-versal)).
+- **Linux:** the shell build writes `bitstreams/coyote_arm.dtsi` (generic-uio nodes `coyote-vfpga<i>-ctrl`, `coyote-vfpga<i>-irq<k>`); the library `cThreadArm` ([software.md](../software.md#arm-cores-swarm)) gives `setCSR`/`getCSR` and `waitIrq`.
+- **Shared memory:** `ARM_SHARED_SIZE` reserves the top of every DDR card-memory block (multiple of 2 MiB, at most half a block; V80 `CARD_MEM=ddr` or the VCK5000): the driver does not allocate it, the host maps a page-aligned buffer onto the region of the block of card stream `t` with `userMap(..., ARM_SHARED_BLOCK(t))`, the vFPGA reaches it through that buffer on stream `t` and the Arm cores through `cThreadArm::getSharedMem(block)`. Migration and stream rules: [memory.md](../services/memory.md) (shared memory).
+- While the shell or a vFPGA is reconfigured or reset, Arm accesses to it get OKAY (reads all ones, writes dropped), also one in flight (ARM-01); do not access a window then.
 
 ## 5. Wrapper internals ([user_wrapper_tmplt.txt](../../../hw/templates/common/user_wrapper_tmplt.txt), [hw/hdl/user/](../../../hw/hdl/user/))
 
@@ -318,6 +330,7 @@ Deploy: program bitstream, `insmod coyote_driver.ko`, run (see [examples/README.
 | `EN_SHELL_PBLOCK` (1) | shell floorplan/reconfigurability; must be 0 on Versal with `EN_PR=1` |
 | `PMTU_BYTES` (4096), `N_OUTSTANDING` (8) | request split size, outstanding reads (sizes the data FIFOs) |
 | `EN_WB` (1), `EN_AVX` (1) | completion via host writeback vs. register polling; AVX command interface |
+| `EN_ARM` (0), `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE`, `ARM_IRQ_<k>_VFPGA` | V80, VCK5000: `axi_arm_ctrl` and `arm_irq_<k>` (section 4.1) |
 | `HBM_IMPL` (`unified`) | Versal HBM mapping; with `block`, `dest` MUST equal the `mem_block` of the buffer or the transfer stalls ([v80-notes](../../source/intro/v80-notes.rst)) |
 | `LOAD_APPS` | internal, set by `load_apps` |
 
@@ -350,8 +363,9 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | 11 packet_sniffer | network sniffer service + user app; writes captures with `sq_wr` (`strm=STRM_CARD`); `sq_rd` held invalid, `cq_*` drained | `axis_rx/tx_sniffer`, `filter_config`, `sq_wr`, `axis_card_*`, `axi_ctrl` | [vfpga_top.svh](../../../examples/11_packet_sniffer/hw/src/vfpga_top.svh), [packet_sniffer_slv.sv](../../../examples/11_packet_sniffer/hw/src/hdl/packet_sniffer_slv.sv), [main.cpp](../../../examples/11_packet_sniffer/sw/src/main.cpp) | `EN_STRM=0 EN_MEM=1 EN_RDMA=1 EN_SNIFFER=1 SNIFFER_VFPGA_ID=0` (US+ only) |
 | 12 spinal_hdl | SpinalHDL kernel (Scala -> Verilog) | like 02 | [vector_adder.scala](../../../examples/12_spinal_hdl/hw/src/spinal/VectorAdder/vector_adder.scala), [vfpga_top.svh](../../../examples/12_spinal_hdl/hw/src/vfpga_top.svh) | `EN_STRM=1 N_STRM_AXI=2`; `sbt` + JDK >= 11 |
 | 16 aie_matmul | AI Engine: 32x32 int16 matrix multiplication on one AIE tile, checked against a CPU reference; A and B on two streams (as Example 2), C on one | `axis_host_recv[0..1]`, `axis_aie_send[0..1]`, `axis_aie_recv[0]`, `axis_host_send[0]` | [vfpga_top.svh](../../../examples/16_aie_matmul/hw/src/vfpga_top.svh), [graph.h](../../../examples/16_aie_matmul/hw/src/aie/graph.h), [matmul.cc](../../../examples/16_aie_matmul/hw/src/aie/matmul.cc), [main.cpp](../../../examples/16_aie_matmul/sw/src/main.cpp) | `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_STRM=1 N_STRM_AXI=2 EN_AIE=1 N_AIE_AXI=2 PLACE_DIRECTIVE=Explore` (VCK5000 only) |
+| 17 arm_cores | Arm cores: vFPGA 0 measures register-read and interrupt latency from the Arm cores; vFPGA 1 adds two vectors (128 integers) written by the Arm cores into shared card memory (HLS kernel, card-stream requests as 07) and interrupts them; host program maps the buffer (`ARM_SHARED_BLOCK(0)`); Arm programs `arm_latency`, `arm_vadd` (`arm/`, built into the Linux image); host streams enabled but tied off | vFPGA 0: `axi_arm_ctrl`, `arm_irq_0`; vFPGA 1: `axi_ctrl`, `axi_arm_ctrl`, `arm_irq_1`, `sq_*`, `cq_*`, `axis_card_*[0]` | [latency/vfpga_top.svh](../../../examples/17_arm_cores/hw/src/latency/vfpga_top.svh), [vadd/vfpga_top.svh](../../../examples/17_arm_cores/hw/src/vadd/vfpga_top.svh), [arm_latency.cpp](../../../examples/17_arm_cores/arm/src/arm_latency.cpp), [arm_vadd.cpp](../../../examples/17_arm_cores/arm/src/arm_vadd.cpp), [main.cpp](../../../examples/17_arm_cores/sw/src/main.cpp) | `BUILD_STATIC=1 BUILD_SHELL=0 N_REGIONS=2 EN_STRM=1 EN_MEM=1 CARD_MEM=ddr EN_ARM=1 ARM_CTRL_VFPGA_{0,1}_*` (4 KiB) `ARM_IRQ_{0,1}_VFPGA ARM_SHARED_SIZE=0x200000 BUILD_LINUX=1 ARM_APP_DIR=../arm` (V80, VCK5000 with `EN_SHELL_PBLOCK=0`; configure needs PetaLinux) |
 
-All SW example CMake files accept `-DEN_SIM=ON` to build against the simulator ([simulation.md](../simulation.md)); examples 01-12 SW also need Boost `program_options`.
+All SW example CMake files except 17 (the Arm cores cannot be simulated) accept `-DEN_SIM=ON` to build against the simulator ([simulation.md](../simulation.md)); examples 01-12 SW also need Boost `program_options`.
 
 ## 13. Gotchas and invariants
 

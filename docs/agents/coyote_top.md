@@ -60,6 +60,8 @@ FPGA
 - vFPGA *i* → vector *i* → `vfpga_isr` ([vfpga_isr.c](../../driver/src/vfpga/vfpga_isr.c)): page faults and invalidation acks are handled in the kernel. User `notify` → [vfpga_uisr.c](../../driver/src/vfpga/vfpga_uisr.c) → eventfd → `cThread` event thread → user callback (example 04).
 - PR completion → reserved vector 15 (`FPGA_RECONFIG_IRQ_VECTOR`) → `reconfig_isr` ([driver/src/reconfig/](../../driver/src/reconfig/)). Vector 15 being reserved is why `N_REGIONS ≤ 15`.
 
+**Arm path (V80, VCK5000, `EN_ARM`):** the Arm cores reach each vFPGA's `axi_arm_ctrl` through CIPS `M_AXI_FPD` (aperture `0xA800_0000`), the static layer and a SmartConnect in `design_ctrl`; vFPGAs raise `arm_irq_<k>`. Static: [static/static_top.md](static/static_top.md#arm-interface-versal); shell: [shell/shell_top.md](shell/shell_top.md#24-arm-interface-en_arm); user: [user/user_top.md](user/user_top.md#41-arm-cores-interface-versal-en_arm).
+
 **Reconfiguration path:** `cRcnfg::reconfigureShell(path)` / `reconfigureApp(path, vfid)` ([cRcnfg.hpp](../../sw/include/coyote/cRcnfg.hpp)) → `/dev/coyote_fpga_<d>_reconfig` ioctls → bitstream copied into driver DMA buffers → static layer streams it to ICAP (US+) or the PMC (Versal) (see the [summary](#ultrascale-vs-versal-summary)), with decoupling and `eos_resetn`. Shells can only be swapped if both were linked against the same static checkpoint. Example 10 wraps app reconfiguration in a background `cService` daemon (internal `cSched`) that clients call through `cConn`/`cFunc`. See [static/reconfig.md](static/reconfig.md).
 
 ## UltraScale+ vs Versal (summary)
@@ -73,7 +75,8 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial); `PCIE_BIFURCATED`: vFPGA PR only, each shell with its own vFPGA partitions ([reconfig.md](static/reconfig.md#24-versal-with-pcie-bifurcation-two-pr-engines-one-keyhole)) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
-| Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (NoC DDRMC at `0x500_0000_0000`, static flow only); `PCIE_BIFURCATED`: one HBM stack per shell; VCK5000: four DDR4 controllers, one block each ([memory.md](services/memory.md)) |
+| Arm cores | none | V80, VCK5000: `EN_ARM`, per-vFPGA control windows and 16 interrupt lines; shell reconfiguration allowed (V80) |
+| Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (V80: DDRMC in the static layer, card memory 2 GiB at `0x500_8000_0000`; the lower 2 GiB are the Arm cores' memory); `PCIE_BIFURCATED`: one HBM stack per shell; VCK5000: four DDR4 controllers in the static layer, controller 0 for the Arm cores, the others one 4 GiB block each ([memory.md](services/memory.md)) |
 | Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | V80: **not supported** (CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set); VCK5000: MRMAC 100G on QSFP port 0 ([network.md](services/network.md#ultrascale-vs-versal)) |
 | AI Engine | none | VCK5000: `EN_AIE`, AIE array in the static BD, 128-bit streams per vFPGA, graphs loaded with the device image ([aie.md](services/aie.md)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400; VCK5000: static on the 250 MHz user clock of the CPM4 |
@@ -91,6 +94,7 @@ Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ul
 | Interfaces | `EN_STRM`/`N_STRM_AXI`, `EN_MEM`/`N_CARD_AXI`, `EN_AIE`/`N_AIE_AXI` (VCK5000), `EN_RDMA`/`N_RDMA_AXI`, `EN_TCP`, `EN_SNIFFER` (needs `EN_RDMA`), `EN_DENIM` (needs `EN_RDMA`), `EN_NET_0/1` (QSFP, one at a time) |
 | Clocks | `ACLK_F`, `NCLK_F`, `UCLK_F`, `EN_UCLK`, `EN_NCLK`, `SCLK_F`/`PCIE_GEN`/`PCIE_BIFURCATED` (Versal) |
 | Features | `EN_AVX`, `EN_WB`, `EN_STATS`, `HBM_SPLIT` (US+), `HBM_IMPL`/`HBM_ADDR_MAP` (Versal), `TLBS_*`/`TLBL_*` (TLB sizes) |
+| Arm cores (V80, VCK5000) | `EN_ARM`, `ARM_CTRL_VFPGA_<i>_OFFSET`/`_SIZE`, `ARM_IRQ_<k>_VFPGA` |
 
 Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `bitgen`, `sim`): [build/build_top.md](build/build_top.md).
 
@@ -116,6 +120,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
 | [14_denim](../../examples/14_denim/) | Drop/delay/ECN-mark incoming RoCEv2 packets by rule (US+) | `EN_DENIM`, `DENIM_VFPGA_ID`, `EN_RDMA`, [services/network.md](services/network.md#71-denim) |
 | [16_aie_matmul](../../examples/16_aie_matmul/) | Matrix multiplication on the AI Engine (VCK5000) | `EN_AIE`, `axis_aie_*`, `aie/graph.h` ([aie.md](services/aie.md)) |
+| [17_arm_cores](../../examples/17_arm_cores/) | Arm cores (V80, VCK5000): latency of control windows and interrupts; vector addition in card memory shared with the host and the Arm cores | `EN_ARM`, `axi_arm_ctrl`, `arm_irq_<k>`, `ARM_SHARED_SIZE`, `BUILD_LINUX`, `ARM_APP_DIR`, `cThreadArm` |
 
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 
@@ -139,7 +144,7 @@ Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top
 | [driver/](../../driver/) | Linux kernel module |
 | [sw/](../../sw/) | libcoyote C++ API (`cThread`, `cRcnfg`, `cService`, `cFunc`/`bFunc`, `cConn`, `cBench`, `cOps.hpp`, `cDefs.hpp`) |
 | [sim/](../../sim/) | Simulation (SV testbench, sim cThread, Python unit tests) |
-| [examples/](../../examples/) | 12 examples (hw + sw) |
+| [examples/](../../examples/) | 17 examples (hw + sw) |
 | [util/](../../util/) | Programming / hot-reset helper scripts |
 | [contrib/](../../contrib/) | Community contributions. `contrib/vm` is Coyote v1 and untested with v2 |
 

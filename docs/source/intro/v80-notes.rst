@@ -105,6 +105,8 @@ While synthesis with Vivado 2024.1 works, the format of design checkpoints in Vi
 Recall, since the static layer is platform-specific and rarely changed, Coyote provides a routed and locked checkpoint of the static layer for each supported platform, speeding up hardware builds.
 For the V80, the static checkpoint was generated using Vivado 2024.2, and is thus only compatible with Vivado 2024.2 or newer.
 
+.. note:: The static layer now contains the Arm interface and the DDR controller, which the provided V80 checkpoints predate. Until they are regenerated (with Vivado 2024.2), V80 shells must be built with the static flow (`-DBUILD_STATIC=1 -DBUILD_SHELL=0`).
+
 Users wishing to use Vivado 2023.2 or 2024.1 need to regenerate the static checkpoint during by setting:
 
 .. code-block:: bash
@@ -234,9 +236,34 @@ Instead of HBM, a shell can use the V80's on-board 4 GB DDR4 memory (the DIMM sl
 
 .. code-block:: bash
 
-    cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DEN_SHELL_PBLOCK=0
+    cmake ../ -DFDEV_NAME=v80 -DCARD_MEM=ddr
 
-The prebuilt static layer has no DDR pins and the DDR memory controller is outside the shell floorplan, so DDR shells are built with the static layer, without the shell pblock and without `EN_PR` (no shell or vFPGA reconfiguration).
+The DDR memory controller is part of the static layer (in every V80 build), so DDR shells work in every build flow, with shell and vFPGA reconfiguration. The lower 2 GB of the DDR are reserved for the Arm cores, so DDR card memory is 2 GB, at `0x500_8000_0000`. A shell is best reconfigured while its vFPGAs do not access card memory: the static layer completes interrupted writes without data, so they are partly lost.
+
+Arm cores (PS) interface
+------------------------------------------
+The V80 has two Arm Cortex-A72 cores (its processing system). With `EN_ARM=1`, software on these cores can control the vFPGAs much like the host does: each vFPGA can get a control window, through which the Arm cores read and write its registers, and the vFPGAs can raise interrupts to the Arm cores. The Arm cores can also share card memory with the host and the vFPGAs, and they run Linux, which Coyote can build for you.
+
+**Control windows and interrupts.** A vFPGA's window is set by an offset and a size (`ARM_CTRL_VFPGA_<i>_OFFSET` and `ARM_CTRL_VFPGA_<i>_SIZE`; the size is a power of two of at least 4 KiB, and the offset a multiple of it). Each of the 16 interrupt lines is given to a vFPGA with `ARM_IRQ_<k>_VFPGA`. For example, two vFPGAs (`N_REGIONS=2`) with a 64 KiB window and one interrupt each:
+
+.. code-block:: bash
+
+    cmake ../ -DFDEV_NAME=v80 -DEN_ARM=1 \
+        -DARM_CTRL_VFPGA_0_OFFSET=0x0 -DARM_CTRL_VFPGA_0_SIZE=0x10000 \
+        -DARM_CTRL_VFPGA_1_OFFSET=0x10000 -DARM_CTRL_VFPGA_1_SIZE=0x10000 \
+        -DARM_IRQ_0_VFPGA=0 -DARM_IRQ_1_VFPGA=1
+
+In the vFPGA, the window is an AXI4-Lite interface (`axi_arm_ctrl`), like the host's `axi_ctrl`, and the interrupts are the outputs `arm_irq_<k>`. On the Arm cores, the library in `sw/arm` (`cThreadArm`) opens a vFPGA's window, interrupts and shared memory. While a vFPGA or the shell is reconfigured, its window does not respond (reads return all ones, writes are ignored), so do not access it then. Interrupts are level-sensitive: a vFPGA keeps its line raised until the Arm software acknowledges it through the window, and the handler may run once more after that, so check a status register first. The Arm interface cannot be simulated.
+
+**Linux.** With `-DBUILD_LINUX=1`, the build also produces a Linux image for the Arm cores and includes it in the device image, so that Linux boots every time the card is programmed. This needs PetaLinux, installed and sourced, in the same release as Vivado (PetaLinux's host requirements apply, e.g. `/bin/sh` must be bash). `make linux` rebuilds only Linux, without rebuilding the hardware. Linux images built elsewhere can be placed in `<build>/linux/` and added with `make linux_pdi`.
+
+Your own programs for the Arm cores are built into the image with `-DARM_APP_DIR=<folder>`: the folder holds a normal CMake project that links against Coyote's Arm library (`coyote_arm`) and installs its programs (`install(TARGETS <program> DESTINATION bin)`); they then appear in `/usr/bin` on the Arm cores.
+
+Linux uses the lower half of the on-board DDR; the upper half is the card memory, which the Arm cores can also access. The V80 has no serial port for the Arm cores, so their console runs over JTAG: after programming the card, start `xsdb` and open `jtagterminal` on the first Arm core to follow the boot and log in. The boot waits until this console is open; the host and the vFPGAs are not affected. Close `xsdb` before programming the card again.
+
+**Shared memory.** With `ARM_SHARED_SIZE` (bytes, a multiple of 2 MiB), the top of the card memory is shared between the host, the vFPGAs and the Arm cores (DDR card memory only). On the host, map a buffer onto it with `userMap(..., ARM_SHARED_BLOCK(t))`, where `t` is the card stream the vFPGA uses; on the Arm cores, `cThreadArm::getSharedMem(0)` returns the same memory. All buffers mapped onto it see the same bytes. Like any Coyote buffer, the host buffer moves between host and card memory, and a copy from the host can overwrite what the Arm cores wrote: offload the buffer to the card before the Arm cores write, and again after every `LOCAL_SYNC` or host-stream access. This memory model will be revisited.
+
+Example 17 (`examples/17_arm_cores`) brings these pieces together: the Arm cores measure the latency of a vFPGA's registers and interrupts, and they share card memory with the host and a second vFPGA, which adds two vectors for them.
 
 Dynamic reconfiguration
 ------------------------------------------
@@ -255,8 +282,11 @@ To enable vFPGA reconfiguration on the V80, the following must be set during har
     
     # EN_PR enables vFPGA reconfiguration
     # EN_SHELL_PBLOCK=0 disables the shell floorplan
-    cmake -DFDEV_NAME=v80 -DEN_PR=1 -DEN_SHELL_PBLOCK=0 ../
+    # FPLAN_PATH is the vFPGA floorplan (required)
+    cmake -DFDEV_NAME=v80 -DEN_PR=1 -DEN_SHELL_PBLOCK=0 -DFPLAN_PATH=<absolute path to a vFPGA floorplan> ../
     make project && make bitgen
+
+An example floorplan for the V80 is `examples/10_app_reconfiguration/hw/floorplans/example_fplan_v80.xdc`.
 
 .. note:: Reconfiguring the entire shell by definition also reconfigures the vFPGAs, since they are part of the shell (see Example 5 for more details). However, when EN_PR=1, it is possible to reconfigure individual vFPGAs without affecting other vFPGAs or the shell itself.
 

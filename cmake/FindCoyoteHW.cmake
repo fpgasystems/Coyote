@@ -223,6 +223,26 @@ set(COMPRESSED_BITSTREAM 1 CACHE STRING "Write compressed bitstreams/PDIs")
 set(UNCOMPRESSED_BITSTREAM 0 CACHE STRING "Write uncompressed bitstreams/PDIs (suffix _uncompressed)")
 
 ##
+## ARM CORES (Versal PS)
+##
+# Control windows and interrupts between the Arm cores and the vFPGAs (V80, VCK5000)
+set(EN_ARM 0 CACHE STRING "Enable the Arm cores interface: vFPGA control windows and interrupts")
+foreach(i RANGE 14)
+    set(ARM_CTRL_VFPGA_${i}_OFFSET 0 CACHE STRING "Arm control window of vFPGA ${i}: offset in bytes in the 128 MiB aperture")
+    set(ARM_CTRL_VFPGA_${i}_SIZE 0 CACHE STRING "Arm control window of vFPGA ${i}: size in bytes (0: none)")
+endforeach()
+foreach(k RANGE 15)
+    set(ARM_IRQ_${k}_VFPGA -1 CACHE STRING "vFPGA driving Arm interrupt line ${k} (-1: unused)")
+endforeach()
+set(ARM_SHARED_SIZE 0 CACHE STRING "Bytes at the top of every DDR card-memory block shared with the Arm cores (0: none)")
+
+# Linux for the Arm cores, built with PetaLinux (its settings.sh sourced) into <build>/linux and packaged into cyt_top.pdi:
+# make linux, and at the end of make bitgen. Optional: a folder with a
+# CMakeLists.txt whose programs are built against sw/arm and installed into /usr/bin of the image (0: none)
+set(BUILD_LINUX 0 CACHE STRING "Build Linux for the Arm cores with PetaLinux (Versal, EN_ARM)")
+set(ARM_APP_DIR 0 CACHE STRING "Programs for the Arm cores, built into the Linux image (folder with a CMakeLists.txt)")
+
+##
 ## CLOCKS
 ##
 # Default system clock
@@ -292,6 +312,9 @@ set(ROUTE_DIRECTIVE "" CACHE STRING "route_design directive")
 set(ROUTE_PHYS_OPT_DIRECTIVE "" CACHE STRING "Post-route phys_opt_design directive")
 # place_design -subdirective list (Versal only, needs PLACE_DIRECTIVE), e.g. "GPlace.ForceSpreading.high;DPlace.ReducePinDensity.high"
 set(PLACE_SUBDIRECTIVE "" CACHE STRING "place_design subdirectives (Versal), separated by ';'")
+# Over-constrains the placement: extra setup uncertainty (ns) on Coyote's clocks from place_design until route_design,
+# which leaves the router that margin; 0 keeps the flow as it is
+set(PNR_OVERCONSTRAIN 0 CACHE STRING "Extra setup clock uncertainty during placement (ns)")
 
 ##
 ## DESIGN CHECKPOINTS
@@ -371,7 +394,7 @@ set(SHELL_EQUAL_VARS
     FDEV_NAME BUILD_STATIC BUILD_SHELL BUILD_APP PCIE_GEN PCIE_BIFURCATED SCLK_F N_OUTSTANDING
     N_CONFIG EN_PR EN_SHELL_PBLOCK FPLAN_PATH EOS_TIME STATIC_PROBE NR_ST_S0 NR_ST_S1 NR_SD NR_HST NR_DH_S0 NR_PR
     COMP_CORES BUILD_OPT OPT_DIRECTIVE PLACE_DIRECTIVE PLACE_SUBDIRECTIVE PLACE_PHYS_OPT_DIRECTIVE
-    ROUTE_DIRECTIVE ROUTE_PHYS_OPT_DIRECTIVE COMPRESSED_BITSTREAM UNCOMPRESSED_BITSTREAM STATIC_PATH
+    ROUTE_DIRECTIVE ROUTE_PHYS_OPT_DIRECTIVE PNR_OVERCONSTRAIN COMPRESSED_BITSTREAM UNCOMPRESSED_BITSTREAM STATIC_PATH
 )
 # Shell a script is rendered for (base.tcl cfg(shell_idx)) and the suffix of that shell's scripts, projects and netlists:
 # 0 and none for shell 0; 1 and _1 for shell 1 (PCIe bifurcation, config_shell_1())
@@ -486,6 +509,10 @@ macro(validation_checks_hw)
         list(APPEND POST_LINK_TCL_ABS "${hook_abs}")
         string(APPEND POST_LINK_TCL_TCL " {${hook_abs}}")
     endforeach()
+
+    if(BUILD_LINUX AND NOT (BUILD_SHELL OR BUILD_STATIC))
+        message(FATAL_ERROR "BUILD_LINUX=1 needs the shell or static flow.")
+    endif()
 
     if(BUILD_SHELL OR BUILD_STATIC)
         if(NOT PMTU_BYTES EQUAL -1)
@@ -643,14 +670,15 @@ macro(validation_checks_hw)
             set(HCLK_F 400)
             set(HBM_SIZE 35)
             
-            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address
+            # Striping for unified HBM implementation; DDR does not stripe and sits at a different NoC address.
+            # DDR: the lower 2 GiB are the Arm memory (DDR_LOW0), the upper 2 GiB (DDR_CH1) the card memory
             if(CARD_MEM STREQUAL "ddr")
                 set(MC_SIZE ${DDR_SIZE})
                 set(N_STRIPE_CHAN ${N_DDR_CHAN})
-                set(MEM_OFFSET 5497558138880) # 0x50000000000
+                set(MEM_OFFSET 5499705622528) # 0x50080000000
                 set(MEM_START ${MEM_OFFSET})
                 set(N_MEM_BLOCKS ${N_DDR_CHAN})
-                set(MEM_BLOCK_BITS ${DDR_SIZE})
+                set(MEM_BLOCK_BITS 31)
             else()
                 set(MC_SIZE 30)
                 set(N_STRIPE_CHAN 32)
@@ -680,8 +708,8 @@ macro(validation_checks_hw)
             # The static layer runs on the user clock of the CPM4 QDMA
             set(SCLK_F 250)
 
-            # DDR configuration: four 4 GiB channels, each with its own NoC (cr_ddr.tcl). The card memory has one block per controller and
-            # card stream t uses block t % 4, i.e., no striping in the shell
+            # Four 4 GiB DDR4 controllers (cr_pci.tcl): controller 0 is the Arm memory (DDR_LOW0, DDR_LOW1), controllers 1..3 the
+            # card memory, a 4 GiB block each at 0x9_0000_0000 + (c - 1) * 4 GiB; card stream t uses block t % N_MEM_BLOCKS (no striping)
             set(DDR_SIZE 32)
             set(N_DDR_CHAN 4)
 
@@ -691,9 +719,9 @@ macro(validation_checks_hw)
 
             set(MC_SIZE ${DDR_SIZE})
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
-            set(MEM_OFFSET 34359738368) # 0x800000000
+            set(MEM_OFFSET 38654705664) # 0x900000000
             set(MEM_START ${MEM_OFFSET})
-            set(N_MEM_BLOCKS 4)
+            set(N_MEM_BLOCKS 3)
             set(MEM_BLOCK_BITS 32)
 
             # There is no prebuilt static checkpoint and no shell floorplan
@@ -706,24 +734,13 @@ macro(validation_checks_hw)
                 message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
             endif()
 
-            # Networking through QSFP port 0. The TCP and RDMA buffers are in the lower half of controller 0 (shell_slave.sv), and
-            # the four blocks have 2 GiB each
+            # Networking through QSFP port 0. The TCP and RDMA buffers take block 0 (controller 1), the card memory the other two (MEM-13)
             if(EN_NET_1)
                 message(FATAL_ERROR "The VCK5000 only supports networking through QSFP port 0 (EN_NET_1=0).")
             endif()
             if(EN_RDMA OR EN_TCP)
-                MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
-                set(MEM_BLOCK_BITS 31)
-            endif()
-
-            # Two card streams per DDR controller; with networking, one, since the network channels take the second on controller 0 (cr_ddr.tcl)
-            MATH(EXPR VCK5000_MAX_STRM "2 * ${N_DDR_CHAN}")
-            if(EN_RDMA OR EN_TCP)
-                set(VCK5000_MAX_STRM ${N_DDR_CHAN})
-            endif()
-            MATH(EXPR VCK5000_N_STRM "${N_REGIONS} * ${N_CARD_AXI}")
-            if(EN_MEM AND VCK5000_N_STRM GREATER VCK5000_MAX_STRM)
-                message(FATAL_ERROR "The VCK5000 supports up to ${VCK5000_MAX_STRM} card streams (N_REGIONS * N_CARD_AXI) here, requested ${VCK5000_N_STRM}.")
+                MATH(EXPR MEM_START "${MEM_OFFSET} + 4294967296")
+                set(N_MEM_BLOCKS 2)
             endif()
 
         # Fail on unsupported device
@@ -814,6 +831,11 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "Static builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
         endif()
 
+        # On Versal the shell flow needs it too (flow_dyn_versal.tcl stops without it; nothing provides default vFPGA pblocks)
+        if(EN_PR AND FPGA_ARCH STREQUAL "versal" AND NOT BUILD_STATIC AND "${FPLAN_PATH}" STREQUAL "0")
+            message(FATAL_ERROR "Versal builds with PR (EN_PR=1) require a vFPGA floorplan (FPLAN_PATH).")
+        endif()
+
         # Check if the shell pblock option is valid; the shell floorplan (and shell reconfiguration) can only be disabled when:
         # 1. Running a static build, as the entire design is re-synthesized and re-implemented (with no pre-routed checkpoints with prior constraints)
         # 2. When enabling vFPGA reconfiguration on Versal devices (EN_PR=1), as nested reconfiguration is not supported on Versal devices (may become available in future Vivado releases)
@@ -839,6 +861,152 @@ macro(validation_checks_hw)
         # Check nested reconfiguration isn't enabled
         if (FPGA_ARCH STREQUAL "versal" AND EN_PR AND EN_SHELL_PBLOCK)
             message(FATAL_ERROR "Versal devices do not support nested reconfiguration yet; to enable application-level reconfiguration (EN_PR=1), disable shell reconfiguration (EN_SHELL_PBLOCK=0)")
+        endif()
+
+        ##
+        ## Arm cores
+        ##
+        if(BUILD_LINUX)
+            if(NOT FPGA_ARCH STREQUAL "versal" OR NOT EN_ARM)
+                message(FATAL_ERROR "BUILD_LINUX=1 needs a Versal device with EN_ARM=1.")
+            endif()
+            # PetaLinux of the Vivado release (make linux writes the XSA with this Vivado)
+            execute_process(COMMAND ${VIVADO_BINARY} -version OUTPUT_VARIABLE VIVADO_VERSION_OUT)
+            string(REGEX MATCH "v([0-9]+\\.[0-9]+)" VIVADO_VERSION_MATCH "${VIVADO_VERSION_OUT}")
+            set(VIVADO_RELEASE ${CMAKE_MATCH_1})
+            find_program(PETALINUX_BUILD petalinux-build)
+            if(NOT PETALINUX_BUILD OR NOT "$ENV{PETALINUX_VER}" STREQUAL "${VIVADO_RELEASE}")
+                message(FATAL_ERROR "BUILD_LINUX=1 needs PetaLinux ${VIVADO_RELEASE} (the Vivado release): source its settings.sh (found: '$ENV{PETALINUX_VER}').")
+            endif()
+            if(NOT ARM_APP_DIR STREQUAL "0")
+                get_filename_component(ARM_APP_DIR "${ARM_APP_DIR}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
+                if(NOT EXISTS "${ARM_APP_DIR}/CMakeLists.txt")
+                    message(FATAL_ERROR "ARM_APP_DIR needs a folder with a CMakeLists.txt (${ARM_APP_DIR}).")
+                endif()
+            endif()
+        endif()
+
+        set(ARM_CFG_TCL "")
+        set(ARM_CFG_CMAKE "")
+        if(EN_ARM)
+            if(NOT FDEV_NAME STREQUAL "v80" AND NOT FDEV_NAME STREQUAL "vck5000")
+                message(FATAL_ERROR "EN_ARM=1 is only supported on the V80 and the VCK5000.")
+            endif()
+            if(PCIE_BIFURCATED)
+                message(FATAL_ERROR "EN_ARM=1 is not supported with PCIE_BIFURCATED=1.")
+            endif()
+            if((EN_TCP OR EN_RDMA) AND (CARD_MEM STREQUAL "ddr" OR FDEV_NAME STREQUAL "vck5000"))
+                message(FATAL_ERROR "EN_ARM=1 is not supported with networking (EN_TCP=1 or EN_RDMA=1) and DDR card memory (CARD_MEM=ddr, or the VCK5000).")
+            endif()
+            if(N_REGIONS LESS 1)
+                message(FATAL_ERROR "EN_ARM=1 needs at least one vFPGA (N_REGIONS >= 1).")
+            endif()
+
+            # Control windows: power-of-two size >= 4 KiB, aligned, inside the 128 MiB aperture, no overlap
+            set(EN_ARM_CTRL 0)
+            set(ARM_DTS "")
+            math(EXPR ARM_MAX_REGION "${N_REGIONS} - 1")
+            foreach(i RANGE ${ARM_MAX_REGION})
+                math(EXPR ARM_OFFSET_${i} "${ARM_CTRL_VFPGA_${i}_OFFSET}")
+                math(EXPR ARM_SIZE_${i} "${ARM_CTRL_VFPGA_${i}_SIZE}")
+                math(EXPR ARM_END_${i} "${ARM_OFFSET_${i}} + ${ARM_SIZE_${i}}")
+
+                if(ARM_SIZE_${i} GREATER 0)
+                    set(EN_ARM_CTRL 1)
+                    math(EXPR ARM_POW2_ERR "${ARM_SIZE_${i}} & (${ARM_SIZE_${i}} - 1)")
+                    math(EXPR ARM_ALIGN_ERR "${ARM_OFFSET_${i}} % ${ARM_SIZE_${i}}")
+                    if(ARM_SIZE_${i} LESS 4096 OR ARM_POW2_ERR OR ARM_ALIGN_ERR OR ARM_OFFSET_${i} LESS 0 OR ARM_END_${i} GREATER 134217728)
+                        message(FATAL_ERROR "Arm control window of vFPGA ${i}: the size must be a power of two of at least 4 KiB, the offset a multiple of the size and the window inside the 128 MiB aperture (offset + size <= 0x8000000).")
+                    endif()
+
+                    if(i GREATER 0)
+                        math(EXPR ARM_PREV_REGION "${i} - 1")
+                        foreach(j RANGE ${ARM_PREV_REGION})
+                            if(ARM_SIZE_${j} GREATER 0 AND ARM_OFFSET_${i} LESS ARM_END_${j} AND ARM_OFFSET_${j} LESS ARM_END_${i})
+                                message(FATAL_ERROR "Arm control windows of vFPGA ${j} and vFPGA ${i} overlap.")
+                            endif()
+                        endforeach()
+                    endif()
+                elseif(NOT ARM_OFFSET_${i} EQUAL 0)
+                    message(FATAL_ERROR "ARM_CTRL_VFPGA_${i}_OFFSET is set, but ARM_CTRL_VFPGA_${i}_SIZE is not.")
+                endif()
+
+                string(APPEND ARM_CFG_TCL "\nset cfg(arm_ctrl_${i}_offset)      ${ARM_OFFSET_${i}}")
+                string(APPEND ARM_CFG_TCL "\nset cfg(arm_ctrl_${i}_size)        ${ARM_SIZE_${i}}")
+
+                # Device-tree nodes (generic-uio) for the Arm library
+                if(ARM_SIZE_${i} GREATER 0)
+                    math(EXPR ARM_BASE "0xA8000000 + ${ARM_OFFSET_${i}}" OUTPUT_FORMAT HEXADECIMAL)
+                    math(EXPR ARM_SIZE_HEX "${ARM_SIZE_${i}}" OUTPUT_FORMAT HEXADECIMAL)
+                    string(SUBSTRING ${ARM_BASE} 2 -1 ARM_BASE_UNIT)
+                    string(APPEND ARM_DTS "\tcoyote-vfpga${i}-ctrl@${ARM_BASE_UNIT} {\n\t\tcompatible = \"generic-uio\";\n\t\treg = <0x0 ${ARM_BASE} 0x0 ${ARM_SIZE_HEX}>;\n\t};\n")
+                endif()
+            endforeach()
+
+            # Interrupt lines: pl_ps_irq<k> is GIC SPI 84 + k, level-high
+            set(EN_ARM_IRQ 0)
+            foreach(k RANGE 15)
+                math(EXPR ARM_IRQ_${k}_VFPGA "${ARM_IRQ_${k}_VFPGA}")
+
+                if(ARM_IRQ_${k}_VFPGA LESS -1 OR NOT ARM_IRQ_${k}_VFPGA LESS N_REGIONS)
+                    message(FATAL_ERROR "ARM_IRQ_${k}_VFPGA=${ARM_IRQ_${k}_VFPGA} must be -1 (unused) or a vFPGA id below N_REGIONS=${N_REGIONS}.")
+                endif()
+                if(ARM_IRQ_${k}_VFPGA GREATER -1)
+                    set(EN_ARM_IRQ 1)
+                    math(EXPR ARM_SPI "84 + ${k}")
+                    string(APPEND ARM_DTS "\tcoyote-vfpga${ARM_IRQ_${k}_VFPGA}-irq${k} {\n\t\tcompatible = \"generic-uio\";\n\t\tinterrupt-parent = <&gic>;\n\t\tinterrupts = <0 ${ARM_SPI} 4>;\n\t};\n")
+                endif()
+
+                string(APPEND ARM_CFG_TCL "\nset cfg(arm_irq_${k}_vfpga)        ${ARM_IRQ_${k}_VFPGA}")
+            endforeach()
+
+            if(NOT EN_ARM_CTRL AND NOT EN_ARM_IRQ)
+                message(FATAL_ERROR "EN_ARM=1 needs at least one control window (ARM_CTRL_VFPGA_<i>_SIZE) or interrupt line (ARM_IRQ_<k>_VFPGA).")
+            endif()
+
+            # Shared memory: the top of every card-memory block, which the driver does not allocate (ARM_SHARED_REG). DDR only (no APU path to HBM)
+            math(EXPR ARM_SHARED_SIZE "${ARM_SHARED_SIZE}")
+            if(ARM_SHARED_SIZE GREATER 0)
+                math(EXPR ARM_SHARED_ERR "${ARM_SHARED_SIZE} % 2097152")
+                math(EXPR ARM_SHARED_MAX "(1 << ${MEM_BLOCK_BITS}) / 2")
+                if(NOT EN_MEM OR NOT (CARD_MEM STREQUAL "ddr" OR FDEV_NAME STREQUAL "vck5000"))
+                    message(FATAL_ERROR "ARM_SHARED_SIZE needs DDR card memory (EN_MEM=1, CARD_MEM=ddr or the VCK5000).")
+                endif()
+                if(ARM_SHARED_ERR OR ARM_SHARED_SIZE GREATER ARM_SHARED_MAX)
+                    message(FATAL_ERROR "ARM_SHARED_SIZE must be a multiple of 2 MiB and at most ${ARM_SHARED_MAX} bytes (half a card-memory block).")
+                endif()
+                math(EXPR ARM_SHARED_SIZE_HEX "${ARM_SHARED_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
+                math(EXPR ARM_SHARED_LAST "${N_MEM_BLOCKS} - 1")
+                foreach(b RANGE ${ARM_SHARED_LAST})
+                    math(EXPR ARM_SHARED_ADDR "${MEM_START} + (${b} + 1) * (1 << ${MEM_BLOCK_BITS}) - ${ARM_SHARED_SIZE}")
+                    math(EXPR ARM_SHARED_HI "${ARM_SHARED_ADDR} >> 32" OUTPUT_FORMAT HEXADECIMAL)
+                    math(EXPR ARM_SHARED_LO "${ARM_SHARED_ADDR} & 0xFFFFFFFF" OUTPUT_FORMAT HEXADECIMAL)
+                    math(EXPR ARM_SHARED_HEX "${ARM_SHARED_ADDR}" OUTPUT_FORMAT HEXADECIMAL)
+                    string(SUBSTRING ${ARM_SHARED_HEX} 2 -1 ARM_SHARED_UNIT)
+                    string(APPEND ARM_DTS "\tcoyote-arm-shared${b}@${ARM_SHARED_UNIT} {\n\t\tcompatible = \"generic-uio\";\n\t\treg = <${ARM_SHARED_HI} ${ARM_SHARED_LO} 0x0 ${ARM_SHARED_SIZE_HEX}>;\n\t};\n")
+                endforeach()
+            endif()
+            string(APPEND ARM_CFG_TCL "\nset cfg(arm_shared_size)        ${ARM_SHARED_SIZE}")
+
+            # Linux memory: the memory of the Arm cores only, V80 DDR_LOW0 (2 GiB at 0x0), VCK5000 controller 0 (DDR_LOW0 and its
+            # upper half in DDR_LOW1, at 0x8_0000_0000); system-user.dtsi deletes the card-memory nodes, build_linux.sh checks system.dtb
+            if(FDEV_NAME STREQUAL "vck5000")
+                set(ARM_LINUX_MEM "0x0 0x0 0x0 0x80000000 0x8 0x0 0x0 0x80000000")
+            else()
+                set(ARM_LINUX_MEM "0x0 0x0 0x0 0x80000000")
+            endif()
+
+            # Device-tree fragment for Linux on the Arm cores
+            file(WRITE "${CMAKE_BINARY_DIR}/bitstreams/coyote_arm.dtsi"
+                "// Coyote nodes for Linux on the Arm cores (generated): its memory and the vFPGA nodes; boot with uio_pdrv_genirq.of_id=generic-uio\n"
+                "/ {\n\tmemory@0 {\n\t\treg = <${ARM_LINUX_MEM}>;\n\t};\n${ARM_DTS}};\n")
+
+            # Appended to the en_arm line of base.tcl (and export.cmake), so that builds without EN_ARM gain only that line
+            set(ARM_CFG_TCL "\nset cfg(en_arm_ctrl)            ${EN_ARM_CTRL}${ARM_CFG_TCL}")
+            set(ARM_CFG_CMAKE "\nset(ARM_CFG_TCL \"${ARM_CFG_TCL}\")")
+        else()
+            # No stale fragment from an earlier configuration
+            file(REMOVE "${CMAKE_BINARY_DIR}/bitstreams/coyote_arm.dtsi")
         endif()
 
         # Period
@@ -977,12 +1145,6 @@ macro(validation_checks_hw)
             set(EN_CARD 0)
         endif()
 
-        # The prebuilt V80 static checkpoints have no DDR pins, the shell pblock has no DDR controller
-        # and the app reconfiguration flow (flow_dyn_versal) does not add the DDR constraints
-        if(EN_DCARD AND FDEV_NAME STREQUAL "v80" AND (NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR))
-            message(FATAL_ERROR "DDR on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
-        endif()
-
         if(FPGA_ARCH STREQUAL "versal" AND HBM_SPLIT EQUAL 1)
             message(WARNING "Versal device selected, HBM splitting not supported yet; building with default HBM interface")
             set(HBM_SPLIT 0)
@@ -1004,6 +1166,12 @@ macro(validation_checks_hw)
         endif()
         if(EN_TCP OR EN_RDMA)
             MATH(EXPR N_MEM_CHAN "${N_NET_CHAN} + ${N_MEM_CHAN}")
+        endif()
+
+        # DDR card memory: at most 15 card streams (16 interconnect inputs, one for the sync channel)
+        MATH(EXPR N_CARD_STRM "${N_REGIONS} * ${N_CARD_AXI}")
+        if(EN_MEM AND AV_DDR AND N_CARD_STRM GREATER 15)
+            message(FATAL_ERROR "DDR card memory supports at most 15 card streams (N_REGIONS * N_CARD_AXI = ${N_CARD_STRM}).")
         endif()
 
         # Most boards only up to 4
@@ -1160,10 +1328,21 @@ macro(validation_checks_hw)
             message(FATAL_ERROR "PR not enabled in the shell.")
         endif()
 
+        # An EN_ARM shell exports its Arm keys (ARM_CFG_TCL); without them the templates cannot be rendered
+        if(EN_ARM AND NOT DEFINED ARM_CFG_TCL)
+            message(FATAL_ERROR "EN_ARM=1, but the shell at SHELL_PATH was not built with EN_ARM=1 (no ARM_CFG_TCL in its export.cmake).")
+        endif()
     endif()
 
     if(NOT COMPRESSED_BITSTREAM AND NOT UNCOMPRESSED_BITSTREAM)
         message(FATAL_ERROR "At least one of COMPRESSED_BITSTREAM and UNCOMPRESSED_BITSTREAM must be enabled.")
+    endif()
+
+    # base.tcl and the block designs compare with 1, so convert any CMake boolean (ON, TRUE, ...) to 1 or 0
+    if(EN_ARM)
+        set(EN_ARM 1)
+    else()
+        set(EN_ARM 0)
     endif()
 
     # bitgen.tcl compares with 1, so convert any CMake boolean (ON, TRUE, ...) to 1 or 0
@@ -1363,6 +1542,9 @@ macro(gen_scripts)
     # Python
     configure_file(${CYT_DIR}/scripts/cr_prjcts/write_hdl.py.in ${CMAKE_BINARY_DIR}/write_hdl.py)
     configure_file(${CYT_DIR}/scripts/impl/fix_bif.py.in ${CMAKE_BINARY_DIR}/fix_bif.py)
+    if(BUILD_LINUX)
+        configure_file(${CYT_DIR}/scripts/linux/build_linux.sh.in ${CMAKE_BINARY_DIR}/build_linux.sh @ONLY)
+    endif()
 
     # Base script
     configure_file(${CYT_DIR}/scripts/base.tcl.in ${CMAKE_BINARY_DIR}/base.tcl)
@@ -1579,14 +1761,22 @@ macro(gen_targets)
 
     # Sim
     # -----------------------------------
-    add_custom_target(sim
-        ${HLS_SYNTH_CMD}
-        ${SPINAL_HDL_GEN_CMD}
-        ${SIM_PRJCT_CMD}
-    )
-    # Compile DPI-C library for test bench
-    add_subdirectory(${CYT_DIR}/sim/hw/dpi ${CMAKE_BINARY_DIR}/dpi)
-    add_dependencies(sim sim_dpi_c)
+    if(EN_ARM)
+        # The simulation environment has no model of the Arm cores
+        add_custom_target(sim
+            COMMAND ${CMAKE_COMMAND} -E echo "EN_ARM=1 is not supported in simulation."
+            COMMAND ${CMAKE_COMMAND} -E false
+        )
+    else()
+        add_custom_target(sim
+            ${HLS_SYNTH_CMD}
+            ${SPINAL_HDL_GEN_CMD}
+            ${SIM_PRJCT_CMD}
+        )
+        # Compile DPI-C library for test bench
+        add_subdirectory(${CYT_DIR}/sim/hw/dpi ${CMAKE_BINARY_DIR}/dpi)
+        add_dependencies(sim sim_dpi_c)
+    endif()
 
     # Project
     # -----------------------------------
@@ -1755,6 +1945,20 @@ macro(gen_targets)
             ${BGEN_CMD}
             DEPENDS ${DEP_DCP_LIST_COMP}
         )
+    endif()
+
+    # Linux on the Arm cores (Versal): adds the images in <build>/linux to cyt_top.pdi (fix_bif.py), without a rebuild
+    if(FPGA_ARCH STREQUAL "versal")
+        add_custom_target(linux_pdi
+            COMMAND python3 ${CMAKE_BINARY_DIR}/fix_bif.py --linux ${CMAKE_BINARY_DIR}/bitstreams ${CMAKE_BINARY_DIR}/linux
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        )
+    endif()
+
+    # BUILD_LINUX: make linux builds Linux with PetaLinux and packages it (build_linux.sh); make bitgen does the same at the end
+    if(BUILD_LINUX)
+        add_custom_target(linux COMMAND bash ${CMAKE_BINARY_DIR}/build_linux.sh WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        add_custom_command(TARGET bitgen POST_BUILD COMMAND bash ${CMAKE_BINARY_DIR}/build_linux.sh WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     endif()
 
 endmacro()

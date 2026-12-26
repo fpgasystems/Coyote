@@ -57,6 +57,8 @@ shell_top
  ├─ shell_slave              -> axi_cnfg regs (probe, config readback, IP/MAC, decouple, DMA/net stats)
  ├─ network_top              -> if EN_NET (RDMA / TCP / sniffer); see ../services/network.md
  ├─ axi_stripe, design_ddr | design_hbm (+Versal clk_gen_hbm, hbm_cc_dwc; PCIE_BIFURCATED: one HBM stack per shell)   -> if EN_CARD; see ../services/memory.md
+ │    V80 DDR: design_ddr only brings the channels (aclk) to ports m_axi_ddr_0..3 (xclk); the DDR controller is static
+ │    VCK5000 DDR: design_ddr routes the channels by address to ports m_axi_ddr_0..5 (xclk); the controllers are static
  ├─ design_dynamic_top (dynamic_top_tmplt)
  │    ├─ dcpl_select, decoupling of all vFPGA-facing interfaces (axis/dma/axil/meta decouplers)
  │    ├─ host path (EN_STRM): dma_reg_array -> mux_host -> [axis_ccross to uclk] -> slices -> decoupler
@@ -134,6 +136,12 @@ The packed `axi_xbar_*` buses in the template concatenate masters as [lTlb | sTl
 
 **User-CSR address -> BAR address:** user logic sees `axi_ctrl` (64-bit data) addresses starting at `0` on Versal but with the region base still present on US+ (`0x(12+4i)_0000 + offs*8`); user CSR slaves therefore must decode only the low address bits (the generated `user_wrapper`/HLS AXI-Lite slaves do). SW `setCSR(val, offs)` writes `ctrl_reg[offs]` (uint64 index) => BAR2 + `0x100000 + vfid*0x40000 + 0x20000 + offs*8`. The window is 64 KB, so `offs < 8192` (SW `CTRL_REGION_SIZE = 64*1024`).
 
+### 2.4 Arm interface (`EN_ARM`)
+
+Versal only. Every Versal shell has the ports `s_axi_arm_*` and `m_arm_irq` (and `m_axi_ddr_*`), since the static layer always has the interface; with `PCIE_BIFURCATED=1` both shells are the module `shell_top` with the same ports, and `cyt_top` ties off those of `inst_shell_1`; without a control window, `axil_decoupler_rsp` held decoupled answers every access (OKAY, reads all ones), and without `EN_ARM` `m_arm_irq` is 0. Configured by `cfg(arm_ctrl_<i>_offset|size)` and `cfg(arm_irq_<k>_vfpga)`, appended to `cfg(en_arm)` in `base.tcl` only with `EN_ARM` (exported as `ARM_CFG_TCL` for the app flow). Static side: [../static/static_top.md](../static/static_top.md#arm-interface-versal); user ports: [../user/user_top.md](../user/user_top.md#41-arm-cores-interface-versal-en_arm).
+- **Control windows:** `s_axi_arm` (AXI4-Lite 64b, on `fpd_clk`, the 200 MHz clock of the static Arm path; ports `fpd_clk`/`fpd_resetn`) -> `design_ctrl` SmartConnect `axi_interconnect_arm` (one master per window at `0xA800_0000 + offset`; other addresses get DECERR; the only crossing of the path, `fpd_clk` -> `aclk`; reset by `xresetn`) -> `dynamic_top.s_axi_arm_ctrl[i]`: `axil_reg_array`, `axil_ccross` to `uclk` with `EN_UCLK`, `axil_reg_array`, `axil_decoupler_rsp` (with `EN_PR`; answers OKAY while the vFPGA is decoupled) -> `axi_arm_ctrl`. Addresses are not remapped.
+- **Interrupts:** `arm_irq_<k>` -> `dynamic_top` (0 while the vFPGA is decoupled; `logic_ccross` from `uclk`) -> `shell_data_cc` (`logic_ccross` `aclk` -> `xclk`, like `usr_irq`) -> `m_arm_irq`. Levels, not pulses: a one-cycle pulse can be lost in the crossings.
+
 ---
 
 ## 3. Shell-level registers: `shell_slave` (`axi_cnfg`)
@@ -154,6 +162,7 @@ Source: [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) (`N_REGS=128`, 64
 | 9 (0x48) | `CTRL_DP_REG_SET` | W1S | [N_REGIONS-1:0] = `m_decouple` (to `dynamic_top.s_decouple_sw`); [32+:N_REGIONS] = `m_rst_pr` (per-vFPGA reset, to `dynamic_top.s_reset_sw`). Not readable (no read case, returns 0) | `reconfig_dcpl_app_set` (written in `reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`, as `1 << vfid` and `1ULL << (32 + vfid)`) |
 | 10 (0x50) | `CTRL_DP_REG_CLR` | W1C | clears bits of reg 9 | `reconfig_dcpl_app_clr` (`reconfig_ops.c`, `case IOCTL_RECONFIGURE_APP`) |
 | 11 (0x58) | `MEM_START_REG` | R | `MEM_START`: first card-memory address the driver hands out (64 bit) | `mem_start` -> `bd_data->mem_start` |
+| 12 (0x60) | `ARM_SHARED_REG` | R | `ARM_SHARED_SIZE` with `EN_ARM` (else 0): bytes at the top of every card-memory block shared with the Arm cores | `arm_shared_size` -> `bd_data->arm_shared_size` |
 | 32 (0x100) | `NET_IPADDR_REG` | W | [31:0] IP -> `m_set_ip_addr` (1-cycle `valid` per write) -> `network_top` | `net_ip`; sysfs `cyt_attr_ip`, `IOCTL_SET_IP_ADDRESS`; initial value from module param `ip_addr` (`coyote_setup.c`, `data->net_ip_addr`) |
 | 33 (0x108) | `NET_MACADDR_REG` | W | [47:0] MAC -> `m_set_mac_addr` | `net_mac`; sysfs `cyt_attr_mac`, `IOCTL_SET_MAC_ADDRESS` |
 | 34 (0x110) | `TCP_OFFS_REG` | RW | DDR/HBM offset for TCP buffers -> `m_ddr_offset_addr_tcp` | `tcp_offs` |
@@ -167,9 +176,9 @@ Notes: `slv_reg` is reset to `'X` (only `CTRL_DP_REG_SET` = 0, i.e. all vFPGAs c
 Aliasing: `shell_slave` decodes only `ADDR_MSB = log2(128)` index bits (1 KB) of the 32 KB `axi_cnfg` aperture, so offsets repeat every 0x400. Stats-ioctl mismatch: `IOCTL_SHELL_HDMA_STATS` copies `n_fpga_chan * N_HDMA_STAT_CH_REGS` words, and `N_HDMA_STAT_CH_REGS = 12/XDMA_MAX_NUM_CHANNELS(3) = 4`, but RTL/sysfs ([coyote_sysfs.c](../../../driver/src/coyote_sysfs.c), `cyt_attr_hstats_show`) use **3 regs per channel**, so ioctl channel 1 data is shifted by one register.
 
 ### 3.1 How to add a shell-level register
-1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..10, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
+1. In `shell_slave.sv`: add `localparam integer FOO_REG = <free idx>` (keep idx < 128; 0..12, 32..35, 64..69, 96..104 are taken); add a write `case` arm (use `wstrb` byte loop, see `RDMA_OFFS_REG`) and/or a read arm in the `case (axi_araddr[ADDR_LSB+:ADDR_MSB])`; export through a new port.
 2. Wire the new port in [shell_top_tmplt.txt](../../../hw/templates/common/shell_top_tmplt.txt) `shell_slave inst_shell_slave (...)` (guard with `{% if cnfg.en_* %}` and mirror with `` `ifdef`` in the module).
-3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 11..31 = `reserved_0[21]`, 36..63 = `reserved_2[28]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
+3. Driver: add the field to `struct cyt_shell_cnfg_regs` **at the right index** (struct is `__packed` uint64 array; use `reserved_*` padding: idx 13..31 = `reserved_0[19]`, 36..63 = `reserved_2[28]`), then read/write via `bus_data->shell_cnfg->foo` (see `coyote_setup.c`, `coyote_sysfs.c`).
 4. Rebuild shell *and* driver; bump `SHELL_PROBE` if the driver must reject old shells.
 
 ---
@@ -273,6 +282,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 | Clock | Source | Freq knob | Users |
 |---|---|---|---|
 | `xclk`/`xresetn` | static layer (US+: XDMA 250 MHz fixed; Versal: `SCLK_F`, V80 shell/app flows force 333 MHz) | `SCLK_F` (Versal only) | `axi_main`, `shell_data_cc` static side, interconnect S side, Versal debug hub |
+| `fpd_clk`/`fpd_resetn` (Versal) | static layer (CIPS `pl1_ref_clk`, 200 MHz) | - | `s_axi_arm`: S side of `axi_interconnect_arm`, or its tie-off ([2.4](#24-arm-interface-en_arm)) |
 | `aclk`/`aresetn` | `clk_wiz` out1 | `ACLK_F` (250 default) | shell logic: `shell_slave`, `cnfg_slave*`, `dynamic_top`, `mmu_top`, memory stack, network control; `axi_cnfg/ctrl/axim` |
 | `nclk`/`nresetn` | `clk_wiz` out2 | `NCLK_F`, gated by `EN_NCLK` (`CROSS_EARLY`) | network stack core (CMAC side); [../services/network.md](../services/network.md) |
 | `uclk`/`uresetn` | `clk_wiz` out3 | `UCLK_F`, gated by `EN_UCLK` | vFPGA user logic only (`user_wrapper` clocked by `uclk` if `EN_UCLK` else `aclk`) |
@@ -280,7 +290,7 @@ End-to-end linkage; deeper per-side detail in [../driver.md#shell-registers](../
 | `dclk` | static (US+, 100 MHz) / Versal: `xclk` | - | debug bridge, BSCAN, network init clock |
 
 CDC points:
-- **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
+- **xclk <-> aclk**: only `shell_data_cc` (`axis_ccross`, `dma_req_ccross`, `meta_ccross` (wback), `logic_ccross` (15-bit usr_irq; 16-bit `arm_irq` with `EN_ARM`)), bracketed by `N_REG_SHELL_S0` (xclk side) and `N_REG_SHELL_S1` (aclk side) register slices. The control bus crossing is inside `design_ctrl` (interconnect/SmartConnect with different S/M clocks). Naming in `shell_data_cc` is crossed: `inst_s*_axis_dyn_out` is the *input* direction instance and vice versa.
 - **aclk <-> uclk** (`EN_UCLK`): in `dynamic_top`: `axis_ccross` for host/card/RDMA/TCP streams, `axil_ccross` for user CSR, `meta_ccross` for `notify`, `host_sq_{host,card,remote}`, `bpss_{rd,wr}_{sq,cq}` (user<->MMU), `tcp_ccross_ul`, RDMA cross, `xpm_cdc_single` (4 FF) for `decouple` -> `decouple_uclk`, `xpm_cdc_sync_rst` (4 FF) for `s_reset_sw`. Without `EN_UCLK` these are plain wire assigns (`META_ASSIGN`, `AXIL_ASSIGN`) and `uclk` is unused by the logic.
 - **aclk <-> nclk**: inside `network_top` (`CROSS_EARLY=EN_NCLK`, `CROSS_LATE=1`).
 - User constraint file ([user_clk_tmplt.txt](../../../hw/templates/common/user_clk_tmplt.txt)): `create_clock -period uclk_p [get_ports aclk]` of the user wrapper (`uclk_p` falls back to `aclk` period when `EN_UCLK=0`, [write_hdl.py.in](../../../scripts/cr_prjcts/write_hdl.py.in)); `CLOCK_BUFFER_TYPE NONE` on `aclk` when `EN_PR` (Vivado AR 73360: no clock buffers across PR boundaries); US+ also constrains `dclk` 10 ns and wires the user debug core `inst_debug_bridge_user` to it.
@@ -294,12 +304,12 @@ Summary table: [../coyote_top.md#ultrascale-vs-versal-summary](../coyote_top.md#
 | Aspect | UltraScale+ | Versal |
 |---|---|---|
 | Shell BD interconnect | `axi_interconnect` 2.1 + regslices, address segments with `create_bd_addr_seg`; `arregion/awregion` used | `smartconnect` 1.0, `NUM_CLKS=2` (1 without `clk_wizard`); no region signals (template ifdefs them out); `ADVANCED_PROPERTIES` disable low-area mode (wrap/narrow bursts supported on S00) |
-| Clock generator | `clk_wiz` 6.0 (MMCM) | `clk_wizard` 1.0 (BUFG outputs), `PRIM_IN_FREQ = SCLK_F`, none if all shell clocks in use equal `SCLK_F`; XDC `shell_clk` generated (`create_clock xclk`, `CLOCK_BUFFER_TYPE NONE`, placeholder GT refclk constraints for DCMAC) |
+| Clock generator | `clk_wiz` 6.0 (MMCM) | `clk_wizard` 1.0 (BUFG outputs), `PRIM_IN_FREQ = SCLK_F`, none if all shell clocks in use equal `SCLK_F`; XDC `shell_clk` generated (`create_clock` and `CLOCK_BUFFER_TYPE NONE` for `xclk` and `fpd_clk`, placeholder GT refclk constraints for DCMAC) |
 | Per-region crossbar | `dyn_crossbar_<i>` `axi_crossbar` IP; `M0k_A00_ADDR_WIDTH=16` only sizes the decoded region, it does **not** remap or mask: [template](../../../hw/templates/ultrascale_plus/dynamic_xbar_tmplt.txt) passes `araddr/awaddr` through unmasked, so slaves see the full BAR offset (e.g. `0x12_0000+offs` for region 0 user CSRs) and must decode only low bits | SmartConnect BD `dyn_crossbar_<i>`; template masks every output address with `& 64'hFFFF`, so slaves see offsets from 0 |
 | `axi_main` source | XDMA bypass AXI | CPM bridge; interrupts via `qdma_interrupt_wrapper`; QDMA queues > `3*N_OUTSTANDING` constraint |
 | Debug | `debug_bridge_dynamic` (BSCAN demux) in shell, per-vFPGA `S_BSCAN_*`, `dclk` | `axi_dbg_hub` in `design_ctrl` when `EN_PR=0` (`axi_debug_hub` port on shell_ctrl, fixed address `0x0202_4000_0000`, 2 MB; `0x0202_8000_0000` in the second shell of `PCIE_BIFURCATED`, `cfg(shell_idx)=1`); when `EN_PR=1` the hub AXI port is forwarded through `dynamic_top` into each user wrapper instead (`debug_hub_user`, same per-shell address from `cfg(shell_idx)`, [user_infrastructure.tcl](../../../scripts/ip_inst/user_infrastructure.tcl)) |
 | HBM | `design_hbm` BD (+RAMA IP striping); `hclk` from the HBM reference pins via `IBUFDS`, `hresetn = lckresetn`, `hclk`/`hresetn`/`dclk` into `design_hbm` | `clk_gen_hbm` + per-channel `hbm_cc_dwc` (dwc 512->256 + CDC) + `design_hbm` NoC; `BLOCK_MEM_IMPL_EN` in `MEM_CNFG_REG[15]` |
-| Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 4 GiB from 5 TiB (CMake device block, [memory.md](../services/memory.md) section 8) |
+| Card-memory layout (`MEM_START_REG`, `MEM_CNFG_REG`) | 1 block of 8 GiB from 256 MiB | HBM: 64 blocks of 512 MiB from 256 GiB; DDR: 1 block of 2 GiB from `0x500_8000_0000` (`DDR_CH1`; the lower 2 GiB are the Arm memory) (CMake device block, [memory.md](../services/memory.md) section 8) |
 
 ---
 

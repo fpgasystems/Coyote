@@ -117,6 +117,9 @@ namespace coyote {
 
 #define BUFF_NEEDS_EXP_SYNC_RET_CODE 99
 
+/// Memory block of cThread::userMap for the card memory shared with the Arm cores in the block of card stream t (ARM_SHARED_SIZE; as in the driver)
+#define ARM_SHARED_BLOCK(t) (-2 - (t))
+
 ///////////////////////////////////////////////////
 //              CONTROL REGISTERS               //
 //////////////////////////////////////////////////

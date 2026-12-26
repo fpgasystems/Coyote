@@ -125,6 +125,8 @@ localparam integer CTRL_DP_REG_SET        = 9;
 localparam integer CTRL_DP_REG_CLR        = 10;
 // 11 (RO) : Card memory start address
 localparam integer MEM_START_REG          = 11;
+// 12 (RO) : Size of the card memory shared with the Arm cores, at its top (EN_ARM; 0 otherwise)
+localparam integer ARM_SHARED_REG         = 12;
 // NETWORK 
 // 32 (RW) : IP address
 localparam integer NET_IPADDR_REG         = 32;
@@ -301,6 +303,10 @@ always_ff @(posedge aclk) begin
         end
         MEM_START_REG: // Card memory start address
           axi_rdata <= MEM_START;
+`ifdef EN_ARM
+        ARM_SHARED_REG: // Card memory shared with the Arm cores; the driver does not allocate it
+          axi_rdata <= ARM_SHARED_SIZE;
+`endif
 
 `ifdef EN_RDMA
         RDMA_OFFS_REG: // Offset

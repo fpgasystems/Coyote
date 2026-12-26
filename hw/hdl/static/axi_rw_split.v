@@ -25,12 +25,12 @@
  */
 
 /**
- * @brief Splits an AXI4 interface into a read-only and a write-only one; used by cr_ddr.tcl (VCK5000)
+ * @brief Splits an AXI4 interface into a read-only and a write-only one; used by cr_pci.tcl (VCK5000 DDR)
  *
  * Reads and writes enter the NoC through separate NMUs. A channel bound to one DDR controller only uses its block of the card
  * memory, the 2^BLOCK_BITS bytes from BLOCK * 2^BLOCK_BITS, which is moved to the controller's NoC address NOC_BLOCK * 2^BLOCK_BITS.
- * Any other address goes to address 0, where nothing is mapped, so that the NoC returns an error instead of writing to another
- * block. With BLOCK_BITS = ADDR_BITS, the addresses are not changed.
+ * Any other address goes to address 0, which is not in the channel's address map, so that the NoC returns an error instead of
+ * writing to another block. With BLOCK_BITS = ADDR_BITS, the addresses are not changed.
  */
 module axi_rw_split #(
   parameter integer ADDR_BITS = 64,

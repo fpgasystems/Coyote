@@ -54,6 +54,8 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | Clocks/resets out | `xclk, xresetn, dclk, dresetn` | `xclk, xresetn` only |
 | PCIe pins | `pcie_clk_clk_{n,p}`, `pcie_x16_{rx,tx}{n,p}[15:0]` | `pcie_clk_clk_{n,p}`, `pcie_{rx,tx}{n,p}[PCIE_GT_BITS-1:0]` (16 for Gen4x16, 8 for Gen5x8) |
 | Extra to shell | `dyn_bscan_*` (BSCAN master to shell debug) | `m_axi_debug_hub` (AXI4 128-bit, to shell's debug hub IP) |
+| Arm cores | - | `m_axi_arm` (AXI4-Lite 64-bit) with `fpd_clk`/`fpd_resetn`, `s_arm_irq[15:0]`; see [Arm interface](#arm-interface-versal) |
+| Card memory and DDR | - | `s_axi_ddr[4]` (V80) or `s_axi_ddr[6]` (VCK5000) (AXI4 512-bit, from the shell) and the DDR4 pins; see [V80](#card-memory-and-ddr-v80), [VCK5000](#card-memory-and-ddr-vck5000) |
 | Common | `s_usr_irq[14:0]`, `m_axi_main`, `m_axis_dyn_out[N_SCHAN]`, `s_axis_dyn_in[N_SCHAN]`, `s_dma_rd_req[N_SCHAN]`, `s_dma_wr_req[N_SCHAN]`, `s_wback` | same |
 
 Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/WB channel:
@@ -80,11 +82,37 @@ Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/W
 |---|---|
 | `dcpl_select_static` ([src](../../../hw/hdl/static/dcpl_select_static.sv)) | `decouple = pr_slct ? decouple_vio : decouple_sw`; same for `eos_resetn`. `N_STAGES` default 1 (not overridden in templates); with the selection register it adds ~2-3 cycles of latency to `decouple`/`eos_resetn`. Versal ties `pr_slct=0`, `*_vio` inactive (no VIO). |
 | `dcpl_static` ([src](../../../hw/hdl/static/dcpl_static.sv)) | Per shell-facing interface: register slices on the static side (`N_STAGES_0 = N_REG_STAT_S0`, default 2) then a decoupler at the shell boundary (valid/ready forced low when `decouple`). The `decouple` flag is combinational at stage 0 and then passes `N_REG_STA_DCPL-1` registers (default `NR_SD`=3 -> 2 flops). `N_STAGES_1` is declared but unused. Module defaults are `N_STAGES_0=3`; the templates override it from CMake `NR_ST_S0` (default 2). |
-| `*_decoupler_static` ([dir](../../../hw/hdl/static/common/decouplers/)) | `axis`, `axi`, `dma`, `meta`, `logic`: gate `valid`/`ready` (and `rsp`) when decoupled; `logic_decoupler_static` gates the IRQ vector. |
+| `*_decoupler_static` ([dir](../../../hw/hdl/static/common/decouplers/)) | `axis`, `axi`, `dma`, `meta`, `logic`: gate `valid`/`ready` (and `rsp`) when decoupled; `logic_decoupler_static` gates the IRQ vector. `axil` and `axi_drain` (Versal Arm and DDR paths) answer or drain instead, see [Arm interface](#arm-interface-versal). |
 | `wback_dma` ([src](../../../hw/hdl/static/wback_dma.sv)) | Splits `wback_t {paddr, value}` into a 4-byte DMA write request (`last=1`, `len=4`) + a 32-bit data beat, with two small FIFOs (`axis_data_fifo_wb_dma_static` depth 16, `axis_data_fifo_wb_data_static` depth 16) and `N_REG_DYN_HOST_S0` slices. |
 | `pr_stats` ([src](../../../hw/hdl/static/common/stats/pr_stats.sv)) | 6x32-bit counters: `bpss_{h2c,c2h}_{req,cmpl,axis}_counter`, delayed by `HDMA_STATS_DELAY` (`NR_HST`=4). Versal: `axis_rd` tied 0 (PR data never crosses fabric), `dma_rd_req/done` from `pr_ctrl_versal` (`done` = marker status, one per PR); `PCIE_BIFURCATED`: `inst_pr_stats_1` for the second QDMA. |
 | Debug (US+) | `debug_bridge_static` (BSCAN: master 0 -> shell via `dyn_bscan_*`, master 1 -> `debug_hub_static` on `dclk`); `vio_static_decoupling` (probe_in: `decouple`, `eos_resetn`; probe_out: `pr_slct`, `decouple_vio`, `eos_resetn_vio` init 1); `vio_static_xstats` (6x32-bit probes of `hdma_stats_stat`). |
 | Debug (Versal) | No VIO/bridge in static. AXI debug-hub aperture `0x202_4000_0000` (2 MB) reached through the NoC from the PMC (`PMC_NOC_AXI_0`), exported as `m_axi_debug_hub` to the shell. `PCIE_BIFURCATED`: second aperture `0x202_8000_0000` (`m_axi_debug_hub_1`) for the second shell ([host_dma.md](host_dma.md#9-pcie-bifurcation-v80)). |
+
+### Arm interface (Versal)
+
+Static side of the control windows and interrupts between the Arm cores and the vFPGAs (shell side: [../shell/shell_top.md](../shell/shell_top.md#24-arm-interface-en_arm); user ports: [../user/user_top.md](../user/user_top.md#41-arm-cores-interface-versal-en_arm)). Always built on Versal, so one static checkpoint serves shells with and without `EN_ARM`.
+- `cr_pci.tcl` (block `Arm cores`): CIPS with all 16 `PS_IRQ_USAGE` channels, the IPIs of the Linux platform firmware (A72 channels 0-6, PMC, PSM), `PS_USE_M_AXI_FPD` (128-bit) and `PS_USE_FPD_CCI_NOC`. No UART: the console is the Arm DCC over JTAG ([v80-notes.rst](../../source/intro/v80-notes.rst)).
+- Control: CIPS `M_AXI_FPD` -> `smartconnect_arm` (to 64-bit AXI4-Lite) -> `axi_arm` -> `axil_reg_array` (`N_REG_STAT_S0`) -> `axil_decoupler_rsp` -> `m_axi_arm`. Aperture `0xA800_0000`, 128 MiB.
+- Clock: `M_AXI_FPD` runs at up to 350 MHz, which `xclk` can exceed (`SCLK_F`). The control path therefore runs on its own clock `fpd_clk` (200 MHz, CIPS `pl1_ref_clk`) and reset `fpd_resetn` (`proc_sys_reset_fpd`) from `M_AXI_FPD` up to the shell, which gets both and does the only crossing, to `aclk` ([../shell/shell_top.md](../shell/shell_top.md#24-arm-interface-en_arm)). `decouple_shell` (`xclk`) is synchronised to it (`inst_decouple_fpd_sync`).
+- `axil_decoupler_rsp` ([src](../../../hw/hdl/common/decouplers/axil_decoupler_rsp.sv)), decoupled by `decouple || ~xresetn`: no access reaches the shell, and every access, also one in flight, gets OKAY (reads all ones, writes dropped), since an error response is an external abort on the Arm cores. One access per direction in flight.
+- The shell is reset before `decouple` is released ([reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c)), which clears a request withdrawn at the decouple edge.
+- Reset: the control path runs on `fpd_resetn`, which is not the shell or PCIe reset; the interrupts and `decouple_shell` run on `xresetn` (`decouple_shell` is 1 while the shell is in reset).
+- VCK5000: `xclk` is the CPM4 user clock, so a PCIe link reset stalls Arm accesses to the vFPGAs (ARM-02 in [known_issues.md](../known_issues.md)).
+- Interrupts: `s_arm_irq[15:0]` -> `logic_decoupler_static` -> `logic_reg_array_static` -> `pl_ps_irq<k>` (`LEVEL_HIGH`).
+- Memory: the APU (`FPD_CCI_NOC_0..3`) sees `DDR_LOW0` (2 GiB at `0x0`) and the DDR card memory at its card address (V80 `DDR_CH1`; VCK5000 the three blocks from `0x9_0000_0000`); the VCK5000 adds `DDR_LOW1` (2 GiB at `0x8_0000_0000`, the upper half of controller 0). HBM is not reachable: its controllers are in the shell, and the locked static layer cannot get a NoC path into it.
+- XSA and boot: `make linux` writes the XSA of the static layer from its block design ([write_xsa.tcl](../../../scripts/linux/write_xsa.tcl)); `make linux_pdi` adds the Linux images in `<build>/linux/` to `cyt_top.pdi` ([build_top.md](../build/build_top.md)).
+
+### Card memory and DDR (V80)
+
+The on-board DDR4 controller is in the static layer on every V80 build: the Arm memory must survive shell reconfiguration, and the locked static layer cannot get a NoC path into a shell. Layout: [../services/memory.md](../services/memory.md) section 5.4.
+- `cr_pci.tcl` (block `DDR`): `axi_noc_ddr` on `DDRMC_X0Y0` (`DDR_LOW0` and `DDR_CH1`, pins in [v80_static_ddr.xdc](../../../hw/constraints/v80/static/impl/v80_static_ddr.xdc)); slaves: the shell ports `axi_ddr_0..3` (`DDR_CH1` only), the APU and the PMC (both regions).
+- Boundary in `static_top`: `s_axi_ddr[i]` -> `axi_drain_decoupler_static` -> `axi_ddr_<i>` -> `NR_ST_S0` `axi_register_slice` cells (BD), decoupled by `decouple_shell`. While decoupled, no new request is taken, started write bursts are completed with `wstrb = 0`, and outstanding responses are drained; so reconfigure a shell only when its vFPGAs are idle.
+- The four ports run on `xclk` (21 GB/s per port and direction at 333 MHz).
+
+### Card memory and DDR (VCK5000)
+
+The four DDR4 controllers are in the static layer on every VCK5000 build, so that the Arm cores reach them. As on the V80, the shell connects through fixed ports (`s_axi_ddr[6]` on `xclk`, drain decoupler and `NR_ST_S0` slices), so that a prebuilt static layer can serve every shell. Layout: [../services/memory.md](../services/memory.md) section 5.5.
+- `cr_pci.tcl` (block `DDR`, VCK5000 branch): `inst_ddrmc_noc` (a NoC per controller; per port `axi_rw_split.v` and a read and a write NMU in the controller's column), `axi_noc_arm` (APU, NMU remaps to the card addresses) and the PMC's INI link to controller 0. Controller 0 is the Arm memory (`DDR_LOW0` and `DDR_LOW1`) and has no shell port; controllers 1..3 have two ports each. Pins in [static/impl](../../../hw/constraints/vck5000/static/impl/).
 
 ## 3. UltraScale+ vs Versal
 
@@ -96,7 +124,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | PCI BARs | AXI-Lite BAR, XDMA register BAR, 256 MB bypass BAR | BAR0 AXI-Bridge-Master, BAR2 DMA regs, BAR4 bridge (256 MB) -> `axi_main` (BAR4 type not set explicitly in `cr_pci.tcl`) |
 | PCIe | Gen3 x16, `PCIE4C_X1Y1` on u55c/u280 | `PCIE_GEN=4` -> CPM PCIE0 x16 (16 GT/s); `PCIE_GEN=5` -> CPM PCIE1 x8 (32 GT/s). Build switches in `cr_pci.tcl` |
 | `xclk` source | XDMA `axi_aclk` | `clk_wizard` from CIPS `pl0_ref_clk` (frequency `SCLK_F`, see [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `SCLK_F`). Also drives CIPS `dma{0,1}_intrfc_clk`. |
-| Other clocks | `pclk` 200 MHz (PR/ICAP), `dclk` 100 MHz (debug); both from `clk_wiz_0` (`clk_out1`/`clk_out2`), input = XDMA `ext_ch_gt_drpclk` | none (NoC/CPM clocks internal to the BD) |
+| Other clocks | `pclk` 200 MHz (PR/ICAP), `dclk` 100 MHz (debug); both from `clk_wiz_0` (`clk_out1`/`clk_out2`), input = XDMA `ext_ch_gt_drpclk` | `fpd_clk` 200 MHz (Arm control path, CIPS `pl1_ref_clk`); NoC/CPM clocks internal to the BD |
 | `sresetn` | `proc_sys_reset_1` on XDMA `axi_aresetn` | `proc_sys_reset_s` on CPM `dma{0,1}_axi_aresetn` |
 | `xresetn` | `proc_sys_reset_x`, `ext_reset_in = AND(1, eos_resetn)` (i.e. only `eos_resetn` resets the shell domain) | `proc_sys_reset_x`, `ext_reset_in = eos_resetn` |
 | Control BAR path | XDMA `M_AXI_LITE` -> `axi_cnfg` (1 MB seg @0); `M_AXI_BYPASS` -> `axi_main` (256 MB seg @0) | CPM NoC: BAR0 -> `axi_cnfg`, BAR4 -> `axi_main`, via `axi_noc_0` + `smartconnect_{0,1}` (apertures in the summary and section 5) |
@@ -119,6 +147,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | `eos_pmc`/`eos_ctrl` (Versal) | CIPS `eos` (PS_USE_STARTUP) -> `pr_ctrl_versal` synchronises it to `aclk` (`xpm_cdc_single`, `eos_pmc_s`) and pulses `eos_ctrl` in `ST_WAIT_EOS` once `eos_pmc_s` is high and the marker status of the last descriptor has been seen ([reconfig.md](reconfig.md#22-versal-cips-qdma-mm---pmc-sbi)). `PCIE_BIFURCATED`: `eos_pmc` also feeds `inst_pr_ctrl_1` (`eos_ctrl_1`). |
 | `eos_time` | `static_slave.PR_EOST_REG`, reset value `RECONFIG_EOS_TIME` (CMake `EOS_TIME`, default 1,000,000 = 5 ms @200 MHz). Driver module param `eost` overrides it **only** when the loaded shell has `EN_PR=1` (`read_shell_config`, [coyote_setup.c](../../../driver/src/coyote_setup.c), `if(data->en_pr)` block); US+ shell-only PR (`EN_PR=0`) therefore always uses the `RECONFIG_EOS_TIME` baked into the checkpoint's reset value. `shell_pci_init` re-runs `read_shell_config` after every shell swap. Unused on Versal. |
 | `sys_reset` (US+ template) | Constant 0, unused. `lckresetn` (clk_wiz locked) left open. |
+| `ddr_resetn`, `fpd_resetn` (Versal) | `proc_sys_reset_ddr` (`xclk`): reset of the DDR path (DDR NoC, the shell's DDR ports and their drain decouplers), which the Arm cores share; `proc_sys_reset_fpd` (`fpd_clk`): reset of the Arm control path. Both only at power-up, independent of the shell and PCIe resets. |
 
 ## 5. BARs and address map
 
@@ -170,7 +199,7 @@ Behaviour details:
 
 - Decoupling cuts valid/ready (and `rsp`, IRQ bits, and `axi_main` handshakes) between static and shell, so a shell being reconfigured cannot corrupt the DMA IPs or the host bus.
 - Source of `decouple`: `static_slave` (`PR_DCPL_REG_SET/CLR`) or VIO (`vio_static_decoupling.probe_out1`, selected by `probe_out0` = `pr_slct`) via `dcpl_select_static`. Versal: SW only.
-- Applies to: `m_axi_main` (via `axi_decoupler_static`), all `N_SCHAN` streams and `dmaIntf` channels, `s_wback`, `s_usr_irq`. It does **not** apply to the PR channel `N_SCHAN` read path (needed to load the bitstream).
+- Applies to: `m_axi_main` (via `axi_decoupler_static`), all `N_SCHAN` streams and `dmaIntf` channels, `s_wback`, `s_usr_irq`. It does **not** apply to the PR channel `N_SCHAN` read path (needed to load the bitstream). Versal: also the Arm path and the DDR ports, by `decouple || ~xresetn` ([Arm interface](#arm-interface-versal)).
 - App-level (vFPGA) decoupling is separate: `reconfig_dcpl_app_{set,clr}` in the shell register file, see [../shell/shell_top.md](../shell/shell_top.md) and [reconfig.md](reconfig.md).
 
 ## 8. Routed-locked checkpoints
@@ -180,12 +209,13 @@ Build flows (CMake `BUILD_STATIC` / `BUILD_SHELL` / `BUILD_APP`, exactly one set
 | Flow | Static source | Notes |
 |---|---|---|
 | `BUILD_SHELL=1` (default) | `$STATIC_PATH/static_routed_locked_<fdev>.dcp` (US+) or `..._<fdev>_gen<PCIE_GEN>.dcp` (Versal, needs Vivado >= 2024.2) | [link.tcl.in](../../../scripts/impl/link.tcl.in) `add_files`; then shell + user DCPs are linked against it with `link_design -reconfig_partitions {inst_shell}` and P&R'd ([pnr_shell.tcl.in](../../../scripts/impl/pnr_shell.tcl.in)). Static placement/routing is frozen, which makes shell PR bitstreams from different shell builds compatible. |
-| `BUILD_STATIC=1` | Re-synthesized from [hw/hdl/static](../../../hw/hdl/static/) + templates + `design_static` BD | Constraints from `hw/constraints/<fdev>/static/{synth,impl}` (+ `fplan` if `EN_SHELL_PBLOCK`). After route: `update_design -cell inst_shell -black_box; lock_design -level routing; write_checkpoint static_routed_locked.dcp` in the build dir. Copy it into `hw/checkpoints/` (name as above) to publish a new one. `BUILD_STATIC` with `EN_PR=1` is an error. |
+| `BUILD_STATIC=1` | Re-synthesized from [hw/hdl/static](../../../hw/hdl/static/) + templates + `design_static` BD | Constraints from `hw/constraints/<fdev>/static/{synth,impl}` (+ `fplan` if `EN_SHELL_PBLOCK`). After route, only with `EN_SHELL_PBLOCK=1`: `update_design -cell inst_shell -black_box; lock_design -level routing; write_checkpoint static_routed_locked.dcp` in the build dir (without the shell partition, opt and place work across the shell boundary, so the checkpoint would not be reusable and the lock can fail). Copy it into `hw/checkpoints/` (name as above) to publish a new one; for V80, see the regeneration note below. `BUILD_STATIC` with `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. |
 | `BUILD_APP=1` | n/a (uses `$SHELL_PATH/checkpoints/shell_routed_locked.dcp`) | [flow_app.tcl.in](../../../scripts/dyn/flow_app.tcl.in) |
 | Versal + `EN_PR=1` (with `BUILD_SHELL=1`) | `static_synthed_v80_gen{4,5}.dcp` (not routed) | [flow_dyn_versal.tcl.in](../../../scripts/dyn/flow_dyn_versal.tcl.in): static is re-implemented together with the shell since nested PR is unsupported and shell pblock is off |
 
 Consequences:
-- The prebuilt V80 checkpoints imply `xclk` = 333 MHz (`SCLK_F` is forced to 333 for `BUILD_SHELL`/`BUILD_APP` on v80, [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)). The comment above `set(NN 0)` in FindCoyoteHW.cmake ("Versal always re-synthesizes the static layer") is stale: [link.tcl.in](../../../scripts/impl/link.tcl.in) (Versal branch, `vcompare` check) links `static_routed_locked_v80_gen<PCIE_GEN>.dcp`; only Versal with `EN_PR=1` re-implements static from `static_synthed_*`.
+- The prebuilt V80 checkpoints predate the Arm interface and the static DDR controller: until they are regenerated (with 2024.2), V80 standard-flow builds fail in `link` (BLD-16 in [known_issues.md](../known_issues.md)).
+- The prebuilt V80 checkpoints imply `xclk` = 333 MHz (`SCLK_F` is forced to 333 for `BUILD_SHELL`/`BUILD_APP` on v80, [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake)). Regenerating them, with Vivado 2024.2, for `PCIE_GEN` 4 and 5: `cmake <example 01>/hw -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0 -DPCIE_GEN=<N> -DSCLK_F=333` (`EN_SHELL_PBLOCK` at its default 1), `make project bitgen`, then copy `checkpoints/static_routed_locked.dcp` to `hw/checkpoints/static_routed_locked_v80_gen<N>.dcp` and `checkpoints/static/static_synthed.dcp` to `hw/checkpoints/static_synthed_v80_gen<N>.dcp`. The comment above `set(NN 0)` in FindCoyoteHW.cmake ("Versal always re-synthesizes the static layer") is stale: [link.tcl.in](../../../scripts/impl/link.tcl.in) (Versal branch, `vcompare` check) links `static_routed_locked_v80_gen<PCIE_GEN>.dcp`; only Versal with `EN_PR=1` re-implements static from `static_synthed_*`.
 - Edits to anything in [hw/hdl/static](../../../hw/hdl/static/), the static templates, `cr_pci.tcl`, or parameters baked into the static layer (`N_HCHAN`, `N_REG_STAT_S0/S1`, `NR_PR`, `EOS_TIME`, `STATIC_PROBE`, `N_OUTSTANDING`, ...) are **not** reflected in a normal shell build; the committed DCP is used. Rebuild with `-DBUILD_STATIC=1 -DBUILD_SHELL=0`.
 - Outputs: `BUILD_STATIC=1` produces `cyt_top.bit`/`.pdi` (full image, programmed via JTAG/flash and PCIe rescan); `BUILD_SHELL=1` produces `shell_top.bin`/`.pdi` (partial, loaded at run time by `cRcnfg`) plus `cyt_top.*` ([FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `DEP_DCP_LIST_BGEN`, [example 5](../../../examples/05_reconfigure_shell/README.md)).
 - Shell PR bitstreams are only valid for the static DCP they were linked against. Mixing a shell built against a self-built static with another shell breaks `reconfigureShell` (see [../../../examples/05_reconfigure_shell/README.md](../../../examples/05_reconfigure_shell/README.md)).
@@ -200,7 +230,7 @@ Consequences:
 | `SCLK_F` | CMake | Versal `xclk` frequency (US+ fixed 250) |
 | `PCIE_GEN` | CMake | Versal CPM PCIE0 x16 vs PCIE1 x8, `PCIE_GT_BITS` |
 | `PCIE_BIFURCATED` | CMake | V80: adds PCIE0 as a second Gen5x8 QDMA with its own wrappers and shell ([host_dma.md](host_dma.md#9-pcie-bifurcation-v80)) |
-| `NR_ST_S0` (`N_REG_STAT_S0`, default 2) | CMake | Register stages in `dcpl_static` (module default 3 is overridden) |
+| `NR_ST_S0` (`N_REG_STAT_S0`, default 2) | CMake | Register stages in `dcpl_static` (module default 3 is overridden), on the Arm path and, as BD `axi_register_slice` cells, on the V80 DDR ports |
 | `NR_ST_S1` (`N_REG_STAT_S1`, default 2) | CMake | No effect (`N_STAGES_1` unused in `dcpl_static`) |
 | `N_REG_STA_DCPL` (`NR_SD`, default 3) | CMake | Pipeline stages of the decouple flag |
 | `NR_PR` (`N_REG_PR`, default 4) | CMake | `pr_reg_slice` stages before ICAPE3 (US+) |

@@ -13,7 +13,7 @@ Welcome to Coyote - the open-source FPGA shell! Coyote provides typical OS abstr
 [Per-device example overview](#per-device-example-overview)
 
 ## Examples overview
-Coyote currently includes 16 examples, covering the following concepts:
+Coyote currently includes 17 examples, covering the following concepts:
 - **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 - **Example 2: HLS vector addition:** How to deploy high-level synthesis (HLS) kernels with Coyote and enable multiple data streams at once.
 - **Example 3: Multiple, parallel AES encryption blocks:** How to set control registers on the FPGA from C++ and deploy multiple, parallel and indendent applications (vFPGAs) on hardware.
@@ -30,6 +30,7 @@ Coyote currently includes 16 examples, covering the following concepts:
 - **Example 14: DENIM network impairment [ADVANCED]:** Shows an in-path service that drops, delays or ECN-marks incoming RoCEv2 packets matching rules set from host software, for testing congestion control and loss recovery.
 - **Example 15: Multi-vFPGA dual-stream processing [ADVANCED]:** How to deploy an asynchronous, multi-accelerator HLS processing pipeline across multiple vFPGAs using dual host AXI streams, 64-to-32-bit CSR width conversion, and double-buffered micro-batching.
 - **Example 16: Matrix multiplication on the AI Engine:** Shows how a vFPGA offloads computation to the AI Engine array of the VCK5000 over AXI streams, with a graph compiled by Coyote from the app's `aie/` folder.
+- **Example 17: Arm cores:** Shows how to deploy software on the Arm cores of the V80 and VCK5000 and establish a control and data path between the vFPGAs and the Arm cores.
 
 ## Building the examples
 #### Hardware synthesis
@@ -177,5 +178,6 @@ The following table shows the status of each example on Coyote-supported platfor
 | 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
 | 15 Multi-vFPGA GA-CVRP   	|  ✅  	|   ✅  	|   -  	|   -  	|   -  	| ❌          	|
 | 16 AI Engine (VCK5000 only) 	|  -  	|   -  	|   -  	|   -  	|   -  	| ❌          	|
+| 17 Arm cores (V80, VCK5000) 	|  ✅  	|   -  	|   -  	|   -  	|   -  	| ❌          	|
 
 Example 16 uses the AI Engine, which only the VCK5000 has; see its [README](16_aie_matmul/README.md).
