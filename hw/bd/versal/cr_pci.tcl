@@ -624,6 +624,32 @@ proc cr_bd_design_static { parentCell } {
     set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y3} [get_bd_intf_pins /axi_noc_0/M00_AXI]
     set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y5} [get_bd_intf_pins /axi_noc_0/M01_AXI]
     set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y6} [get_bd_intf_pins /axi_noc_0/M03_AXI]
+  } elseif {$cnfg(en_shell_pblock) eq 0} {
+    # V80 without the shell pblock: the shell is placed around the NSU of axi_main, whose location differs between designs and
+    # can pull the QDMA logic away from the CPM5. The NSUs are locked to locations with which timing is met: axi_main next to
+    # the PCIe controller of the shell (Gen4x16: PCIE0, Gen5x8: PCIE1)
+    if {$cnfg(pcie_gen) eq 4} {
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y1} [get_bd_intf_pins /axi_noc_0/M00_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X2Y3} [get_bd_intf_pins /axi_noc_0/M01_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X1Y4} [get_bd_intf_pins /axi_noc_0/M03_AXI]
+    } else {
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y3} [get_bd_intf_pins /axi_noc_0/M00_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X1Y6} [get_bd_intf_pins /axi_noc_0/M01_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y2} [get_bd_intf_pins /axi_noc_0/M03_AXI]
+    }
+  } elseif {$cnfg(en_shell_pblock) eq 1} {
+    # V80 with the shell pblock: the NSUs are locked to locations of the static region with which the static layer was built, so
+    # that a rebuild does not depend on the NoC compiler: axi_cnfg and axi_main in the NoC column inside the static region,
+    # the debug hub, which has no static logic, in the column next to the shell
+    if {$cnfg(pcie_gen) eq 4} {
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y3} [get_bd_intf_pins /axi_noc_0/M00_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y5} [get_bd_intf_pins /axi_noc_0/M01_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X1Y1} [get_bd_intf_pins /axi_noc_0/M03_AXI]
+    } else {
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y4} [get_bd_intf_pins /axi_noc_0/M00_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X0Y1} [get_bd_intf_pins /axi_noc_0/M01_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X1Y3} [get_bd_intf_pins /axi_noc_0/M03_AXI]
+    }
   }
 
   # CPM_PCIE_NOC_0 is used for shell and static layer registers
@@ -659,6 +685,13 @@ proc cr_bd_design_static { parentCell } {
       CONFIG.ARUSER_WIDTH {0} \
       CONFIG.CATEGORY {pl} \
     ] [get_bd_intf_pins /axi_noc_0/M06_AXI]
+
+    # NSUs of the second shell (PCIE0), locked like the ones of the first shell
+    if {$cnfg(en_shell_pblock) eq 0} {
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X1Y1} [get_bd_intf_pins /axi_noc_0/M04_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X2Y3} [get_bd_intf_pins /axi_noc_0/M05_AXI]
+      set_property CONFIG.PHYSICAL_LOC {NOC_NSU512_X2Y2} [get_bd_intf_pins /axi_noc_0/M06_AXI]
+    }
 
     set_property -dict [ list \
       CONFIG.CONNECTIONS {M00_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M01_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M04_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}} M05_AXI {read_bw {8} write_bw {8} read_avg_burst {4} write_avg_burst {4}}} \
