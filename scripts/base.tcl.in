@@ -125,6 +125,7 @@ set cfg(place_subdirective)     "${PLACE_SUBDIRECTIVE_TCL}"
 set cfg(place_phys_opt_directive) "${PLACE_PHYS_OPT_DIRECTIVE}"
 set cfg(route_directive)        "${ROUTE_DIRECTIVE}"
 set cfg(route_phys_opt_directive) "${ROUTE_PHYS_OPT_DIRECTIVE}"
+set cfg(pnr_overconstrain)      ${PNR_OVERCONSTRAIN}
 set cfg(stat_probe)             ${STATIC_PROBE}
 set cfg(shell_probe)            ${SHELL_PROBE}
 set cfg(en_nclk)                ${EN_NCLK}
