@@ -54,7 +54,7 @@ Everything platform-specific (XDMA on UltraScale+, CIPS/QDMA/NoC on Versal) is h
 | Clocks/resets out | `xclk, xresetn, dclk, dresetn` | `xclk, xresetn` only |
 | PCIe pins | `pcie_clk_clk_{n,p}`, `pcie_x16_{rx,tx}{n,p}[15:0]` | `pcie_clk_clk_{n,p}`, `pcie_{rx,tx}{n,p}[PCIE_GT_BITS-1:0]` (16 for Gen4x16, 8 for Gen5x8) |
 | Extra to shell | `dyn_bscan_*` (BSCAN master to shell debug) | `m_axi_debug_hub` (AXI4 128-bit, to shell's debug hub IP) |
-| Arm cores | - | `m_axi_arm` (AXI4-Lite 64-bit), `s_arm_irq[15:0]`; see [Arm interface](#arm-interface-versal) |
+| Arm cores | - | `m_axi_arm` (AXI4-Lite 64-bit) with `fpd_clk`/`fpd_resetn`, `s_arm_irq[15:0]`; see [Arm interface](#arm-interface-versal) |
 | Card memory and DDR | - | `s_axi_ddr[4]` (V80) or `s_axi_ddr[6]` (VCK5000) (AXI4 512-bit, from the shell) and the DDR4 pins; see [V80](#card-memory-and-ddr-v80), [VCK5000](#card-memory-and-ddr-vck5000) |
 | Common | `s_usr_irq[14:0]`, `m_axi_main`, `m_axis_dyn_out[N_SCHAN]`, `s_axis_dyn_in[N_SCHAN]`, `s_dma_rd_req[N_SCHAN]`, `s_dma_wr_req[N_SCHAN]`, `s_wback` | same |
 
@@ -92,10 +92,11 @@ Internal pipeline (both architectures), channel index `N_SCHAN` = the extra PR/W
 
 Static side of the control windows and interrupts between the Arm cores and the vFPGAs (shell side: [../shell/shell_top.md](../shell/shell_top.md#24-arm-interface-en_arm); user ports: [../user/user_top.md](../user/user_top.md#41-arm-cores-interface-versal-en_arm)). Always built on Versal, so one static checkpoint serves shells with and without `EN_ARM`.
 - `cr_pci.tcl` (block `Arm cores`): CIPS with all 16 `PS_IRQ_USAGE` channels, the IPIs of the Linux platform firmware (A72 channels 0-6, PMC, PSM), `PS_USE_M_AXI_FPD` (128-bit) and `PS_USE_FPD_CCI_NOC`. No UART: the console is the Arm DCC over JTAG ([v80-notes.rst](../../source/intro/v80-notes.rst)).
-- Control: CIPS `M_AXI_FPD` (`xclk`) -> `smartconnect_arm` (to 64-bit AXI4-Lite) -> `axi_arm` -> `axil_reg_array` (`N_REG_STAT_S0`) -> `axil_decoupler_rsp` -> `m_axi_arm`. Aperture `0xA800_0000`, 128 MiB.
+- Control: CIPS `M_AXI_FPD` -> `smartconnect_arm` (to 64-bit AXI4-Lite) -> `axi_arm` -> `axil_reg_array` (`N_REG_STAT_S0`) -> `axil_decoupler_rsp` -> `m_axi_arm`. Aperture `0xA800_0000`, 128 MiB.
+- Clock: `M_AXI_FPD` runs at up to 350 MHz, which `xclk` can exceed (`SCLK_F`). The control path therefore runs on its own clock `fpd_clk` (200 MHz, CIPS `pl1_ref_clk`) and reset `fpd_resetn` (`proc_sys_reset_fpd`) from `M_AXI_FPD` up to the shell, which gets both and does the only crossing, to `aclk` ([../shell/shell_top.md](../shell/shell_top.md#24-arm-interface-en_arm)). `decouple_shell` (`xclk`) is synchronised to it (`inst_decouple_fpd_sync`).
 - `axil_decoupler_rsp` ([src](../../../hw/hdl/common/decouplers/axil_decoupler_rsp.sv)), decoupled by `decouple || ~xresetn`: no access reaches the shell, and every access, also one in flight, gets OKAY (reads all ones, writes dropped), since an error response is an external abort on the Arm cores. One access per direction in flight.
 - The shell is reset before `decouple` is released ([reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c)), which clears a request withdrawn at the decouple edge.
-- Reset: the Arm path runs on `arm_resetn` (`proc_sys_reset_arm`), not on the shell or PCIe reset.
+- Reset: the control path runs on `fpd_resetn`, which is not the shell or PCIe reset; the interrupts and `decouple_shell` run on `xresetn` (`decouple_shell` is 1 while the shell is in reset).
 - VCK5000: `xclk` is the CPM4 user clock, so a PCIe link reset stalls Arm accesses to the vFPGAs (ARM-02 in [known_issues.md](../known_issues.md)).
 - Interrupts: `s_arm_irq[15:0]` -> `logic_decoupler_static` -> `logic_reg_array_static` -> `pl_ps_irq<k>` (`LEVEL_HIGH`).
 - Memory: the APU (`FPD_CCI_NOC_0..3`) sees `DDR_LOW0` (2 GiB at `0x0`) and the DDR card memory at its card address (V80 `DDR_CH1`; VCK5000 the three blocks from `0x9_0000_0000`); the VCK5000 adds `DDR_LOW1` (2 GiB at `0x8_0000_0000`, the upper half of controller 0). HBM is not reachable: its controllers are in the shell, and the locked static layer cannot get a NoC path into it.
@@ -123,7 +124,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | PCI BARs | AXI-Lite BAR, XDMA register BAR, 256 MB bypass BAR | BAR0 AXI-Bridge-Master, BAR2 DMA regs, BAR4 bridge (256 MB) -> `axi_main` (BAR4 type not set explicitly in `cr_pci.tcl`) |
 | PCIe | Gen3 x16, `PCIE4C_X1Y1` on u55c/u280 | `PCIE_GEN=4` -> CPM PCIE0 x16 (16 GT/s); `PCIE_GEN=5` -> CPM PCIE1 x8 (32 GT/s). Build switches in `cr_pci.tcl` |
 | `xclk` source | XDMA `axi_aclk` | `clk_wizard` from CIPS `pl0_ref_clk` (frequency `SCLK_F`, see [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake), `SCLK_F`). Also drives CIPS `dma{0,1}_intrfc_clk`. |
-| Other clocks | `pclk` 200 MHz (PR/ICAP), `dclk` 100 MHz (debug); both from `clk_wiz_0` (`clk_out1`/`clk_out2`), input = XDMA `ext_ch_gt_drpclk` | none (NoC/CPM clocks internal to the BD) |
+| Other clocks | `pclk` 200 MHz (PR/ICAP), `dclk` 100 MHz (debug); both from `clk_wiz_0` (`clk_out1`/`clk_out2`), input = XDMA `ext_ch_gt_drpclk` | `fpd_clk` 200 MHz (Arm control path, CIPS `pl1_ref_clk`); NoC/CPM clocks internal to the BD |
 | `sresetn` | `proc_sys_reset_1` on XDMA `axi_aresetn` | `proc_sys_reset_s` on CPM `dma{0,1}_axi_aresetn` |
 | `xresetn` | `proc_sys_reset_x`, `ext_reset_in = AND(1, eos_resetn)` (i.e. only `eos_resetn` resets the shell domain) | `proc_sys_reset_x`, `ext_reset_in = eos_resetn` |
 | Control BAR path | XDMA `M_AXI_LITE` -> `axi_cnfg` (1 MB seg @0); `M_AXI_BYPASS` -> `axi_main` (256 MB seg @0) | CPM NoC: BAR0 -> `axi_cnfg`, BAR4 -> `axi_main`, via `axi_noc_0` + `smartconnect_{0,1}` (apertures in the summary and section 5) |
@@ -146,7 +147,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 | `eos_pmc`/`eos_ctrl` (Versal) | CIPS `eos` (PS_USE_STARTUP) -> `pr_ctrl_versal` synchronises it to `aclk` (`xpm_cdc_single`, `eos_pmc_s`) and pulses `eos_ctrl` in `ST_WAIT_EOS` once `eos_pmc_s` is high and the marker status of the last descriptor has been seen ([reconfig.md](reconfig.md#22-versal-cips-qdma-mm---pmc-sbi)). `PCIE_BIFURCATED`: `eos_pmc` also feeds `inst_pr_ctrl_1` (`eos_ctrl_1`). |
 | `eos_time` | `static_slave.PR_EOST_REG`, reset value `RECONFIG_EOS_TIME` (CMake `EOS_TIME`, default 1,000,000 = 5 ms @200 MHz). Driver module param `eost` overrides it **only** when the loaded shell has `EN_PR=1` (`read_shell_config`, [coyote_setup.c](../../../driver/src/coyote_setup.c), `if(data->en_pr)` block); US+ shell-only PR (`EN_PR=0`) therefore always uses the `RECONFIG_EOS_TIME` baked into the checkpoint's reset value. `shell_pci_init` re-runs `read_shell_config` after every shell swap. Unused on Versal. |
 | `sys_reset` (US+ template) | Constant 0, unused. `lckresetn` (clk_wiz locked) left open. |
-| `arm_resetn` (Versal) | `proc_sys_reset_arm`: reset of the Arm path and the DDR boundary, independent of the shell and PCIe resets. |
+| `ddr_resetn`, `fpd_resetn` (Versal) | `proc_sys_reset_ddr` (`xclk`): reset of the DDR path (DDR NoC, the shell's DDR ports and their drain decouplers), which the Arm cores share; `proc_sys_reset_fpd` (`fpd_clk`): reset of the Arm control path. Both only at power-up, independent of the shell and PCIe resets. |
 
 ## 5. BARs and address map
 

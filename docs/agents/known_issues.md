@@ -43,7 +43,7 @@ Status: `confirmed` = the defect was seen in the current code (brackets: what is
 | ID | Severity | Location | Issue | Impact / suggested fix | Status |
 |---|---|---|---|---|---|
 | ARM-01 | low | [dynamic_top_tmplt.txt](../../hw/templates/common/dynamic_top_tmplt.txt) (`axil_decoupler_rsp`, `EN_PR`) | While a vFPGA is reconfigured, Arm accesses to its window get OKAY (reads all ones, writes dropped). | Software cannot tell these answers from the vFPGA's; do not access a window during reconfiguration. | confirmed (by design; xsim) |
-| ARM-02 | low | [cr_pci.tcl](../../hw/bd/versal/cr_pci.tcl) (`$main_clk`, VCK5000) | The VCK5000 static layer and Arm path run on the CPM4 user clock, which stops during a PCIe link reset. | Arm accesses to the vFPGAs stall until the link is up again (Arm memory unaffected). By design. | confirmed (by design) |
+| ARM-02 | low | [cr_pci.tcl](../../hw/bd/versal/cr_pci.tcl) (`$main_clk`, VCK5000) | The VCK5000 static layer and shell (the vFPGA side of the Arm path) run on the CPM4 user clock, which stops during a PCIe link reset. | Arm accesses to the vFPGAs stall until the link is up again (Arm memory unaffected). By design. | confirmed (by design) |
 
 ## Shell registers (cnfg_slave / shell_slave)
 

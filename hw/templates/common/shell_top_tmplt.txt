@@ -109,7 +109,9 @@ module shell_top (
 
 {# Both shells of PCIe bifurcation are the module shell_top, with the same ports; the second has no Arm cores or DDR and ties them off #}
 {% if cnfg.fpga_arch == 'versal' %}
-    // Arm cores: vFPGA control windows and interrupts
+    // Arm cores: vFPGA control windows, with their clock and reset, and interrupts
+    (* io_buffer_type = "none" *) input  logic                              fpd_resetn,
+    (* io_buffer_type = "none" *) input  logic                              fpd_clk,
     (* io_buffer_type = "none" *) input  logic[AXI_ADDR_BITS-1:0]           s_axi_arm_araddr,
     (* io_buffer_type = "none" *) input  logic[2:0]                         s_axi_arm_arprot,
     (* io_buffer_type = "none" *) output logic                              s_axi_arm_arready,
@@ -533,7 +535,7 @@ module shell_top (
     // No control window in this shell: a decoupler held decoupled answers every access (OKAY, reads all ones)
     AXI4L axi_arm_nc ();
     always_comb axi_arm_nc.tie_off_s();
-    axil_decoupler_rsp inst_arm_tie_off (.aclk(xclk), .aresetn(xresetn), .decouple(1'b1), .s_axi(s_axi_arm), .m_axi(axi_arm_nc));
+    axil_decoupler_rsp inst_arm_tie_off (.aclk(fpd_clk), .aresetn(fpd_resetn), .decouple(1'b1), .s_axi(s_axi_arm), .m_axi(axi_arm_nc));
     {% endif %}
     {% if not cnfg.en_arm %}
     assign m_arm_irq = 16'b0;
@@ -572,6 +574,7 @@ module shell_top (
 
         {% if cnfg.en_arm %}
         {% if cnfg.en_arm_ctrl %}
+        .fpd_clk(fpd_clk),
         .axi_arm(s_axi_arm),
         {% endif %}
         .axi_arm_ctrl(axi_arm_ctrl),

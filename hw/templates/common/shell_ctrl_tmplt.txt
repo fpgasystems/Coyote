@@ -49,8 +49,9 @@ module shell_ctrl_cc (
 {% endif %}
 {% if cnfg.en_arm %}
 
-    // Arm cores: aperture and one control window per vFPGA
+    // Arm cores: aperture (on fpd_clk) and one control window per vFPGA
 {% if cnfg.en_arm_ctrl %}
+    input  logic        fpd_clk,
     AXI4L.s             axi_arm,
 {% endif %}
     AXI4L.m             axi_arm_ctrl [N_REGIONS],
@@ -243,6 +244,7 @@ design_ctrl inst_design_ctrl (
 
 {% if cnfg.en_arm %}
 {% if cnfg.en_arm_ctrl %}
+    .fpd_clk(fpd_clk),
     .axi_arm_araddr(axi_arm.araddr),
     .axi_arm_arprot(axi_arm.arprot),
     .axi_arm_arready(axi_arm.arready),
