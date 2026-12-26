@@ -64,6 +64,12 @@ if {$cfg(en_shell_pblock) eq 1} {
     close_project
 }
 
+# PLACE_NO_PSIP=1: no physical synthesis in the placer (see docs/agents/known_issues.md, BLD-19)
+set place_args {}
+if {$cfg(place_no_psip) eq 1} {
+    set place_args [list -no_psip]
+}
+
 ########################################################################################################
 # LINK, PLACE & ROUTE, CONFIG #0
 ########################################################################################################
@@ -130,11 +136,11 @@ if {$cfg(opt_directive) ne ""} {
 write_checkpoint -force "$dcp_dir/config_0/shell_opted_c0.dcp"
 
 if {$cfg(place_directive) ne ""} {
-    place_design -directive $cfg(place_directive)
+    place_design {*}$place_args -directive $cfg(place_directive)
 } elseif {$cfg(build_opt) eq 1} {
-    place_design -directive Auto_1
+    place_design {*}$place_args -directive Auto_1
 } else {
-    place_design
+    place_design {*}$place_args
 }
 write_checkpoint -force "$dcp_dir/config_0/shell_placed_c0.dcp"
 
@@ -225,11 +231,11 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
     write_checkpoint -force "$dcp_dir/config_$i/shell_opted_c$i.dcp"
 
     if {$cfg(place_directive) ne ""} {
-        place_design -directive $cfg(place_directive)
+        place_design {*}$place_args -directive $cfg(place_directive)
     } elseif {$cfg(build_opt) eq 1} {
-        place_design -directive Auto_1
+        place_design {*}$place_args -directive Auto_1
     } else {
-        place_design
+        place_design {*}$place_args
     }
     write_checkpoint -force "$dcp_dir/config_$i/shell_placed_c$i.dcp"
 

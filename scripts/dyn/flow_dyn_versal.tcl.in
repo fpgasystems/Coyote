@@ -43,6 +43,10 @@ set place_args {}
 if {[string match "2025.1*" [version -short]]} {
     set place_args [list -psip_options {critical_cell_opt fanout_opt very_high_fanout_opt equ_drivers_opt dsp_register_opt bram_register_opt uram_register_opt shift_register_opt retime per_slr_replication_opt shift_register_to_pipeline auto_pipeline_insertion}]
 }
+# PLACE_NO_PSIP=1: no physical synthesis in the placer at all (see docs/agents/known_issues.md, BLD-19)
+if {$cfg(place_no_psip) eq 1} {
+    set place_args [list -no_psip]
+}
 
 ########################################################################################################
 # LINK, PLACE & ROUTE, CONFIG #0

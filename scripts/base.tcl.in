@@ -122,6 +122,7 @@ set cfg(build_opt)              ${BUILD_OPT}
 set cfg(opt_directive)          "${OPT_DIRECTIVE}"
 set cfg(place_directive)        "${PLACE_DIRECTIVE}"
 set cfg(place_subdirective)     "${PLACE_SUBDIRECTIVE_TCL}"
+set cfg(place_no_psip)          ${PLACE_NO_PSIP}
 set cfg(place_phys_opt_directive) "${PLACE_PHYS_OPT_DIRECTIVE}"
 set cfg(route_directive)        "${ROUTE_DIRECTIVE}"
 set cfg(route_phys_opt_directive) "${ROUTE_PHYS_OPT_DIRECTIVE}"
