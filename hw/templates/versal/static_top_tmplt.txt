@@ -45,7 +45,9 @@ module static_top (
     // AXI debug hub control
     AXI4.m                                  m_axi_debug_hub,
 
-    // Arm cores: vFPGA control windows and interrupts
+    // Arm cores: vFPGA control windows, with their clock and reset, and interrupts
+    output logic                            fpd_resetn,
+    output logic                            fpd_clk,
     AXI4L.m                                 m_axi_arm,
     input  logic [15:0]                     s_arm_irq,
 
@@ -184,8 +186,9 @@ module static_top (
     logic eos_resetn;
 
     // Arm cores
-    logic arm_resetn;
+    logic ddr_resetn;
     logic decouple_shell;
+    logic decouple_fpd;
     AXI4L axi_arm_int ();
     AXI4L axi_arm_s0 ();
     logic [15:0] arm_irq_int;
@@ -451,7 +454,9 @@ module static_top (
 {% for k in range(16) %}
         .arm_irq_{{ k }}(arm_irq_int[{{ k }}]),
 {% endfor %}
-        .arm_resetn(arm_resetn),
+        .ddr_resetn(ddr_resetn),
+        .fpd_clk(fpd_clk),
+        .fpd_resetn(fpd_resetn),
 
         // Card memory and the DDR4 controllers
 {% for j in range(n_ddr_port) %}
@@ -944,25 +949,39 @@ module static_top (
     );
 
 {% endfor %}
-    // Arm cores: sliced and decoupled at the shell boundary on their own reset; also decoupled while the shell is in reset
+    // Arm cores and card memory: decoupled at the shell boundary while the shell is reconfigured or in reset
     always_ff @(posedge xclk) begin
-        if(~arm_resetn) begin
+        if(~xresetn) begin
             decouple_shell <= 1'b1;
         end
         else begin
-            decouple_shell <= decouple || ~xresetn;
+            decouple_shell <= decouple;
         end
     end
 
-    axil_reg_array #(.N_STAGES(N_REG_STAT_S0)) inst_s0_axi_arm (.aclk(xclk), .aresetn(arm_resetn), .s_axi(axi_arm_int), .m_axi(axi_arm_s0));
-    axil_decoupler_rsp inst_s1_axi_arm (.aclk(xclk), .aresetn(arm_resetn), .decouple(decouple_shell), .s_axi(axi_arm_s0), .m_axi(m_axi_arm));
+    // The control windows run on fpd_clk up to the shell
+    xpm_cdc_single #(
+        .DEST_SYNC_FF(4),
+        .INIT_SYNC_FF(0),
+        .SIM_ASSERT_CHK(0),
+        .SRC_INPUT_REG(0)
+    ) inst_decouple_fpd_sync (
+        .src_clk(1'b0),
+        .src_in(decouple_shell),
+        .dest_clk(fpd_clk),
+        .dest_out(decouple_fpd)
+    );
 
-    logic_reg_array_static #(.N_STAGES(N_REG_STAT_S0), .DATA_BITS(16)) inst_s0_arm_irq (.aclk(xclk), .aresetn(arm_resetn), .s_data(arm_irq_s0), .m_data(arm_irq_int));
+    axil_reg_array #(.N_STAGES(N_REG_STAT_S0)) inst_s0_axi_arm (.aclk(fpd_clk), .aresetn(fpd_resetn), .s_axi(axi_arm_int), .m_axi(axi_arm_s0));
+    axil_decoupler_rsp inst_s1_axi_arm (.aclk(fpd_clk), .aresetn(fpd_resetn), .decouple(decouple_fpd), .s_axi(axi_arm_s0), .m_axi(m_axi_arm));
+
+    logic_reg_array_static #(.N_STAGES(N_REG_STAT_S0), .DATA_BITS(16)) inst_s0_arm_irq (.aclk(xclk), .aresetn(xresetn), .s_data(arm_irq_s0), .m_data(arm_irq_int));
     logic_decoupler_static #(.DATA_BITS(16)) inst_s1_arm_irq (.decouple(decouple_shell), .s_data(s_arm_irq), .m_data(arm_irq_s0));
 
-    // Card memory: decoupled like the Arm path, so that a reconfigured or reset shell leaves no half transaction; then sliced (BD)
+    // Card memory: decoupled like the Arm path, so that a reconfigured or reset shell leaves no half transaction; then sliced (BD).
+    // On ddr_resetn, not xresetn: the Arm cores use the same DDR while the shell is reset
     for(genvar i = 0; i < {{ n_ddr_port }}; i++) begin
-        axi_drain_decoupler_static inst_s1_axi_ddr (.aclk(xclk), .aresetn(arm_resetn), .decouple(decouple_shell), .s_axi(s_axi_ddr[i]), .m_axi(axi_ddr_int[i]));
+        axi_drain_decoupler_static inst_s1_axi_ddr (.aclk(xclk), .aresetn(ddr_resetn), .decouple(decouple_shell), .s_axi(s_axi_ddr[i]), .m_axi(axi_ddr_int[i]));
     end
 
     // ================-----------------------------------------------------------------

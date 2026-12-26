@@ -380,7 +380,9 @@ module cyt_top (
     // Debug
     AXI4 #(.AXI4_DATA_BITS(128), .AXI4_ADDR_BITS(64), .AXI4_ID_BITS(2)) axi_debug_hub_st2sh ();
 
-    // Arm cores: vFPGA control windows and interrupts
+    // Arm cores: vFPGA control windows, with their clock and reset, and interrupts
+    wire fpd_clk;
+    wire fpd_resetn;
     AXI4L axi_arm_st2sh ();
     wire [15:0] arm_irq;
 
@@ -485,6 +487,8 @@ module cyt_top (
         .m_axi_debug_hub(axi_debug_hub_st2sh),
 
         // Arm cores
+        .fpd_resetn(fpd_resetn),
+        .fpd_clk(fpd_clk),
         .m_axi_arm(axi_arm_st2sh),
         .s_arm_irq(arm_irq),
 
@@ -652,6 +656,8 @@ module cyt_top (
     
     {% if cnfg.fpga_arch == 'versal' %}
         // Arm cores
+        .fpd_resetn(fpd_resetn),
+        .fpd_clk(fpd_clk),
         .s_axi_arm_araddr(axi_arm_st2sh{{ sfx }}.araddr),
         .s_axi_arm_arprot(axi_arm_st2sh{{ sfx }}.arprot),
         .s_axi_arm_arready(axi_arm_st2sh{{ sfx }}.arready),

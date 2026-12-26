@@ -1077,12 +1077,16 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.PROTOCOL {AXI4LITE} \
   ] $axi_arm
 
-  set arm_resetn [ create_bd_port -dir O -type rst arm_resetn ]
+  set ddr_resetn [ create_bd_port -dir O -type rst ddr_resetn ]
+  set_property CONFIG.ASSOCIATED_RESET "[get_property CONFIG.ASSOCIATED_RESET $xclk]:ddr_resetn" $xclk
 
+  # Clock and reset of the control path, up to the shell: M_AXI_FPD runs at up to 350 MHz, which xclk can exceed
+  set fpd_clk [ create_bd_port -dir O -type clk fpd_clk ]
+  set fpd_resetn [ create_bd_port -dir O -type rst fpd_resetn ]
   set_property -dict [ list \
-    CONFIG.ASSOCIATED_BUSIF "[get_property CONFIG.ASSOCIATED_BUSIF $xclk]:axi_arm" \
-    CONFIG.ASSOCIATED_RESET "[get_property CONFIG.ASSOCIATED_RESET $xclk]:arm_resetn" \
-  ] $xclk
+    CONFIG.ASSOCIATED_BUSIF {axi_arm} \
+    CONFIG.ASSOCIATED_RESET {fpd_resetn} \
+  ] $fpd_clk
 
   # All 16 PL-to-PS interrupts (unused ones are driven low by the shell)
   set ps_pmc_config {PS_PL_CONNECTIVITY_MODE {Custom} PS_IRQ_USAGE {{CH0 1} {CH1 1} {CH2 1} {CH3 1} {CH4 1} {CH5 1} {CH6 1} {CH7 1} {CH8 1} {CH9 1} {CH10 1} {CH11 1} {CH12 1} {CH13 1} {CH14 1} {CH15 1}}}
@@ -1096,6 +1100,8 @@ proc cr_bd_design_static { parentCell } {
   lappend ps_pmc_config PS_GEN_IPI6_ENABLE {1} PS_GEN_IPI6_MASTER {A72}
   lappend ps_pmc_config PS_GEN_IPI_PMC_ENABLE {1} PS_GEN_IPI_PMCNOBUF_ENABLE {1} PS_GEN_IPI_PSM_ENABLE {1}
   lappend ps_pmc_config PS_USE_M_AXI_FPD {1} PS_M_AXI_FPD_DATA_WIDTH {128}
+  # fpd_clk: 200 MHz from the PMC (pl1_ref_clk)
+  lappend ps_pmc_config PS_USE_PMCPL_CLK1 {1} PMC_CRP_PL1_REF_CTRL_FREQMHZ {200}
   # APU memory ports (cache-coherent) to the DDR
   lappend ps_pmc_config PS_USE_FPD_CCI_NOC {1}
   set_property CONFIG.PS_PMC_CONFIG $ps_pmc_config $versal_cips_0
@@ -1114,18 +1120,25 @@ proc cr_bd_design_static { parentCell } {
   connect_bd_intf_net [get_bd_intf_pins versal_cips_0/M_AXI_FPD] [get_bd_intf_pins smartconnect_arm/S00_AXI]
   connect_bd_intf_net [get_bd_intf_pins smartconnect_arm/M00_AXI] [get_bd_intf_ports axi_arm]
 
-  # Own reset, so that shell and host resets do not cut the Arm cores off (VCK5000: xclk stops during a PCIe link reset, ARM-02)
-  set proc_sys_reset_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_arm ]
-  connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins proc_sys_reset_arm/ext_reset_in]
-  connect_bd_net $main_clk [get_bd_pins proc_sys_reset_arm/slowest_sync_clk]
+  # Reset of the DDR path (xclk): only at power-up, not by shell or host resets, because the Arm cores use the same DDR (VCK5000: xclk stops during a PCIe link reset, ARM-02)
+  set proc_sys_reset_ddr [ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_ddr ]
+  connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins proc_sys_reset_ddr/ext_reset_in]
+  connect_bd_net $main_clk [get_bd_pins proc_sys_reset_ddr/slowest_sync_clk]
   if {$cnfg(fdev) ne "vck5000"} {
-    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_arm/dcm_locked]
+    connect_bd_net [get_bd_pins clk_wiz_0/locked] [get_bd_pins proc_sys_reset_ddr/dcm_locked]
   }
-  connect_bd_net [get_bd_ports arm_resetn] [get_bd_pins proc_sys_reset_arm/peripheral_aresetn]
+  connect_bd_net [get_bd_ports ddr_resetn] [get_bd_pins proc_sys_reset_ddr/peripheral_aresetn]
 
-  connect_bd_net $main_clk [get_bd_pins versal_cips_0/m_axi_fpd_aclk]
-  connect_bd_net $main_clk [get_bd_pins smartconnect_arm/aclk]
-  connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins smartconnect_arm/aresetn]
+  # Control path on fpd_clk
+  set proc_sys_reset_fpd [ create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_fpd ]
+  connect_bd_net [get_bd_pins const_1/dout] [get_bd_pins proc_sys_reset_fpd/ext_reset_in]
+  connect_bd_net [get_bd_pins versal_cips_0/pl1_ref_clk] [get_bd_pins proc_sys_reset_fpd/slowest_sync_clk]
+  connect_bd_net [get_bd_ports fpd_clk] [get_bd_pins versal_cips_0/pl1_ref_clk]
+  connect_bd_net [get_bd_ports fpd_resetn] [get_bd_pins proc_sys_reset_fpd/peripheral_aresetn]
+
+  connect_bd_net [get_bd_pins versal_cips_0/pl1_ref_clk] [get_bd_pins versal_cips_0/m_axi_fpd_aclk]
+  connect_bd_net [get_bd_pins versal_cips_0/pl1_ref_clk] [get_bd_pins smartconnect_arm/aclk]
+  connect_bd_net [get_bd_pins proc_sys_reset_fpd/peripheral_aresetn] [get_bd_pins smartconnect_arm/aresetn]
 
   # Aperture of the vFPGA control windows (in the M_AXI_FPD range)
   assign_bd_address -offset 0xA8000000 -range 128M -target_address_space [get_bd_addr_spaces versal_cips_0/M_AXI_FPD] [get_bd_addr_segs axi_arm/Reg] -force
@@ -1153,7 +1166,7 @@ proc cr_bd_design_static { parentCell } {
     for {set s 0} {$s < $cnfg(nr_st_s0)} {incr s} {
       set slice [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_register_slice:2.1 axi_ddr_slice_${p}_$s ]
       connect_bd_net $main_clk [get_bd_pins $slice/aclk]
-      connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins $slice/aresetn]
+      connect_bd_net [get_bd_pins proc_sys_reset_ddr/peripheral_aresetn] [get_bd_pins $slice/aresetn]
       connect_bd_intf_net $ddr_in($p) [get_bd_intf_pins $slice/S_AXI]
       set ddr_in($p) [get_bd_intf_pins $slice/M_AXI]
     }
@@ -1353,7 +1366,7 @@ proc cr_bd_design_static { parentCell } {
       connect_bd_intf_net $ddr_in($p) [get_bd_intf_pins [format "inst_ddrmc_noc/S%02d_AXI" $p]]
     }
     connect_bd_net $main_clk [get_bd_pins inst_ddrmc_noc/aclk0]
-    connect_bd_net [get_bd_pins proc_sys_reset_arm/peripheral_aresetn] [get_bd_pins inst_ddrmc_noc/aresetn]
+    connect_bd_net [get_bd_pins proc_sys_reset_ddr/peripheral_aresetn] [get_bd_pins inst_ddrmc_noc/aresetn]
 
     # DDR4 pins (same names as the UltraScale+ DDR BD)
     for {set c 0} {$c < $n_mc} {incr c} {

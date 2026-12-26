@@ -193,8 +193,14 @@ proc cr_bd_design_ctrl { parentCell } {
     ] \$xclk"
   }
   eval $cmd
+
+  # Clock of the Arm aperture from the static layer (cr_pci.tcl)
   if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
-    set_property CONFIG.ASSOCIATED_BUSIF "[get_property CONFIG.ASSOCIATED_BUSIF [get_bd_ports xclk]]:axi_arm" [get_bd_ports xclk]
+    set fpd_clk [ create_bd_port -dir I -type clk fpd_clk ]
+    set_property -dict [ list \
+      CONFIG.FREQ_HZ {200000000} \
+      CONFIG.ASSOCIATED_BUSIF {axi_arm} \
+    ] $fpd_clk
   }
   
   # Shell reset
@@ -279,11 +285,11 @@ proc cr_bd_design_ctrl { parentCell } {
   eval $cmd 
   set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $axi_interconnect_0
 
-  # Splits the aperture into the vFPGA control windows (xclk -> aclk); other addresses get a decode error
+  # Splits the aperture into the vFPGA control windows (fpd_clk -> aclk); other addresses get a decode error
   if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
     set axi_interconnect_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_interconnect_arm ]
     set_property -dict [list \
-      CONFIG.NUM_CLKS $num_clks \
+      CONFIG.NUM_CLKS {2} \
       CONFIG.NUM_MI $arm_mi \
       CONFIG.NUM_SI {1} \
     ] $axi_interconnect_arm
@@ -400,9 +406,11 @@ proc cr_bd_design_ctrl { parentCell } {
   }
 
   if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
-    connect_bd_net [get_bd_ports xclk] [get_bd_pins axi_interconnect_arm/aclk]
+    connect_bd_net [get_bd_ports fpd_clk] [get_bd_pins axi_interconnect_arm/aclk]
     connect_bd_net [get_bd_ports xresetn] [get_bd_pins axi_interconnect_arm/aresetn]
-    if {!$use_single_clk} {
+    if {$use_single_clk} {
+      connect_bd_net [get_bd_ports xclk] [get_bd_pins axi_interconnect_arm/aclk1]
+    } else {
       connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_arm/aclk1]
     }
   }
