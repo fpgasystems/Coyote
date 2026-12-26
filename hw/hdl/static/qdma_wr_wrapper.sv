@@ -156,7 +156,7 @@ always_ff @(posedge aclk) begin
 
         // Data beat counter
         if (qdma_in.tvalid && qdma_in.tready) begin
-            if (curr_dma_beat_cnt == (curr_dma_wr_beats_req_N - 1)) begin
+            if (curr_dma_beat_cnt == (curr_dma_wr_beats_req_C - 1)) begin
                 curr_dma_beat_cnt <= 0;
             end else begin
                 curr_dma_beat_cnt <= curr_dma_beat_cnt + 1;
