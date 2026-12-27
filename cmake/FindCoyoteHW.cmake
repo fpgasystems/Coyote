@@ -724,11 +724,6 @@ macro(validation_checks_hw)
             set(N_MEM_BLOCKS 3)
             set(MEM_BLOCK_BITS 32)
 
-            # There is no prebuilt static checkpoint and no shell floorplan
-            if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
-                message(FATAL_ERROR "The VCK5000 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
-            endif()
-
             # The CPM4 has no Gen5; the static layer is always Gen4x8 (cr_pci.tcl)
             if(NOT PCIE_GEN EQUAL 4)
                 message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
@@ -782,6 +777,10 @@ macro(validation_checks_hw)
             set(EN_AIE 1)
             if(NOT FDEV_NAME STREQUAL "vck5000")
                 message(FATAL_ERROR "EN_AIE is only supported on the VCK5000.")
+            endif()
+            # The AI Engine is in the static layer (cr_aie.tcl); the prebuilt static checkpoint has none
+            if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK)
+                message(FATAL_ERROR "EN_AIE requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0.")
             endif()
             MATH(EXPR N_AIE_CHAN "${N_REGIONS} * ${N_AIE_AXI}")
             if(N_AIE_AXI LESS 1 OR N_AIE_CHAN GREATER 8)

@@ -75,14 +75,14 @@ Single cross-layer summary; layer docs link here and only add layer-specific det
 | PR mechanism | DMA stream → ICAPE3, `.bin` partials (full image `.bit`) | QDMA MM descriptor → PMC `slave_boot_stream` (`pr_ctrl_versal.sv`), `.pdi` for all images, `eos_pmc`; `fix_bif.py` + bootgen for PCIe boot |
 | PR nesting | shell PR + nested vFPGA PR; static flow: vFPGA PR only (`EN_SHELL_PBLOCK=0`) | shell PR **or** vFPGA PR (`EN_PR=1` ⇒ `EN_SHELL_PBLOCK=0`, no shell partial); `PCIE_BIFURCATED`: vFPGA PR only, each shell with its own vFPGA partitions ([reconfig.md](static/reconfig.md#24-versal-with-pcie-bifurcation-two-pr-engines-one-keyhole)) |
 | Debug | BSCAN debug bridge/hub, VIOs | AXI debug hub over NoC (only when `EN_PR=0`) |
-| Arm cores | none | V80, VCK5000: `EN_ARM`, per-vFPGA control windows and 16 interrupt lines; shell reconfiguration allowed (V80) |
+| Arm cores | none | V80, VCK5000: `EN_ARM`, per-vFPGA control windows and 16 interrupt lines; shell reconfiguration allowed |
 | Card memory | u55c/u280: HBM IP (u280 DDR with `CARD_MEM=ddr`); u250/u200: DDR4 (`N_DDR_CHAN`=1) | HBM via NoC HBM-NMUs at `MEM_OFFSET 0x40_0000_0000`; `HBM_IMPL=unified|block` (block ⇒ SW `mem_block`); on-board DDR4 with `CARD_MEM=ddr` (V80: DDRMC in the static layer, card memory 2 GiB at `0x500_8000_0000`; the lower 2 GiB are the Arm cores' memory); `PCIE_BIFURCATED`: one HBM stack per shell; VCK5000: four DDR4 controllers in the static layer, controller 0 for the Arm cores, the others one 4 GiB block each ([memory.md](services/memory.md)) |
 | Networking | CMAC 100G, RoCEv2 RDMA, TCP, sniffer | V80: **not supported** (CMake `FATAL_ERROR` if `EN_RDMA`/`EN_TCP`/`EN_SNIFFER` set); VCK5000: MRMAC 100G on QSFP port 0 ([network.md](services/network.md#ultrascale-vs-versal)) |
 | AI Engine | none | VCK5000: `EN_AIE`, AIE array in the static BD, 128-bit streams per vFPGA, graphs loaded with the device image ([aie.md](services/aie.md)) |
 | Clocks | static fixed by XDMA (250 MHz); `HCLK_F` 450 (u55c/u280) | `SCLK_F` (forced to 333 MHz for shell/app builds); `HCLK_F` 400; VCK5000: static on the 250 MHz user clock of the CPM4 |
-| Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`); VCK5000: none, static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`, `PCIE_GEN=4`) |
+| Static checkpoint | `static_routed_locked_<dev>.dcp` | `static_routed_locked_v80_gen{4,5}.dcp` (per `PCIE_GEN`); VCK5000: `static_routed_locked_vck5000_gen4.dcp` (Arm cores and DDR, no AI Engine: `EN_AIE` needs `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`) and `static_synthed_vck5000_gen4.dcp` (`EN_PR`) |
 | Driver build | `make TARGET_PLATFORM=ultrascale_plus` → `PLATFORM_ULTRASCALE_PLUS` (`pci_xdma.c`) | `TARGET_PLATFORM=versal` → `PLATFORM_VERSAL` (`pci_qdma_core.c`; queue setup in `pci_qdma_cpm5_ext.c` or `pci_qdma_cpm4_ext.c`, selected at probe) |
-| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); VCK5000: 2022.2 to 2026.1 (static flow); `EN_AIE` verified with 2025.2 only |
+| Vivado | 2022.2 to 2026.1 (2022.1 deprecated, should still work) | 2024.2 to 2026.1 (older requires rebuilding static); VCK5000: 2022.2 to 2026.1 (static flow), 2024.2 to 2026.1 (static checkpoint); `EN_AIE` verified with 2025.2 only |
 
 Arch-specific code lives in `hw/bd/{ultrascale_plus,versal}/`, `hw/templates/{ultrascale_plus,versal}/`, `{% if cnfg.fpga_arch == ... %}` blocks in common templates, and `#ifdef PLATFORM_*` in the driver.
 

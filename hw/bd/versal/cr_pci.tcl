@@ -1309,7 +1309,9 @@ proc cr_bd_design_static { parentCell } {
     create_bd_pin -dir I -type rst aresetn
 
     # One NoC per controller, with INI links from the Arm cores (MC port 3) and, on controller 0, the PMC (boot images).
-    # MC ports 0 and 1 are reserved by excl_group G1 (ports 0..2): the NoC compiler fails with the Arm cores there
+    # MC ports 0 and 1 are reserved by excl_group G1 (ports 0..2): the NoC compiler fails with the Arm cores there.
+    # With the shell pblock (DFX), every MC port needs a connection (DRC HDPR-115): on controller 0, FPD_CCI_NOC_2 and _3 take
+    # MC ports 0 and 1 through their own INI links
     for {set c 0} {$c < $n_mc} {incr c} {
       set noc [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc noc_$c]
       set_property -dict [list \
@@ -1330,7 +1332,7 @@ proc cr_bd_design_static { parentCell } {
         CONFIG.NUM_MCP {4} \
         CONFIG.NUM_MI {0} \
         CONFIG.NUM_NMI {0} \
-        CONFIG.NUM_NSI [expr {1 + ($c == 0)}] \
+        CONFIG.NUM_NSI [expr {1 + 3 * ($c == 0)}] \
         CONFIG.NUM_SI [expr {4 * ($c > 0)}] \
       ] $noc
       set_property CONFIG.CONNECTIONS {MC_3 {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_$c/S00_INI]
@@ -1341,6 +1343,11 @@ proc cr_bd_design_static { parentCell } {
         set_property CONFIG.CONNECTIONS {MC_2 {read_bw {100} write_bw {100} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_0/S01_INI]
         create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 pmc_ini
         connect_bd_intf_net [get_bd_intf_pins pmc_ini] [get_bd_intf_pins noc_0/S01_INI]
+        for {set p 0} {$p < 2} {incr p} {
+          set_property CONFIG.CONNECTIONS "MC_$p {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}" [get_bd_intf_pins noc_0/S0[expr {$p + 2}]_INI]
+          create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 apu_ini_0_mc$p
+          connect_bd_intf_net [get_bd_intf_pins apu_ini_0_mc$p] [get_bd_intf_pins noc_0/S0[expr {$p + 2}]_INI]
+        }
       } else {
         set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins noc_$c/aclk0]
         connect_bd_net [get_bd_pins aclk0] [get_bd_pins noc_$c/aclk0]
@@ -1410,9 +1417,10 @@ proc cr_bd_design_static { parentCell } {
       connect_bd_intf_net [get_bd_intf_ports c${c}_sys_clk_0] [get_bd_intf_pins inst_ddrmc_noc/sys_clk$c]
     }
 
-    # APU (FPD_CCI_NOC_0..3): an INI link to each controller; NMU remaps put each card block at its card address, as for the host
+    # APU (FPD_CCI_NOC_0..3): an INI link to each controller, and two more to controller 0 (MC ports 0 and 1, for FPD_CCI_NOC_2
+    # and _3); NMU remaps put each card block at its card address, as for the host
     set axi_noc_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc axi_noc_arm ]
-    set_property -dict [list CONFIG.NUM_CLKS {4} CONFIG.NUM_MI {0} CONFIG.NUM_NMI $n_mc CONFIG.NUM_SI {4}] $axi_noc_arm
+    set_property -dict [list CONFIG.NUM_CLKS {4} CONFIG.NUM_MI {0} CONFIG.NUM_NMI [expr {$n_mc + 2}] CONFIG.NUM_SI {4}] $axi_noc_arm
     set apu_conn {}
     set apu_remaps {}
     for {set c 0} {$c < $n_mc} {incr c} {
@@ -1423,9 +1431,16 @@ proc cr_bd_design_static { parentCell } {
         lappend apu_remaps $ini [list [list [format 0x%x [expr {0x900000000 + ($c - 1) * 0x100000000}]] [lindex $noc_addr $c] 0x100000000]]
       }
     }
+    for {set p 0} {$p < 2} {incr p} {
+      connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/[format "M%02d_INI" [expr {$n_mc + $p}]]] [get_bd_intf_pins inst_ddrmc_noc/apu_ini_0_mc$p]
+    }
     for {set i 0} {$i < 4} {incr i} {
       set si [format "S%02d_AXI" $i]
-      set_property -dict [list CONFIG.CATEGORY {ps_cci} CONFIG.CONNECTIONS $apu_conn CONFIG.REMAPS $apu_remaps] [get_bd_intf_pins axi_noc_arm/$si]
+      set conn $apu_conn
+      if {$i >= 2} {
+        set conn [lreplace $conn 0 0 [format "M%02d_INI" [expr {$n_mc + $i - 2}]]]
+      }
+      set_property -dict [list CONFIG.CATEGORY {ps_cci} CONFIG.CONNECTIONS $conn CONFIG.REMAPS $apu_remaps] [get_bd_intf_pins axi_noc_arm/$si]
       set_property CONFIG.ASSOCIATED_BUSIF $si [get_bd_pins axi_noc_arm/aclk$i]
       connect_bd_intf_net [get_bd_intf_pins versal_cips_0/FPD_CCI_NOC_$i] [get_bd_intf_pins axi_noc_arm/$si]
       connect_bd_net [get_bd_pins versal_cips_0/fpd_cci_noc_axi${i}_clk] [get_bd_pins axi_noc_arm/aclk$i]
