@@ -1096,14 +1096,10 @@ macro(validation_checks_hw)
             set(EN_NET 0)
         endif()
 
-        # V80 networking: QSFP port 0 only, static flow only (the prebuilt static checkpoints and the shell pblock
-        # have no network ports) and Vivado 2025.1 or newer (DCMAC block design, hw/bd/versal/cr_dcmac.tcl)
+        # V80 networking: QSFP port 0 only and Vivado 2025.1 or newer (DCMAC block design, hw/bd/versal/cr_dcmac.tcl)
         if(EN_NET AND FDEV_NAME STREQUAL "v80")
             if(EN_NET_1)
                 message(FATAL_ERROR "The V80 only supports networking through QSFP port 0 (EN_NET_1=0).")
-            endif()
-            if(NOT BUILD_STATIC OR EN_SHELL_PBLOCK OR EN_PR)
-                message(FATAL_ERROR "Networking on the V80 requires BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0.")
             endif()
             # With TCP and card streams (EN_MEM), the block BD would put the sync/offload channel and the card streams on other HBM ports
             # than the driver expects, since it counts the TCP memory channels as vFPGA channels (NET-23); RDMA has no memory channel

@@ -77,7 +77,7 @@ shell_top
 | `N_REGIONS` (`n_reg`, max 15) | #vFPGAs: `axi_ctrl[i]`, `axim_ctrl[i]`, `dyn_crossbar_i`, `cnfg_slave[_avx]` i, `design_user_wrapper_i`, BSCAN masters. Limit 15 because `usr_irq` is 15 bits and IRQ vector 15 is the PR/reconfig IRQ |
 | `EN_STRM` (`en_strm`), `N_STRM_AXI` | host streaming path in dynamic_top; `m_host_dma_*`, `axis_host`; channel index `STRM_CHAN` (0 if enabled) |
 | `EN_MEM` (`en_mem`), `N_CARD_AXI` | card path (cdma, stripe, `m_axi_ddr[1+N_REGIONS*N_CARD_AXI]`); channel `CARD_CHAN` (0 or 1); needs `EN_CARD` (HBM/DDR) |
-| `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces through dynamic_top, `net_stats`, TCP DDR/HBM AXI (`axi_ddr_tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). V80: DCMAC, `gt0_*` ports only with `EN_NET` ([network.md](../services/network.md#23-dcmac-v80)) |
+| `EN_RDMA`, `EN_TCP`, `EN_SNIFFER`, `EN_NET_0/1` -> `EN_NET` | `network_top`, ARP/RDMA/TCP meta interfaces through dynamic_top, `net_stats`, TCP DDR/HBM AXI (`axi_ddr_tcp` -> `axi_stripe` -> `axi_mem[0..N_NET_CHAN-1]`). V80: DCMAC ([network.md](../services/network.md#23-dcmac-v80)) |
 | `EN_AVX` (`en_avx`) | `axim_ctrl` ports on `design_ctrl`/dynamic_top; `mmu_top` uses `cnfg_slave_avx`; `axi_ctrl_cnfg` of the crossbar is tied off |
 | `EN_WB` (`en_wb`), `N_WBS` (2, or 4 with RDMA) | writeback FIFOs in `cnfg_slave*`, `m_wback` through `shell_data_cc` to static layer (host-memory completion counters) |
 | `EN_PR` (`en_pr`) | vFPGA decoupling is meaningful; `CLOCK_BUFFER_TYPE NONE` on user `aclk` ([user_clk](../../../hw/templates/common/user_clk_tmplt.txt)); Versal: debug hub goes to vFPGA instead of shell |

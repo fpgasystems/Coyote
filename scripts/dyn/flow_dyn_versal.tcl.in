@@ -84,6 +84,9 @@ if {$cfg(build_static) eq 1} {
 # Shell checkpoint & constraints
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/shell/impl"
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
+if {$cfg(en_net) eq 1} {
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/net"
+}
 add_files "$dcp_dir/shell/shell_synthed.dcp"
 set_property SCOPED_TO_CELLS {inst_shell} [get_files "$dcp_dir/shell/shell_synthed.dcp"]
 if {$cfg(pcie_bifurcated) eq 1} {
@@ -233,6 +236,9 @@ for {set i 1}  {$i < $cfg(n_config)} {incr i} {
         set_property SCOPED_TO_CELLS "inst_shell_1/inst_dynamic/inst_user_wrapper_$j" [get_files "$dcp_dir/config_$i/user_synthed_c$i\_$j\_1.dcp"]
     }
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
+    if {$cfg(en_net) eq 1} {
+        add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/net"
+    }
 
     # Link design
     set cmd "link_design -mode default -reconfig_partitions { "
