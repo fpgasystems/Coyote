@@ -19,3 +19,7 @@ set_property PACKAGE_PIN G5 [get_ports {gt0_txp_out[2]}]
 set_property PACKAGE_PIN F5 [get_ports {gt0_txn_out[2]}]
 set_property PACKAGE_PIN E6 [get_ports {gt0_txp_out[3]}]
 set_property PACKAGE_PIN D6 [get_ports {gt0_txn_out[3]}]
+
+# Without networking the ports are not connected to a transceiver: no I/O buffers on them (opt_design would insert IBUFs,
+# which cannot be placed on the transceiver pins). The io_buffer_type attribute of cyt_top reaches only the scalar ports.
+set_property IO_BUFFER_TYPE NONE [get_ports gt0_*];
