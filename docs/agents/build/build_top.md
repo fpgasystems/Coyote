@@ -174,7 +174,7 @@ All declared in [FindCoyoteHW.cmake](../../../cmake/FindCoyoteHW.cmake) as cache
 | `N_MEM_CHAN` | *derived (listed for reference)* | do not set | `N_REGIONS*N_CARD_AXI + 1` (if `EN_MEM`) + `N_NET_CHAN` (if TCP) | validation overwrites |
 | `EN_AVX` | 1 | 0/1 | Wide (256-bit AVX) control registers (`cnfg_slave_avx.sv`) | Host CPU must support AVX if SW uses it (§10) |
 | `EN_WB` | 1 | 0/1 | Writeback of completions to host memory (polling); "best not to change" | |
-| `EN_AIE`, `N_AIE_AXI`, `AIE_F`, `NR_AIE` | 0, 1, 1000, 6 | 0/1, `N_REGIONS*N_AIE_AXI` 1..8, MHz, stages | AI Engine streams `axis_aie_send/recv[N_AIE_AXI]`, graphs from the apps' `aie/` folders ([aie.md](../services/aie.md)) | VCK5000 only; needs `aiecompiler` on the `PATH` |
+| `EN_AIE`, `N_AIE_AXI`, `AIE_F`, `NR_AIE` | 0, 1, 1000, 6 | 0/1, `N_REGIONS*N_AIE_AXI` 1..8, MHz, stages | AI Engine streams `axis_aie_send/recv[N_AIE_AXI]`, graphs from the apps' `aie/` folders ([aie.md](../services/aie.md)) | VCK5000 only, static flow (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`); needs `aiecompiler` on the `PATH` |
 | `AIE_ARM` | 0 | 0/1 | Linux on the Arm cores loads the AI Engine graphs (xclbins) instead of the device image ([aie.md](../services/aie.md#6-loading)) | `EN_AIE`, `EN_ARM`, `BUILD_LINUX`; needs `xclbinutil` (Vitis) on the `PATH` |
 | `EN_STATS` | 1 | 0/1 | HW stat counters/VIOs read through sysfs | |
 | `EN_RDMA` | 0 | 0/1 | RoCEv2 stack (`rocev2_ip` HLS IP); `N_WBS`=4 | |
@@ -237,14 +237,14 @@ Dead/legacy: `NR_E_S0/1`, `NET_DROP`, branches for unmaintained boards in `ip_in
 - `CYT_DIR` undefined; zero or >1 flows selected; unsupported `FDEV_NAME`.
 - `N_REGIONS > 15`; `N_CONFIG > 1` without `EN_PR`; `BUILD_STATIC && EN_PR && EN_SHELL_PBLOCK`; `BUILD_STATIC && EN_PR && FPLAN_PATH == 0`; Versal `EN_PR && FPLAN_PATH == 0` (any flow); neither `COMPRESSED_BITSTREAM` nor `UNCOMPRESSED_BITSTREAM` (all flows).
 - `EN_NET_0 && EN_NET_1`.
-- Versal: `PCIE_GEN` not 4/5; V80 networking (`EN_NET`) with `EN_NET_1`, with Vivado older than 2025.1 (DCMAC BD; `vivado -version` is run at configure time), or with `EN_TCP`, `EN_MEM`, HBM and `HBM_IMPL=block` (NET-23); VCK5000: `PCIE_GEN` not 4, `EN_NET_1`, or not `BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0` (no prebuilt static layer, no floorplan); `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
+- Versal: `PCIE_GEN` not 4/5; V80 networking (`EN_NET`) with `EN_NET_1`, with Vivado older than 2025.1 (DCMAC BD; `vivado -version` is run at configure time), or with `EN_TCP`, `EN_MEM`, HBM and `HBM_IMPL=block` (NET-23); VCK5000: `PCIE_GEN` not 4 or `EN_NET_1`; `EN_PR && EN_SHELL_PBLOCK` (nested DFX unsupported); `EN_SHELL_PBLOCK=0` is only legal for static flow or Versal+`EN_PR`.
 - `PCIE_BIFURCATED` not 0/1; `PCIE_BIFURCATED=1` without `FDEV_NAME=v80`, `PCIE_GEN=5` or `BUILD_STATIC=1`, or with `EN_SHELL_PBLOCK`, DDR card memory (`EN_DCARD`) or networking (`EN_NET`). Checked for each shell.
 - Per-shell configuration (§2.1): `SHELL_IDX` not 0/1 or 1 without `PCIE_BIFURCATED=1` or before shell 0 is saved; apps loaded for another `N_REGIONS`; `SHELL_IDX` set but not saved; a per-shell value changed after the last save; a `SHELL_EQUAL_VARS` value differing between the shells; `save_shell_config()` or (with saved shells) `load_apps()` after `validation_checks_hw()`.
 - `HBM_ADDR_MAP` not `auto`/`coyote_block`/`row_bank_column_bgo`, or not `auto` on a non-Versal device.
 - User-given `EN_MEM_STRIPE` not 0/1, or 1 where the derived value is 0.
 - `PLACE_SUBDIRECTIVE` set on a non-Versal device or without `PLACE_DIRECTIVE` (checked after the app-flow `export.cmake` import). Entries are not checked; Vivado reports bad subdirectives.
 - DDR device (`EN_DCARD`): `N_DDR_CHAN` outside 1..4 or `DDR_0..3` sum != `N_DDR_CHAN` (the latter always happens with `DDR_AUTO=0`). `N_DDR_CHAN` is hard-set per device (u200/u250/u280/v80: 1, vck5000: 4), not a user parameter.
-- `EN_AIE` on a device other than the VCK5000, `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`; `AIE_ARM` without `EN_AIE`, `EN_ARM` or `BUILD_LINUX`, or without `xclbinutil` on the `PATH`.
+- `EN_AIE` on a device other than the VCK5000 or without the static flow (`BUILD_STATIC=1 EN_SHELL_PBLOCK=0`), `N_REGIONS * N_AIE_AXI` outside 1..8, or no `aiecompiler` on the `PATH`; `AIE_ARM` without `EN_AIE`, `EN_ARM` or `BUILD_LINUX`, or without `xclbinutil` on the `PATH`.
 - `RANDOM_VAR` not an integer in 0..4294967295 (all flows; checked after the app flow's `export.cmake` import).
 - App flow: `SHELL_PATH == "0"`, or `EN_PR == 0` in the imported shell. An `EN_ARM` shell exports its Arm keys (`ARM_CFG_TCL` in `export.cmake`), so apps get the same `axi_arm_ctrl`/`arm_irq_<k>` ports; the Versal app flow itself is unsupported (BLD-06).
 - `EN_ARM`: device not V80 or VCK5000; `PCIE_BIFURCATED=1`; `EN_TCP` with DDR card memory; a window or interrupt line breaking the rules in §4.1; neither a window nor a line (allowed with `AIE_ARM`). `make sim` fails (no PS model).
@@ -413,7 +413,7 @@ No generated header is shared with C/C++: the HW configuration is **discovered a
 
 ## 11. Gotchas
 
-- **Vivado versions:** US+ 2022.2 to 2026.1 (2022.1 deprecated, should still work); V80 2024.2 to 2026.1 (static checkpoint); VCK5000 2022.2 to 2026.1 (static flow). HLS: `vitis_hls` or, if absent, `vitis-run` (2025.1+).
+- **Vivado versions:** US+ 2022.2 to 2026.1 (2022.1 deprecated, should still work); V80 2024.2 to 2026.1 (static checkpoint); VCK5000 2022.2 to 2026.1 (static flow), 2024.2 to 2026.1 (static checkpoint). HLS: `vitis_hls` or, if absent, `vitis-run` (2025.1+).
 - Environment: `XILINX_VIVADO` / `XILINX_VITIS_HLS` must point to the install (`find_path` searches `VIVADO_ROOT_DIR`, `$XILINX_VIVADO` and CMake's default prefixes, which include `PATH` entries with a `bin` suffix; setting the env var is the most reliable). Vivado is spawned with `PYTHONPATH/PYTHONHOME` unset and the `cr_*` scripts call the system `python3` (needs `jinja2`); `bootgen` must be on `PATH` (Versal).
 - `cr_*` and `pnr_shell` scripts `exit 1` on any Tcl error (`catch` wrapper); read `vivado.log`/`logs/`.
 - `make project` must be re-run after changing any CMake parameter or user source; user `hdl/` and `vfpga_top.svh` are *copied* into the project at `project` time. Re-run `make project` (not just `synth`) after editing app sources.
