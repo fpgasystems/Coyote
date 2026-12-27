@@ -51,7 +51,7 @@ module axil_decoupler_rsp (
 logic rd_busy, r_valid, rd_req, rd_acc;
 logic wr_busy, b_valid, wr_req, wr_acc;
 logic aw_sent, w_sent;
-logic [AXIL_DATA_BITS-1:0] r_data;
+(* keep = "true" *) logic [AXIL_DATA_BITS-1:0] r_data;
 logic [1:0] r_resp, b_resp;
 
 // -----------------------------------------------------------------------------------------------------------------------
