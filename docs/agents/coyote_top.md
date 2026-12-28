@@ -114,9 +114,9 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 | [06_gpu_p2p](../../examples/06_gpu_p2p/) | FPGA↔GPU DMA bypassing CPU | sw only; reuses 01 bitstream; dmabuf, `EN_ROCM`/`EN_CUDA` |
 | [07_perf_fpga](../../examples/07_perf_fpga/) | FPGA-initiated DMA | user logic drives `sq_*`, consumes `cq_*` |
 | [08_multithreading](../../examples/08_multithreading/) | Many SW threads share one vFPGA | `ctid`, pipelined AES |
-| [09_perf_rdma](../../examples/09_perf_rdma/) | 100G RoCEv2 (US+, VCK5000) | `EN_RDMA`, `cThread::initRDMA` (out-of-band TCP QP exchange), `invoke(REMOTE_RDMA_*)` |
+| [09_perf_rdma](../../examples/09_perf_rdma/) | RoCEv2 (US+ and VCK5000 100G, V80 200G) | `EN_RDMA`, `cThread::initRDMA` (out-of-band TCP QP exchange), `invoke(REMOTE_RDMA_*)` |
 | [10_app_reconfiguration](../../examples/10_app_reconfiguration/) | App reconfiguration + background service | `EN_PR`, `N_CONFIG`, `FPLAN_PATH`, `cService`, `cFunc`, `cConn` |
-| [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap (US+, VCK5000) | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
+| [11_packet_sniffer](../../examples/11_packet_sniffer/) | Custom service: capture/filter traffic → pcap | `EN_SNIFFER`, `EN_RDMA`, `EN_MEM` |
 | [12_spinal_hdl](../../examples/12_spinal_hdl/) | SpinalHDL user logic | [comp_spinal.tcl.in](../../scripts/apps/comp_spinal.tcl.in) |
 | [14_aie_matmul](../../examples/14_aie_matmul/) | Matrix multiplication on the AI Engine (VCK5000) | `EN_AIE`, `axis_aie_*`, `aie/graph.h` ([aie.md](services/aie.md)) |
 | [15_arm_cores](../../examples/15_arm_cores/) | Arm cores (V80, VCK5000): latency of control windows and interrupts; vector addition in card memory shared with the host and the Arm cores | `EN_ARM`, `axi_arm_ctrl`, `arm_irq_<k>`, `ARM_SHARED_SIZE`, `BUILD_LINUX`, `ARM_APP_DIR`, `cThreadArm` |
@@ -124,7 +124,7 @@ Full table, defaults and targets (`project`, `synth`, `shell`, `link`, `app`, `b
 Per-example details and a "first vFPGA" recipe: [user/user_top.md](user/user_top.md). Build/run instructions: [examples/README.md](../../examples/README.md).
 
 ## Typical workflow
-1. HW (examples with a `hw/` dir): `cd examples/<ex>/hw && mkdir build_hw && cd build_hw && cmake ../ -DFDEV_NAME=<u55c|u280|u250|u200|v80> && make project && make bitgen` → `bitstreams/cyt_top.{bit,pdi}`, plus shell/app partials. See [build/build_top.md](build/build_top.md).
+1. HW (examples with a `hw/` dir): `cd examples/<ex>/hw && mkdir build_hw && cd build_hw && cmake ../ -DFDEV_NAME=<u55c|u280|u250|u200|v80|vck5000> && make project && make bitgen` → `bitstreams/cyt_top.{bit,pdi}`, plus shell/app partials. See [build/build_top.md](build/build_top.md).
 2. Driver: `cd driver && make TARGET_PLATFORM=<ultrascale_plus|versal>` → `build/coyote_driver.ko`. Program the FPGA, rescan PCIe ([util/](../../util/)), then `insmod coyote_driver.ko [ip_addr=0x.. mac_addr=0x..]` (hex, networking only). The driver also exposes sysfs for stats and IP/MAC. See [driver.md](driver.md).
 3. SW: `cd examples/<ex>/sw && mkdir build_sw && cd build_sw && cmake ../ && make`. See [software.md](software.md).
 4. Simulation without HW: see [simulation.md](simulation.md).

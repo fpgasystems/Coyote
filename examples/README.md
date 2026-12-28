@@ -42,16 +42,16 @@ cmake ../ -DFDEV_NAME=<target_dev>
 make project && make bitgen
 ```
 
-Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80.
+Coyote currently supports the AMD Alveo U55C, U280, U250, U200 and V80, as well as the AMD VCK5000.
 
 Before building, it's recommended to inspect the `CMakeLists.txt`, to understand the Coyote's configuration and synthesis parameters. For more details on the build flow and the various configuration parameters, please refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware). Once complete, a bitstream can be found in: `Coyote/examples/01_hello_world/hw/build_hw/bitstreams/cyt_top.bit`
 
-Note, when targeting the V80, a programmable device image (.pdi) instead of a bitstream (.bit), is generated. However, the flow of flashing the device remains the same. Currently, examples 1-8, 10 and 12 work as expected on the V80. Networking examples (9, 11 and 13) are under development and will be supported soon.
+Note, when targeting the V80 or the VCK5000, a programmable device image (.pdi) instead of a bitstream (.bit), is generated. However, the flow of flashing the device remains the same. The examples supported on each device are listed in the [per-device overview](#per-device-example-overview).
 
 **NOTE - Supported Vivado versions:**
 - For UltraScale+ devices (u55c, u200, u250, u280), Coyote supports all Vivado versions from 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work).
 
-- For Versal devices (v80), Coyote supports all Vivado versions from 2024.2 to 2026.1. When targetting the V80, it's also possible to use Vivado 2024.1 or 2023.2; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated. For a hardware build, this can be accomplished using `cmake ../ -DFDEV_NAME=v80 -DBUILD_STATIC=1 -DBUILD_SHELL=0` (for more details refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware)). Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms etc. 
+- For Versal devices (v80, vck5000), Coyote supports all Vivado versions from 2024.2 to 2026.1. Older versions (V80: 2023.2 and 2024.1; VCK5000: from 2022.2) can be used as well; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated. For a hardware build, this can be accomplished using `cmake ../ -DFDEV_NAME=<v80|vck5000> -DBUILD_STATIC=1 -DBUILD_SHELL=0` (for more details refer to the [documentation](https://fpgasystems.github.io/Coyote/intro/quick-start.html#building-the-hardware)). Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms etc. Networking on the V80 (Examples 9, 11 and 13) requires Vivado 2025.1 or newer.
 
 #### Software compilation
 The software follows a largely similar process, but, is typically much faster (compilation typically within a minute). The software rarely has additional parameters to it: the only exceptions are Examples 6, 9, 10 and 13, which are covered in the individual README files.
@@ -69,7 +69,7 @@ cd Coyote/driver/
 make TARGET_PLATFORM=<versal|ultrascale_plus>
 ```
 
-Alveo U55C, U280, U250 and U200 are UltraScale+ devices, and the V80 is a Versal device.
+Alveo U55C, U280, U250 and U200 are UltraScale+ devices, and the V80 and VCK5000 are Versal devices.
 
 #### ETHZ HACC
 The [ETHZ HACC](https://github.com/fpgasystems/hacc/tree/main) is a premiere cluster for research in systems, architecture, and applications. Its hardware equipment provides the ideal environment to run Coyote examples, since users can book various compute nodes (Alveo U55C, V80, U250, U280, Instinct GPU etc.) which are connected via a high-speed (100G) network.
@@ -99,10 +99,11 @@ Congrats! You just completed your first Coyote example.
 
 #### Independent set-up
 Before deploying Coyote on an independent set-up, ensure the following system requirements are met:
-- One of the following AMD Alveo boards: U55C, U280, U250, U200, V80.
+- One of the following AMD boards: Alveo U55C, U280, U250, U200, V80 or VCK5000.
 - Linux >= 5; for GPU P2P >= 6.2. We have extensively tested Coyote with Linux 5.4, 5.15, 6.2 and 6.8.
 - CMake >= 3.16 supporting C++17 standard
-- Vivado suite, including Vitis HLS, 2022.2 to 2026.1 (2022.1 is deprecated, but should still work). If running Examples 9, 11 or 13 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis.
+- Vivado suite, including Vitis HLS, 2022.2 to 2026.1 (2022.1 is deprecated, but should still work). If running Examples 9, 11 or 13 (networking), to generate the design you will need a valid [UltraScale+ Integrated 100G Ethernet Subsystem license (CMAC)](https://www.xilinx.com/products/intellectual-property/cmac_usplus.html) set up in Vivado/Vitis. On the V80 and the VCK5000, networking uses the DCMAC and the MRMAC, respectively, which also require a valid license.
+- For Example 15 with Linux on the Arm cores (`BUILD_LINUX=1`), PetaLinux of the same release as Vivado, with its `settings.sh` sourced before running CMake.
 - For Example 6, GPU P2P, AMD Instinct Accelerator cards are supported, with ROCm >= 6.0, as well as NVIDIA GPUs with CUDA >= 12.2 and the open-source driver (build with `-DEN_CUDA=1`)
 - Hugepages enabled; while Coyote works just fine with regular pages, most of the examples assume available hugepages and, in general, hugepages significantly improve performance. Coyote works with standard Linux 2MB hugepages out of the box, and we are also working on adding support for 1GB hugepages.
 
@@ -157,22 +158,22 @@ COYOTE_SIM_DIR=../../hw/build_sim/ ./test
 If you need verbose output for debugging purposes, put a `#define VERBOSE` into `sim/sw/include/coyote/Common.hpp`. More details on simulation can be found in the corresponding README, `Coyote/sim/README.md`
 
 ## Per-device example overview
-The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. Networking is not yet supported on the V80, but will be added soon. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs, GPU memory or more than one `cThread` per process.
+The following table shows the status of each example on Coyote-supported platforms as well as in the simulation environment. The simulation environment doesn't support networking or reconfiguration simulation, nor does it support simulation of multiple vFPGAs, GPU memory or more than one `cThread` per process.
 
-| Example                  	| v80 	| u55c 	| u280 	| u250 	| u200 	| Simulation 	|
-|--------------------------	|:---:	|:----:	|:----:	|:----:	|:----:	|------------	|
-| 1 Hello World            	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
-| 2 HLS Vector Add         	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
-| 3 Multi-tenancy          	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 4 User interrupts        	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
-| 5 Shell reconfiguration  	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 6 GPU P2P                	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 7 FPGA-initiated DMA     	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
-| 8 Multi-threading        	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅ (`-t 1`)  	|
-| 9 RDMA                   	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 10 vFPGA reconfiguration 	|  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 11 Traffic sniffer       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 12 Spinal HDL       	    |  ✅  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
-| 13 TCP/IP       	|  ❌  	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
-| 14 AI Engine (VCK5000 only) 	|  ❌  	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
-| 15 Arm cores (V80, VCK5000) 	|  ✅  	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
+| Example                  	| v80 	| vck5000 	| u55c 	| u280 	| u250 	| u200 	| Simulation 	|
+|--------------------------	|:---:	|:-------:	|:----:	|:----:	|:----:	|:----:	|------------	|
+| 1 Hello World            	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 2 HLS Vector Add         	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 3 Multi-tenancy          	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 4 User interrupts        	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 5 Shell reconfiguration  	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 6 GPU P2P                	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 7 FPGA-initiated DMA     	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 8 Multi-threading        	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅ (`-t 1`)  	|
+| 9 RDMA                   	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 10 vFPGA reconfiguration 	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 11 Traffic sniffer       	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 12 Spinal HDL            	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ✅          	|
+| 13 TCP/IP                	|  ✅  	|    ✅    	|   ✅  	|   ✅  	|   ✅  	|   ✅  	| ❌          	|
+| 14 AI Engine             	|  ❌  	|    ✅    	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|
+| 15 Arm cores             	|  ✅  	|    ✅    	|   ❌  	|   ❌  	|   ❌  	|   ❌  	| ❌          	|

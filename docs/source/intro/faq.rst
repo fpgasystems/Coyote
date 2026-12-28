@@ -151,23 +151,29 @@ Three type of system requirements exist for Coyote:
 
 * FPGAs & Vivado: 
     
-    * Coyote currently supports the AMD Alveo U55C, V80, U280, U250 and U200.
+    * Coyote currently supports the AMD Alveo U55C, U280, U250, U200 and V80, as well as the AMD VCK5000.
     
-    * Coyote has to be built with Vivado design suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). Note, on the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``).
+    * Coyote has to be built with Vivado design suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). Note, on the V80 and the VCK5000, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``). Networking on the V80 requires Vivado 2025.1 or newer.
     
-    * All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
+    * On UltraScale+ devices, all network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem (CMAC), for which a valid license must be obtained. On the V80 and the VCK5000, networking designs use the DCMAC and the MRMAC, respectively, which also require a valid license.
+    
+    * Building Linux for the Arm cores of the V80 and the VCK5000 (``BUILD_LINUX=1``, Example 15) requires PetaLinux of the same release as Vivado, with its ``settings.sh`` sourced before running CMake.
 
 * GPUs: When targeting GPU-FPGA P2P DMA (Example 6), Coyote supports AMD Instinct GPUs via ROCm >= 6.0 and NVIDIA GPUs via CUDA >= 12.2 with the open-source driver (required for DMA-Buf export support). Both require Linux >= 6.2.
 
 **Does Coyote work on the AMD Alveo V80?** 
 
 Yes! In additon to supporting AMD UltraScale+ platforms (U55C, U280, U250, U200), Coyote also supports AMD's latest Alveo V80 card, which is based on the AMD Versal architecture.
-Nearly all of Coyote's features, including streaming host-device data movement, HBM, memory virtualization, interrupts, multi-tenancy and reconfiguration are supported on the V80.
-Networking support, with RDMA and TCP/IP, will be added in the near future.
+Nearly all of Coyote's features, including streaming host-device data movement, HBM, memory virtualization, interrupts, multi-tenancy, reconfiguration and networking (RDMA and TCP/IP) are supported on the V80.
+In addition, the Arm cores of the V80 can be used together with the vFPGAs (Example 15).
 
 On the V80, Coyote supports both PCIe Gen 5x8 and PCIe Gen4x16, leading to 20 - 23 GBps host - FPGA throughput. Regarding HBM performance, Coyote implements a new partitioned HBM implementation on the V80, leading to 300+ GBps throughput with memory virtualization (though more can be achieved by tuning clock frequency etc.)
 
 .. note:: More details on the V80, as well as performance tips and common gotchas can be found on the page :ref:`v80-notes`.
+
+**Does Coyote work on the AMD VCK5000?**
+
+Yes! The VCK5000 is a Versal card with on-board DDR4 memory, Arm cores and an AI Engine array. As on the V80, Coyote supports host and card memory data movement, multi-tenancy, reconfiguration, networking (RDMA and TCP/IP, 100G) and the Arm cores (Example 15). In addition, vFPGAs can offload computation to the AI Engine (Example 14). VCK5000-specific details can be found in the :doc:`quick start <quick-start>`.
 
 **Does Coyote work on Intel FPGAs?** 
 

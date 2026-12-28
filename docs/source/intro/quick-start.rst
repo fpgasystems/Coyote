@@ -15,8 +15,11 @@ Coyote system requirements:
     * **CMake**: *CMake* >= 3.16 with support for *C++17*
 
     
-    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). On the V80, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``).
-      All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained. 
+    * **Vivado/Vitis**: Coyote has to be built with the full Vivado suite, including Vitis HLS. Coyote supports Vivado/Vitis HLS 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). On the V80 and the VCK5000, the pre-routed static checkpoint requires Vivado 2024.2 or newer; older versions must rebuild the static layer (``BUILD_STATIC=1 BUILD_SHELL=0``). Networking on the V80 requires Vivado 2025.1 or newer.
+      On UltraScale+ devices, all network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem (CMAC), for which a valid license must be obtained. 
+      On the V80 and the VCK5000, networking uses the DCMAC and the MRMAC, respectively, which require a valid license.
+
+    * **PetaLinux**: Only needed to build Linux for the Arm cores of the V80 and the VCK5000 (``BUILD_LINUX=1``, Example 15). PetaLinux must be of the same release as Vivado, and its ``settings.sh`` must be sourced before running CMake.
 
     * **Hugepages enabled**
 
@@ -25,7 +28,7 @@ Coyote system requirements:
 
 * Hardware:
 
-    * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250, U200, and, more recently, the V80 (though currently without networking). The AMD VCK5000 is supported in a preliminary version, see below.
+    * **FPGA**: Coyote currently supports the AMD Alveo U55C, U280, U250 and U200 (UltraScale+), as well as the AMD Alveo V80 and the AMD VCK5000 (Versal).
     
     * **GPU**: For GPU peer-to-peer (P2P) support, Coyote currently supports AMD Instinct Accelerator cards and NVIDIA GPUs. We extensively tested P2P functionality on AMD Instinct MI100 and MI210 and NVIDIA L4 GPUs, but other similar GPUs will also work.
 
@@ -48,7 +51,7 @@ To get started with Coyote, cloning the repository making sure to check out all 
 Getting started examples
 ------------------------
 
-Coyote currently includes thirteen examples, covering the following concepts:
+Coyote currently includes fifteen examples, covering the following concepts:
 
 **Example 1: Hello World!:** How to synthesize the Coyote hardware, as well as the various configurations and flags. On the software side, concepts such as data movement and *Coyote threads* are covered, which enable easy integration from a high-level language (C++) with the FPGA.
 
@@ -75,6 +78,10 @@ Coyote currently includes thirteen examples, covering the following concepts:
 **Example 12: Spinal HDL:** Shows how to integrate and deploy a simple SpinalHDL kernel with Coyote.
 
 **Example 13: TCP/IP off-load and iperf benchmark:** Shows how to deploy Coyote's TCP offload engine (TOE), send TCP/IP packets to a remote node and run a simple iperf benchmark.
+
+**Example 14: Matrix multiplication on the AI Engine:** Shows how a vFPGA offloads computation to the AI Engine array of the VCK5000 over AXI streams, with a graph compiled by Coyote from the app's ``aie/`` folder.
+
+**Example 15: Arm cores:** Shows how to deploy software on the Arm cores of the V80 and VCK5000 and establish a control and data path between the vFPGAs and the Arm cores.
 
 Be sure to check out the accompanying README.md, in **Coyote/examples**, to get started with these examples and deploy them on your FPGA set-up.
 
@@ -272,7 +279,7 @@ The driver can be built by running make within the driver directory:
 
 .. note:: Be sure to compile the driver on the target deployment machine.
 
-.. note:: Alveo U55C, U280, U250 and U200 are UltraScale+ devices, and the V80 is a Versal device.
+.. note:: Alveo U55C, U280, U250 and U200 are UltraScale+ devices, and the V80 and VCK5000 are Versal devices.
 
 Building the software
 -----------------------

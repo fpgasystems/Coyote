@@ -148,7 +148,7 @@ Cross-layer summary: [UltraScale+ vs Versal](../coyote_top.md#ultrascale-vs-vers
 - **Arm cores:** the APU sees `DDR_LOW0` and `DDR_CH1`, the card memory at its card address. HBM is not reachable.
 - **Boundary:** `axi_drain_decoupler_static` in `static_top` and `axi_register_slice` cells in the BD ([static_top.md](../static/static_top.md#card-memory-and-ddr-v80)).
 - **Shell BD (`cr_ddr.tcl`):** channel `k` (`axi_ddr_in_k`, `aclk`) goes to static port `k % 4` through `smartconnect_ddr_<k%4>` (`aclk` -> `xclk`). `shell_top` ties off the ports without a channel.
-- **Build flow:** every flow, also with `EN_PR` (the V80 checkpoints must contain the controller, BLD-16). `MEM_START_REG` and the new `MEM_CNFG_REG` layout need shells rebuilt for the current driver.
+- **Build flow:** every flow, also with `EN_PR` (the V80 checkpoints contain the controller). `MEM_START_REG` and the new `MEM_CNFG_REG` layout need shells rebuilt for the current driver.
 - **Driver:** `MEM_CNFG_REG[2]` (`DDR_FLOW`) = card streams to DDR; one 2 GiB block (section 8).
 
 ### 5.5 Versal DDR (vck5000) - [cr_pci.tcl](../../../hw/bd/versal/cr_pci.tcl) (block `DDR`, VCK5000 branch)

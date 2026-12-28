@@ -30,7 +30,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 ## Testing & compilation/synthesis checks
 
 ### Hardware
-- To build the hardware (takes hours): `mkdir build_hw && cd build_hw && cmake ../hw -DFDEV_NAME=<u55c|u280|u250|v80> && make project && make bitgen`.
+- To build the hardware (takes hours): `mkdir build_hw && cd build_hw && cmake ../hw -DFDEV_NAME=<u55c|u280|u250|u200|v80|vck5000> && make project && make bitgen`.
 - Self-contained hardware changes can be validated with a testbench that reproduces the bug without the fix and confirms the fix solves the bug. For now, testbenches are not commited and must be kept seperate from the codebase (may change in the future once Coyote's testing & CI/CD infrastructure is improved). Check the simulator log, not just the exit code.
 
 ### Driver

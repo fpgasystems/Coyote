@@ -28,6 +28,7 @@ Some of Coyote's features include:
  * Networking services: 100G RoCE-v2 compatible RDMA, TCP/IP and collectives
  * Automatic instantiation of card memory controllers (HBM/DDR) and memory striping
  * Dynamic run-time reconfiguration of user applications and services
+ * Integration of the Arm cores (V80, VCK5000) and the AI Engine (VCK5000) with the user applications
  * Simulation environment with seamless simulation target for software code and Python unit test framework
 
 <p align="center"
@@ -52,11 +53,12 @@ Additional details on Coyote's features and internals can be found in the [docum
 ## Prerequisites
 - **Linux**: For the basic Coyote functionality, Linux >= 5 is sufficient. Coyote has been extensively tested with Linux 5.4, Linux 5.15, Linux 6.2 and Linux 6.8.
 - **CMake**: CMake >= 3.16 with support for C++17.
-- **FPGA**: Coyote supports the following FPGA platforms: AMD Alveo U55C, U200, U250, U280 and, recently, V80 (currently without networking). Preliminary support for the AMD VCK5000 is described in the [quick start](https://fpgasystems.github.io/Coyote/intro/quick-start.html).
+- **FPGA**: Coyote supports the following FPGA platforms: AMD Alveo U55C, U280, U250 and U200 (UltraScale+), as well as the AMD Alveo V80 and the AMD VCK5000 (Versal).
 - **Vivado & Vitis**: 
-  - For UltraScale+ devices (U55c, U200, U250, U280), Coyote supports all Vivado versions from 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained.
-  - For Versal devices (V80), Coyote supports all Vivado versions from 2024.2 to 2026.1. When targetting the V80, it's also possible to use Vivado 2024.1 or 2023.2; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated. Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms between Vivado versions etc. 
-  - For the VCK5000, there is no prebuilt static layer, so the design is always built with it (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`).
+  - For UltraScale+ devices (U55C, U280, U250, U200), Coyote supports all Vivado versions from 2022.2 to 2026.1 (2022.1 is deprecated and no longer actively supported, but should still work). All network-related Coyote configurations are built using the UltraScale+ Integrated 100G Ethernet Subsystem, for which a valid license must be obtained.
+  - For Versal devices (V80, VCK5000), Coyote supports all Vivado versions from 2024.2 to 2026.1. Older versions (V80: 2023.2 and 2024.1; VCK5000: from 2022.2) can be used as well; however, due to Vivado-internal changes in design checkpoints, the entire design (including the static layer) must be regenerated (`BUILD_STATIC=1 BUILD_SHELL=0`). Additional minor changes may need to be applied due to differences in available IPs, PnR algorithms between Vivado versions etc. Networking on the V80 requires Vivado 2025.1 or newer.
+  - Networking on the Versal devices uses the DCMAC (V80) and the MRMAC (VCK5000), which require a valid license.
+- **PetaLinux**: Only needed to build Linux for the Arm cores of the Versal devices (`BUILD_LINUX=1`, Example 15). PetaLinux must be of the same release as Vivado, and its `settings.sh` must be sourced before running CMake.
 
 Additional requirements for certain features (e.g. GPU peer-to-peer) are covered in the respective example covering the feature.
 

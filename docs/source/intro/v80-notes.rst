@@ -16,7 +16,7 @@ In short, the new features for the V80 are:
 .. note::  Coyote aims to provide a program once, run anywhere environment for supported devices. This means that applications developed and tested on one device (e.g., U55C) can also run on another device, such as the V80, without modifications.
 
 
-Networking uses the 200G DCMAC on QSFP port 0. It requires the static flow (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0 EN_PR=0`) and Vivado 2025.1 or newer. By default, the V80 uses HBM as card memory; the on-board DDR4 can be used instead (see DDR configuration below).
+Networking uses the 200G DCMAC on QSFP port 0. It requires Vivado 2025.1 or newer.
 
 The following table summarises the examples/features supported on the V80:
 
@@ -31,11 +31,13 @@ Example                      Status
 6 GPU P2P                    ✅
 7 FPGA-initiated DMA         ✅
 8 Multi-threading            ✅
-9 RDMA                       ❌
+9 RDMA                       ✅
 10 vFPGA reconfiguration     ✅
-11 Traffic sniffer           ❌
+11 Traffic sniffer           ✅
 12 SpinalHDL                 ✅
-13 TCP/IP                    ❌
+13 TCP/IP                    ✅
+14 AI Engine                 ❌
+15 Arm cores                 ✅
 ============================ ======
 
 
@@ -104,8 +106,6 @@ The V80 is supported out of the box in Coyote with Vivado **2024.2 or newer**.
 While synthesis with Vivado 2024.1 works, the format of design checkpoints in Vivado has changed significantly in Vivado 2024.2, leading to static checkpoints generated in 2024.1 being incompatible with 2024.2 or newer.
 Recall, since the static layer is platform-specific and rarely changed, Coyote provides a routed and locked checkpoint of the static layer for each supported platform, speeding up hardware builds.
 For the V80, the static checkpoint was generated using Vivado 2024.2, and is thus only compatible with Vivado 2024.2 or newer.
-
-.. note:: The static layer now contains the Arm interface and the DDR controller, which the provided V80 checkpoints predate. Until they are regenerated (with Vivado 2024.2), V80 shells must be built with the static flow (`-DBUILD_STATIC=1 -DBUILD_SHELL=0`).
 
 Users wishing to use Vivado 2023.2 or 2024.1 need to regenerate the static checkpoint during by setting:
 
