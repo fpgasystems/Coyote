@@ -345,10 +345,17 @@ void cThread::postCmd(uint64_t offs_3, uint64_t offs_2, uint64_t offs_1, uint64_
     // Check outstanding commands; to avoid oversaturating the command queues. Only the queues of this
     // command matter, so a full queue of another stream does not block this command
     for (int i = 0; i < N_CMD_QUEUES; i++) {
-        while (queues[i] && cmd_cnt[i] > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
+        if (!queues[i] || cmd_cnt[i] <= (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
+            continue;
+        }
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(CMD_FIFO_TIMEOUT_MS);
+        while (cmd_cnt[i] > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
             readCmdQueuesUsed();
 
             if (cmd_cnt[i] > (CMD_FIFO_DEPTH - CMD_FIFO_THR)) {
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    throw std::runtime_error("ERROR: cThread::postCmd() timed out waiting for command queue");
+                }
                 std::this_thread::sleep_for(std::chrono::nanoseconds(SLEEP_TIME));
             }
         }
