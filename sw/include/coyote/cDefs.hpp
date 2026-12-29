@@ -253,6 +253,7 @@ constexpr int const CMD_QUEUE_USED_BITS = 8;
 constexpr uint64_t const CMD_QUEUE_USED_MASK = 0xff;
 constexpr int const CMD_FIFO_DEPTH = 32;
 constexpr int const CMD_FIFO_THR = 10;
+constexpr uint32_t const CMD_FIFO_TIMEOUT_MS = 5000;
 constexpr unsigned long const MAX_TRANSFER_SIZE = 128 * 1024 * 1024;
 
 // Sleep time in nanoseconds for buszy wait loops; used while waiting for hardware to complete
