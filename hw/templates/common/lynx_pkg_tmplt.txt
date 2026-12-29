@@ -35,6 +35,9 @@
 {% if cnfg.en_pr %}
 `define EN_PR
 {% endif %}
+{% if cnfg.en_arm %}
+`define EN_ARM
+{% endif %}
 {% if cnfg.en_avx %}
 `define EN_AVX
 {% endif %}
@@ -389,6 +392,9 @@ package lynxTypes;
     localparam longint MEM_START = 64'd{{ cnfg.mem_start }};
     localparam integer N_MEM_BLOCKS = {{ cnfg.n_mem_blocks }};
     localparam integer MEM_BLOCK_BITS = {{ cnfg.mem_block_bits }};
+{% if cnfg.en_arm %}
+    localparam longint ARM_SHARED_SIZE = 64'd{{ cnfg.arm_shared_size }};
+{% endif %}
     localparam integer DDR_SIZE = {{ cnfg.ddr_size }};
     localparam integer HBM_SIZE = {{ cnfg.hbm_size }};
     localparam integer MC_SIZE = {{ cnfg.mc_size }};

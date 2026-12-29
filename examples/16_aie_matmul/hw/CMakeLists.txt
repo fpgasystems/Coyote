@@ -32,7 +32,7 @@ find_package(CoyoteHW REQUIRED)
 project(example_16_aie_matmul)
 message("*** Coyote Example 16: Matrix multiplication on the AI Engine [Hardware] ***")
 
-# The AI Engine is only supported on the VCK5000, which has no prebuilt static layer: static flow, without a shell floorplan
+# The AI Engine is only supported on the VCK5000, in the static layer, which the prebuilt checkpoint does not have: static flow, without a shell floorplan
 set(BUILD_STATIC 1)
 set(BUILD_SHELL 0)
 set(EN_SHELL_PBLOCK 0)

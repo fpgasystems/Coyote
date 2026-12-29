@@ -147,6 +147,29 @@ proc cr_bd_design_ctrl { parentCell } {
     }
   }
 
+  # Arm cores: aperture from the static layer and one control window per vFPGA (size 0: no window)
+  if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+    set axi_arm [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_arm ]
+    set_property -dict [ list \
+      CONFIG.ADDR_WIDTH {64} \
+      CONFIG.DATA_WIDTH {64} \
+      CONFIG.PROTOCOL {AXI4LITE} \
+    ] $axi_arm
+
+    set arm_mi 0
+    for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {
+      if {$cnfg(arm_ctrl_${i}_size) > 0} {
+        incr arm_mi
+        set axi_arm_ctrl [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_arm_ctrl_$i ]
+        set_property -dict [ list \
+          CONFIG.ADDR_WIDTH {64} \
+          CONFIG.DATA_WIDTH {64} \
+          CONFIG.PROTOCOL {AXI4LITE} \
+        ] $axi_arm_ctrl
+      }
+    }
+  }
+
 ########################################################################################################
 # Create ports
 ########################################################################################################
@@ -170,6 +193,15 @@ proc cr_bd_design_ctrl { parentCell } {
     ] \$xclk"
   }
   eval $cmd
+
+  # Clock of the Arm aperture from the static layer (cr_pci.tcl)
+  if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+    set fpd_clk [ create_bd_port -dir I -type clk fpd_clk ]
+    set_property -dict [ list \
+      CONFIG.FREQ_HZ {200000000} \
+      CONFIG.ASSOCIATED_BUSIF {axi_arm} \
+    ] $fpd_clk
+  }
   
   # Shell reset
   set aresetn [ create_bd_port -dir O -type rst aresetn ]
@@ -184,6 +216,13 @@ proc cr_bd_design_ctrl { parentCell } {
             if {$cnfg(en_avx) eq 1} {
                 for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {
                     append cmd ":axim_ctrl_$i"
+                }
+            }
+            if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+                for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {
+                    if {$cnfg(arm_ctrl_${i}_size) > 0} {
+                        append cmd ":axi_arm_ctrl_$i"
+                    }
                 }
             }
             append cmd "} \
@@ -245,6 +284,16 @@ proc cr_bd_design_ctrl { parentCell } {
   ] \[get_bd_cells axi_interconnect_0]"
   eval $cmd 
   set_property CONFIG.ADVANCED_PROPERTIES {__experimental_features__ {disable_low_area_mode 1} __view__ {functional {S00_Entry {SUPPORTS_WRAP 1 SUPPORTS_NARROW_BURST 1}}}} $axi_interconnect_0
+
+  # Splits the aperture into the vFPGA control windows (fpd_clk -> aclk); other addresses get a decode error
+  if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+    set axi_interconnect_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_interconnect_arm ]
+    set_property -dict [list \
+      CONFIG.NUM_CLKS {2} \
+      CONFIG.NUM_MI $arm_mi \
+      CONFIG.NUM_SI {1} \
+    ] $axi_interconnect_arm
+  }
   
   # Clocking
   if {$use_single_clk} {
@@ -303,6 +352,17 @@ proc cr_bd_design_ctrl { parentCell } {
     connect_bd_intf_net [get_bd_intf_ports axi_debug_hub] [get_bd_intf_pins axi_dbg_hub_0/S_AXI]
   }
 
+  if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+    connect_bd_intf_net [get_bd_intf_ports axi_arm] [get_bd_intf_pins axi_interconnect_arm/S00_AXI]
+    set j 0
+    for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {
+      if {$cnfg(arm_ctrl_${i}_size) > 0} {
+        connect_bd_intf_net [get_bd_intf_ports axi_arm_ctrl_$i] [get_bd_intf_pins [format "axi_interconnect_arm/M%02d_AXI" $j]]
+        incr j
+      }
+    }
+  }
+
 ########################################################################################################
 # Create port connections
 ########################################################################################################
@@ -344,6 +404,16 @@ proc cr_bd_design_ctrl { parentCell } {
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_ports aclk]
     connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_0/aclk1]
   }
+
+  if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+    connect_bd_net [get_bd_ports fpd_clk] [get_bd_pins axi_interconnect_arm/aclk]
+    connect_bd_net [get_bd_ports xresetn] [get_bd_pins axi_interconnect_arm/aresetn]
+    if {$use_single_clk} {
+      connect_bd_net [get_bd_ports xclk] [get_bd_pins axi_interconnect_arm/aclk1]
+    } else {
+      connect_bd_net [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins axi_interconnect_arm/aclk1]
+    }
+  }
   
 ########################################################################################################
 # Create address segments
@@ -371,6 +441,17 @@ proc cr_bd_design_ctrl { parentCell } {
       assign_bd_address -offset 0x020280000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
     } else {
       assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces axi_debug_hub] [get_bd_addr_segs axi_dbg_hub_0/S_AXI_DBG_HUB/Mem0] -force
+    }
+  }
+
+  # Arm control windows from the aperture base (cr_pci.tcl)
+  if {$cnfg(en_arm) eq 1 && $cnfg(en_arm_ctrl) eq 1} {
+    for {set i 0}  {$i < $cnfg(n_reg)} {incr i} {
+      if {$cnfg(arm_ctrl_${i}_size) > 0} {
+        set offset [format "0x%08X" [expr {0xA8000000 + $cnfg(arm_ctrl_${i}_offset)}]]
+        set range [format "0x%X" $cnfg(arm_ctrl_${i}_size)]
+        create_bd_addr_seg -range $range -offset $offset [get_bd_addr_spaces /axi_arm] [get_bd_addr_segs axi_arm_ctrl_$i/Reg] SEG_axi_arm_ctrl_$i\_Reg
+      }
     }
   }
   

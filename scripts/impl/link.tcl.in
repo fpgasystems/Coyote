@@ -71,9 +71,6 @@ if {$cfg(build_static) eq 1} {
 }
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/shell/impl"
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
-if {$cfg(en_dcard) eq 1 && $cfg(fpga_arch) eq "versal"} {
-    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/ddr"
-}
 if {$cfg(en_net) eq 1 && $cfg(fpga_arch) eq "versal"} {
     add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/net"
 }

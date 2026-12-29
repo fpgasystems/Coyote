@@ -1,0 +1,107 @@
+#!/bin/bash
+######################################################################################
+# This file is part of the Coyote <https://github.com/fpgasystems/Coyote>
+#
+# MIT Licence
+# Copyright (c) 2026, Systems Group, ETH Zurich
+# All rights reserved.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+######################################################################################
+
+# make linux (BUILD_LINUX=1): Linux for the Arm cores with PetaLinux, from the XSA of the static layer, into linux/;
+# then packaged into cyt_top.pdi (fix_bif.py --linux). Needs PetaLinux's settings.sh sourced (and /bin/sh = bash)
+set -e
+B="@CMAKE_BINARY_DIR@"
+C="@CYT_DIR@/scripts/linux"
+P="$B/linux/plnx"
+XSA="$B/linux/cyt_top.xsa"
+
+if [ "$PETALINUX_VER" != "@VIVADO_RELEASE@" ]; then
+    echo "ERROR: PetaLinux '$PETALINUX_VER' does not match Vivado @VIVADO_RELEASE@; source the settings.sh of PetaLinux @VIVADO_RELEASE@"
+    exit 1
+fi
+if [ ! -f "$B/bitstreams/cyt_top.bif" ] && [ ! -f "$B/bitstreams/cyt_top_uncompressed.bif" ]; then
+    echo "ERROR: no cyt_top.bif in $B/bitstreams; run make bitgen first"
+    exit 1
+fi
+
+# The XSA, from the static block design before synthesis (write_xsa.tcl; its Vivado files in linux/xsa)
+mkdir -p "$B/linux/xsa"
+(cd "$B/linux/xsa" && "@VIVADO_BINARY@" -mode batch -nojournal -nolog -source "$C/write_xsa.tcl" -tclargs "$B/base.tcl" "$XSA")
+
+# Project from the XSA
+if [ ! -d "$P" ]; then
+    (cd "$B/linux" && petalinux-create -t project --template versal --name plnx)
+fi
+cd "$P"
+petalinux-config --get-hw-description "$XSA" --silentconfig
+
+# Coyote settings (the files in scripts/linux): initramfs in image.ub, DCC console, memory, kernel and U-Boot options
+set_cfg() {
+    sed -i -e "/^$1=/d" -e "/^# $1 is not set/d" project-spec/configs/config
+    echo "$2" >> project-spec/configs/config
+}
+set_cfg CONFIG_SUBSYSTEM_ROOTFS_INITRD "# CONFIG_SUBSYSTEM_ROOTFS_INITRD is not set"
+set_cfg CONFIG_SUBSYSTEM_ROOTFS_INITRAMFS "CONFIG_SUBSYSTEM_ROOTFS_INITRAMFS=y"
+set_cfg CONFIG_SUBSYSTEM_BOOTARGS_AUTO "# CONFIG_SUBSYSTEM_BOOTARGS_AUTO is not set"
+set_cfg CONFIG_SUBSYSTEM_USER_CMDLINE 'CONFIG_SUBSYSTEM_USER_CMDLINE="console=hvc0 uio_pdrv_genirq.of_id=generic-uio"'
+# Small initramfs: sysvinit and busybox (packagegroup-core-boot) only, plus coyote-arm (below)
+# (until the first successful build, so packages added later with petalinux-config -c rootfs are kept)
+if [ ! -f .coyote_built ]; then
+    sed -i -e '/^CONFIG_system-/!s/^CONFIG_\(.*\)=y$/# CONFIG_\1 is not set/' \
+           -e 's/^# CONFIG_\(packagegroup-core-boot\|Init-manager-sysvinit\) is not set$/CONFIG_\1=y/' \
+           -e 's/^CONFIG_ADD_USERS_TO_SUDOERS=.*/CONFIG_ADD_USERS_TO_SUDOERS=""/' project-spec/configs/rootfs_config
+fi
+cp "$C/system-user.dtsi" "$B/bitstreams/coyote_arm.dtsi" project-spec/meta-user/recipes-bsp/device-tree/files/
+grep -q coyote_arm.dtsi project-spec/meta-user/recipes-bsp/device-tree/device-tree.bbappend || \
+    echo 'SRC_URI:append = " file://coyote_arm.dtsi"' >> project-spec/meta-user/recipes-bsp/device-tree/device-tree.bbappend
+mkdir -p project-spec/meta-user/recipes-apps/coyote-arm
+cp "$C/coyote-arm.bb" project-spec/meta-user/recipes-apps/coyote-arm/
+cp "$C/kernel.cfg" project-spec/meta-user/recipes-kernel/linux/linux-xlnx/bsp.cfg
+cp "$C/u-boot.cfg" project-spec/meta-user/recipes-bsp/u-boot/files/bsp.cfg
+BSP=project-spec/meta-user/conf/petalinuxbsp.conf
+sed -i '/^SERIAL_CONSOLES\|coyote-arm\|usermod -p/d' $BSP
+# Root login (root/root) on the console: PetaLinux 2025 leaves root locked
+echo "EXTRA_USERS_PARAMS:append = \" usermod -p '$(openssl passwd -6 root | sed 's/\$/\\$/g')' root;\"" >> $BSP
+echo 'SERIAL_CONSOLES = "115200;hvc0"' >> $BSP
+mkdir -p project-spec/meta-user/recipes-core/sysvinit
+cp "$C/sysvinit-inittab_%.bbappend" project-spec/meta-user/recipes-core/sysvinit/
+echo 'EXTERNALSRC:pn-coyote-arm = "@CYT_DIR@/sw/arm"' >> $BSP
+echo 'IMAGE_INSTALL:append = " coyote-arm"' >> $BSP
+# ARM_APP_DIR: the user's programs, built against sw/arm into /usr/bin
+if [ "@ARM_APP_DIR@" != "0" ]; then
+    mkdir -p project-spec/meta-user/recipes-apps/coyote-arm-app
+    cp "$C/coyote-arm-app.bb" project-spec/meta-user/recipes-apps/coyote-arm-app/
+    echo 'EXTERNALSRC:pn-coyote-arm-app = "@ARM_APP_DIR@"' >> $BSP
+    echo 'IMAGE_INSTALL:append = " coyote-arm-app"' >> $BSP
+fi
+petalinux-config --silentconfig
+
+petalinux-build
+touch .coyote_built
+# Linux must see the memory of the Arm cores only: one memory node, memory@0 of coyote_arm.dtsi (V80 2 GiB at 0x0; VCK5000 also
+# 2 GiB at 0x8_0000_0000)
+MEM=$(fdtget -l images/linux/system.dtb / | grep '^memory' | tr '\n' ' ')
+if [ "$MEM" != "memory@0 " ] || [ "$(fdtget -t x images/linux/system.dtb /memory@0 reg)" != "$(echo @ARM_LINUX_MEM@ | sed 's/0x//g')" ]; then
+    echo "ERROR: system.dtb must have one memory node, memory@0 = <@ARM_LINUX_MEM@> (found: $MEM); delete the others in scripts/linux/system-user.dtsi"
+    exit 1
+fi
+cp images/linux/bl31.elf images/linux/u-boot.elf images/linux/system.dtb images/linux/image.ub "$B/linux/"
+cd "$B" && python3 fix_bif.py --linux bitstreams linux

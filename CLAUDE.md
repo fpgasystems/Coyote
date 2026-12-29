@@ -10,7 +10,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - Known bugs: docs/agents/known_issues.md. Check it before assuming a feature works or before "fixing" behaviour that other code depends on.
 
 ## Stack
-- HW: SystemVerilog, Vitis HLS and Tcl scripts driven by CMake. Top-level modules are implemented Jinja templates in `hw/templates/`, rendered at `make project`. `hw/services/network` is a git submodule containing the network stacks (HLS RoCE/TCP/IP). Supported Vivado versions: 2022.2 to 2026.1 for UltraScale+ (2022.1 deprecated, should still work), 2024.2 to 2026.1 for Versal.
+- HW: SystemVerilog, Vitis HLS and Tcl scripts driven by CMake. Top-level modules are implemented Jinja templates in `hw/templates/`, rendered at `make project`. `hw/services/network` is a git submodule containing the network stacks (HLS RoCE/TCP/IP). Supported Vivado versions: 2022.2 to 2026.1 for UltraScale+ (2022.1 deprecated, should still work), 2024.2 to 2026.1 for the V80, 2022.2 to 2026.1 for the VCK5000.
 - Driver: Linux kernel module, C (GPL-2.0; the rest of the repo is MIT).
 - SW: C++17 (libcoyote, `sw/`), with Boost. Minimum CMake version is 3.16.
 
@@ -45,7 +45,7 @@ Coyote simplifies the deployment of applications on FPGAs and the integration of
 - Any changes to an example should be validated by running the example with the simulation framework, following instructions in: `sim/README.md` and `examples/README.md` (section Simulating the examples). The sim `cThread` supports one cThread per process. RDMA (Example 9), GPU memory (Example 6), reconfiguration (Example 5) and the AI Engine (Example 16) are unsupported in sim.
 
 ## Gotchas
-- The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`. The VCK5000 has no prebuilt static layer: static flow only (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`).
+- The static layer is a prebuilt locked checkpoint (`hw/checkpoints/`). Edits to `hw/hdl/static`, the static templates or `cr_pci.tcl` take effect only with `-DBUILD_STATIC=1`. The VCK5000 checkpoint has no AI Engine: `EN_AIE` needs the static flow (`BUILD_STATIC=1 BUILD_SHELL=0 EN_SHELL_PBLOCK=0`).
 - Networking (`EN_RDMA`/`EN_TCP`/`EN_SNIFFER`) is a CMake fatal error on the V80. The sniffer needs `EN_RDMA`.
 - AI Engine (`EN_AIE`, VCK5000 only): never place PLIOs by hand, see [aie.md](docs/agents/services/aie.md).
 - On Versal, `EN_PR=1` requires `EN_SHELL_PBLOCK=0`. You get shell PR or app PR, never both.

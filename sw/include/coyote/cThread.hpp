@@ -273,6 +273,11 @@ protected:
 	 *		-1 sets no block: the mapping fails unless lazy_card_alloc, and the first card stream that faults on the buffer sets it;
 	 *		only that page fault sets it, so a LOCAL_OFFLOAD of such a buffer and GPU buffers fail with -1 and need mem_block = dest).
 	 *		On UltraScale+, it is ignored.
+	 *		ARM_SHARED_BLOCK(t) maps a page-aligned buffer onto the card memory shared with the Arm cores (ARM_SHARED_SIZE) in the block
+	 *		of card stream t, from its start (cThreadArm::getSharedMem of that block); as for other buffers, the driver refuses card streams of other blocks.
+	 *		All buffers mapped onto one block share its region (on the V80: every vFPGA and card stream).
+	 *		While the buffer is on the host (after mapping, a LOCAL_SYNC or a host access), a card access or LOCAL_OFFLOAD copies it over
+	 *		the shared memory: offload it before the Arm cores write, and again right after every LOCAL_SYNC or host-stream access. Ignored on UltraScale+.
 	 * @param lazy_card_alloc Only allocate the card memory once the buffer is migrated to the card, ignored for GPU memory
 	 */
 	void userMap(void *vaddr, uint64_t len, int32_t mem_block = -1, bool lazy_card_alloc = false);

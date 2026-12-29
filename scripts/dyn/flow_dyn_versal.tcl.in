@@ -80,6 +80,13 @@ if {$cfg(build_static) eq 1} {
 # Shell checkpoint & constraints
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/shell/impl"
 add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/impl"
+if {$cfg(en_net) eq 1} {
+    add_files -fileset [get_filesets constrs_1] "$hw_dir/constraints/$cfg(fdev)/dynamic/net"
+}
+if {$cfg(en_aie) eq 1} {
+    # PLIO placement of the AI Engine streams (comp_aie.tcl)
+    add_files -fileset [get_filesets constrs_1] "$build_dir/aie/aie_pins.xdc"
+}
 add_files "$dcp_dir/shell/shell_synthed.dcp"
 set_property SCOPED_TO_CELLS {inst_shell} [get_files "$dcp_dir/shell/shell_synthed.dcp"]
 if {$cfg(pcie_bifurcated) eq 1} {
