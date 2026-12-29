@@ -67,9 +67,22 @@ proc cr_bd_design_mrmac { parentCell } {
    }
    set_property -dict $mrmac_cnfg $mrmac
 
-   # Vivado 2022.1 has one data path setting for all the ports; later versions derive it for each port from the preset
+   # Vivado 2022.1 has one data path setting for all the ports; later versions have one for each port, derived from the preset (see below for 2023.1 to 2024.2)
    if {[llength [list_property $mrmac CONFIG.MRMAC_DATA_PATH_INTERFACE_C0]]} {
       set_property CONFIG.MRMAC_DATA_PATH_INTERFACE_C0 {64b  Non-Segmented} $mrmac
+   }
+
+   # In 1x100GE mode, the stream of port 0 uses tdata0..5. Since Vivado 2023.1, the IP has only the stream pins of its configuration (64 bits per port):
+   # since Vivado 2025.1, ENABLE_ALL_PORTS adds the others; before, 128 bits for ports 0 to 2 add tdata1, tdata3 and tdata5.
+   # The latter changes only the reset value of their stream width; mrmac_init.sv overwrites the one of port 0.
+   if {[llength [list_property $mrmac CONFIG.ENABLE_ALL_PORTS]]} {
+      set_property CONFIG.ENABLE_ALL_PORTS {1} $mrmac
+   } elseif {[string compare [version -short] 2023.1] >= 0} {
+      set_property -dict [list \
+         CONFIG.MRMAC_DATA_PATH_INTERFACE_PORT0_C0 {Independent 128b Non-Segmented} \
+         CONFIG.MRMAC_DATA_PATH_INTERFACE_PORT1_C0 {Independent 128b Non-Segmented} \
+         CONFIG.MRMAC_DATA_PATH_INTERFACE_PORT2_C0 {Independent 128b Non-Segmented} \
+      ] $mrmac
    }
 
    # Adds the GT quad with its settings, the clock buffers (mbufg_gt_0* for TX, mbufg_gt_1* for RX) and a port for each unconnected pin.
