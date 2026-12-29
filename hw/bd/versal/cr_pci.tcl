@@ -711,6 +711,13 @@ proc cr_bd_design_static { parentCell } {
     CONFIG.CATEGORY {ps_pcie} \
   ] [get_bd_intf_pins /axi_noc_0/S01_AXI]
 
+  # VCK5000: the CPM4 has one QDMA MM channel, which the CIPS puts on CPM_PCIE_NOC_0 (it cannot be steered from the host, unlike
+  # on the CPM5); hence, the partial PDIs reach the PMC through CPM_PCIE_NOC_0
+  if {$cnfg(fdev) eq "vck5000"} {
+    set cpm_noc_0 [get_bd_intf_pins /axi_noc_0/S00_AXI]
+    set_property CONFIG.CONNECTIONS "[get_property CONFIG.CONNECTIONS $cpm_noc_0] M02_AXI {read_bw {6400} write_bw {6400} read_avg_burst {64} write_avg_burst {64}}" $cpm_noc_0
+  }
+
   # PMC_NOC is used for configuring the Debug Hub IP (which sets up ILAs, VIOs etc.)
   set_property -dict [ list \
     CONFIG.CONNECTIONS {M03_AXI {read_bw {1500} write_bw {1500} read_avg_burst {4} write_avg_burst {4}}} \
@@ -1472,6 +1479,10 @@ proc cr_bd_design_static { parentCell } {
 
   # PR data (address to write partial PDI to); with PCIe bifurcation, both QDMAs reach it through CPM_PCIE_NOC_1
   assign_bd_address -offset 0x000102100000 -range 64K -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_1] [get_bd_addr_segs versal_cips_0/NOC_PMC_AXI_0/pspmc_0_psv_pmc_slave_boot_stream] -force
+  if {$cnfg(fdev) eq "vck5000"} {
+    # The CPM4 writes the partial PDI through CPM_PCIE_NOC_0 (see above)
+    assign_bd_address -offset 0x000102100000 -range 64K -target_address_space [get_bd_addr_spaces versal_cips_0/CPM_PCIE_NOC_0] [get_bd_addr_segs versal_cips_0/NOC_PMC_AXI_0/pspmc_0_psv_pmc_slave_boot_stream] -force
+  }
 
   # PMC_NOC_AXI_0 for configuring the Debug Hub IP
   assign_bd_address -offset 0x020240000000 -range 2M -target_address_space [get_bd_addr_spaces versal_cips_0/PMC_NOC_AXI_0] [get_bd_addr_segs axi_debug_hub/Reg] -force
