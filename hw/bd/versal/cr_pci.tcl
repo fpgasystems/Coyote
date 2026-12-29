@@ -1206,9 +1206,9 @@ proc cr_bd_design_static { parentCell } {
 ########################################################################################################
 # DDR: memory of the Arm cores and card memory of the shell
 ########################################################################################################
-  # Card memory of the shell: fixed ports on xclk (V80 4, VCK5000 6), so that every shell links into the same static layer,
-  # each with NR_ST_S0 register slices at the shell boundary; ddr_in($p) is the last slice
-  set n_ddr_port [expr {$cnfg(fdev) eq "v80" ? 4 : 6}]
+  # Card memory of the shell: fixed ports on xclk (V80 4, VCK5000 6, or 8 with VCK5000_DDR_LAYOUT=performance), so that every
+  # shell links into the same static layer, each with NR_ST_S0 register slices at the shell boundary; ddr_in($p) is the last slice
+  set n_ddr_port [expr {$cnfg(fdev) eq "v80" ? 4 : ($cnfg(vck5000_ddr_layout) eq "performance" ? 8 : 6)}]
   set ddr_busif {}
   for {set p 0} {$p < $n_ddr_port} {incr p} {
     set ddr_in($p) [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_$p ]
@@ -1327,9 +1327,16 @@ proc cr_bd_design_static { parentCell } {
     # go to 0, an error), and a read and a write NMU in the controller's column: rows 0 and 1 (MC ports 0 and 1) for ports 0..2,
     # rows 2 and 3 (MC ports 2 and 3) for ports 3..5. QoS: 10 GB/s per NMU, reads in the route group Sel1 and writes in Sel2;
     # ports 0..2 are exclusive (excl_group)
+    # VCK5000_DDR_LAYOUT=performance: DDR_LOW0 (lower half of controller 0) is the Arm memory. Card window of controller c: 2 GiB at
+    # 0x8_0000_0000 + c * 2 GiB (controller 0: DDR_LOW1). Port p goes to controller p % 4, on rows 0 and 1 for ports 0..3, rows 2
+    # and 3 for ports 4..7; ports 0..3 are exclusive
     set n_mc $cnfg(n_ddr_chan)
     set regions {DDR_LOW0 DDR_CH1 DDR_CH2 DDR_CH3}
-    set noc_addr {0x0 0x50000000000 0x60000000000 0x70000000000}
+    if {$cnfg(vck5000_ddr_layout) eq "performance"} {
+      set noc_addr {0x800000000 0x50000000000 0x60000000000 0x70000000000}
+    } else {
+      set noc_addr {0x0 0x50000000000 0x60000000000 0x70000000000}
+    }
 
     current_bd_instance [create_bd_cell -type hier inst_ddrmc_noc]
     create_bd_pin -dir I -type clk aclk0
@@ -1338,7 +1345,7 @@ proc cr_bd_design_static { parentCell } {
     # One NoC per controller, with INI links from the Arm cores (MC port 3) and, on controller 0, the PMC (boot images).
     # MC ports 0 and 1 are reserved by excl_group G1 (ports 0..2): the NoC compiler fails with the Arm cores there.
     # With the shell pblock (DFX), every MC port needs a connection (DRC HDPR-115): on controller 0, FPD_CCI_NOC_2 and _3 take
-    # MC ports 0 and 1 through their own INI links
+    # MC ports 0 and 1 through their own INI links. With VCK5000_DDR_LAYOUT=performance, controller 0 has card ports on all MC ports
     for {set c 0} {$c < $n_mc} {incr c} {
       set noc [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc noc_$c]
       set_property -dict [list \
@@ -1354,13 +1361,13 @@ proc cr_bd_design_static { parentCell } {
         CONFIG.MC_ROWADDRESSWIDTH {16} \
         CONFIG.MC_STACKHEIGHT {1} \
         CONFIG.MC_SYSTEM_CLOCK {Differential} \
-        CONFIG.NUM_CLKS [expr {$c > 0}] \
+        CONFIG.NUM_CLKS [expr {$c > 0 || $cnfg(vck5000_ddr_layout) eq "performance"}] \
         CONFIG.NUM_MC {1} \
         CONFIG.NUM_MCP {4} \
         CONFIG.NUM_MI {0} \
         CONFIG.NUM_NMI {0} \
-        CONFIG.NUM_NSI [expr {1 + 3 * ($c == 0)}] \
-        CONFIG.NUM_SI [expr {4 * ($c > 0)}] \
+        CONFIG.NUM_NSI [expr {1 + ($cnfg(vck5000_ddr_layout) eq "performance" ? 1 : 3) * ($c == 0)}] \
+        CONFIG.NUM_SI [expr {4 * ($c > 0 || $cnfg(vck5000_ddr_layout) eq "performance")}] \
       ] $noc
       set_property CONFIG.CONNECTIONS {MC_3 {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_$c/S00_INI]
       create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 apu_ini_$c
@@ -1370,10 +1377,15 @@ proc cr_bd_design_static { parentCell } {
         set_property CONFIG.CONNECTIONS {MC_2 {read_bw {100} write_bw {100} read_avg_burst {4} write_avg_burst {4}}} [get_bd_intf_pins noc_0/S01_INI]
         create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 pmc_ini
         connect_bd_intf_net [get_bd_intf_pins pmc_ini] [get_bd_intf_pins noc_0/S01_INI]
-        for {set p 0} {$p < 2} {incr p} {
-          set_property CONFIG.CONNECTIONS "MC_$p {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}" [get_bd_intf_pins noc_0/S0[expr {$p + 2}]_INI]
-          create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 apu_ini_0_mc$p
-          connect_bd_intf_net [get_bd_intf_pins apu_ini_0_mc$p] [get_bd_intf_pins noc_0/S0[expr {$p + 2}]_INI]
+        if {$cnfg(vck5000_ddr_layout) eq "performance"} {
+          set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins noc_$c/aclk0]
+          connect_bd_net [get_bd_pins aclk0] [get_bd_pins noc_$c/aclk0]
+        } else {
+          for {set p 0} {$p < 2} {incr p} {
+            set_property CONFIG.CONNECTIONS "MC_$p {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}" [get_bd_intf_pins noc_0/S0[expr {$p + 2}]_INI]
+            create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:inimm_rtl:1.0 apu_ini_0_mc$p
+            connect_bd_intf_net [get_bd_intf_pins apu_ini_0_mc$p] [get_bd_intf_pins noc_0/S0[expr {$p + 2}]_INI]
+          }
         }
       } else {
         set_property CONFIG.ASSOCIATED_BUSIF {S00_AXI:S01_AXI:S02_AXI:S03_AXI} [get_bd_pins noc_$c/aclk0]
@@ -1389,15 +1401,28 @@ proc cr_bd_design_static { parentCell } {
 
     # Each port: axi_rw_split.v and a SmartConnect for each direction
     for {set p 0} {$p < $n_ddr_port} {incr p} {
-      set c [expr {1 + $p % ($n_mc - 1)}]
-      set row [expr {2 * ($p / ($n_mc - 1))}]
+      if {$cnfg(vck5000_ddr_layout) eq "performance"} {
+        set c [expr {$p % $n_mc}]
+        set row [expr {2 * ($p / $n_mc)}]
+      } else {
+        set c [expr {1 + $p % ($n_mc - 1)}]
+        set row [expr {2 * ($p / ($n_mc - 1))}]
+      }
       create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 [format "S%02d_AXI" $p]
       create_bd_cell -type module -reference axi_rw_split split_$p
-      set_property -dict [list \
-        CONFIG.BLOCK_BITS {32} \
-        CONFIG.BLOCK [expr {(0x900000000 >> 32) + $c - 1}] \
-        CONFIG.NOC_BLOCK [expr {[lindex $noc_addr $c] >> 32}] \
-      ] [get_bd_cells split_$p]
+      if {$cnfg(vck5000_ddr_layout) eq "performance"} {
+        set_property -dict [list \
+          CONFIG.BLOCK_BITS {31} \
+          CONFIG.BLOCK [expr {(0x800000000 >> 31) + $c}] \
+          CONFIG.NOC_BLOCK [expr {[lindex $noc_addr $c] >> 31}] \
+        ] [get_bd_cells split_$p]
+      } else {
+        set_property -dict [list \
+          CONFIG.BLOCK_BITS {32} \
+          CONFIG.BLOCK [expr {(0x900000000 >> 32) + $c - 1}] \
+          CONFIG.NOC_BLOCK [expr {[lindex $noc_addr $c] >> 32}] \
+        ] [get_bd_cells split_$p]
+      }
       connect_bd_intf_net [get_bd_intf_pins [format "S%02d_AXI" $p]] [get_bd_intf_pins split_$p/s_axi]
       connect_bd_net [get_bd_pins aclk0] [get_bd_pins split_$p/aclk]
       connect_bd_net [get_bd_pins aresetn] [get_bd_pins split_$p/aresetn]
@@ -1445,26 +1470,30 @@ proc cr_bd_design_static { parentCell } {
     }
 
     # APU (FPD_CCI_NOC_0..3): an INI link to each controller, and two more to controller 0 (MC ports 0 and 1, for FPD_CCI_NOC_2
-    # and _3); NMU remaps put each card block at its card address, as for the host
+    # and _3; not with VCK5000_DDR_LAYOUT=performance); NMU remaps put each card block at its card address, as for the host
     set axi_noc_arm [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_noc axi_noc_arm ]
-    set_property -dict [list CONFIG.NUM_CLKS {4} CONFIG.NUM_MI {0} CONFIG.NUM_NMI [expr {$n_mc + 2}] CONFIG.NUM_SI {4}] $axi_noc_arm
+    set_property -dict [list CONFIG.NUM_CLKS {4} CONFIG.NUM_MI {0} CONFIG.NUM_NMI [expr {$cnfg(vck5000_ddr_layout) eq "performance" ? $n_mc : $n_mc + 2}] CONFIG.NUM_SI {4}] $axi_noc_arm
     set apu_conn {}
     set apu_remaps {}
     for {set c 0} {$c < $n_mc} {incr c} {
       set ini [format "M%02d_INI" $c]
       connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/$ini] [get_bd_intf_pins inst_ddrmc_noc/apu_ini_$c]
       lappend apu_conn $ini {read_bw {500} write_bw {500} read_avg_burst {4} write_avg_burst {4}}
-      if {$c > 0} {
+      if {$c > 0 && $cnfg(vck5000_ddr_layout) eq "performance"} {
+        lappend apu_remaps $ini [list [list [format 0x%x [expr {0x800000000 + $c * 0x80000000}]] [lindex $noc_addr $c] 0x80000000]]
+      } elseif {$c > 0} {
         lappend apu_remaps $ini [list [list [format 0x%x [expr {0x900000000 + ($c - 1) * 0x100000000}]] [lindex $noc_addr $c] 0x100000000]]
       }
     }
-    for {set p 0} {$p < 2} {incr p} {
-      connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/[format "M%02d_INI" [expr {$n_mc + $p}]]] [get_bd_intf_pins inst_ddrmc_noc/apu_ini_0_mc$p]
+    if {$cnfg(vck5000_ddr_layout) ne "performance"} {
+      for {set p 0} {$p < 2} {incr p} {
+        connect_bd_intf_net [get_bd_intf_pins axi_noc_arm/[format "M%02d_INI" [expr {$n_mc + $p}]]] [get_bd_intf_pins inst_ddrmc_noc/apu_ini_0_mc$p]
+      }
     }
     for {set i 0} {$i < 4} {incr i} {
       set si [format "S%02d_AXI" $i]
       set conn $apu_conn
-      if {$i >= 2} {
+      if {$i >= 2 && $cnfg(vck5000_ddr_layout) ne "performance"} {
         set conn [lreplace $conn 0 0 [format "M%02d_INI" [expr {$n_mc + $i - 2}]]]
       }
       set_property -dict [list CONFIG.CATEGORY {ps_cci} CONFIG.CONNECTIONS $conn CONFIG.REMAPS $apu_remaps] [get_bd_intf_pins axi_noc_arm/$si]
@@ -1484,8 +1513,12 @@ proc cr_bd_design_static { parentCell } {
       connect_aie_arm
     }
 
-    # Each port sees only its controller (axi_rw_split.v sends other addresses to 0, which is not mapped)
+    # Each port sees only its controller (axi_rw_split.v sends other addresses to 0, which is not mapped; with
+    # VCK5000_DDR_LAYOUT=performance, 0 is DDR_LOW0, which is excluded)
     assign_bd_address [get_bd_addr_segs {inst_ddrmc_noc/noc_*/S*_AXI/* inst_ddrmc_noc/noc_*/S*_INI/* inst_ddrmc_noc/split_*/s_axi/*}]
+    if {$cnfg(vck5000_ddr_layout) eq "performance"} {
+      exclude_bd_addr_seg [get_bd_addr_segs inst_ddrmc_noc/split_*/m_axi_*/SEG_*DDR_LOW0]
+    }
   }
 
 ########################################################################################################

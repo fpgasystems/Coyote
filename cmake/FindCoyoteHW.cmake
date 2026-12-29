@@ -110,6 +110,11 @@ set(HBM_ADDR_MAP "auto" CACHE STRING "Versal HBM address map, available: auto, c
 # Card memory type: auto (HBM if the board has it, else DDR), hbm or ddr
 set(CARD_MEM "auto" CACHE STRING "Card memory type: auto, hbm or ddr")
 
+# DDR layout of the VCK5000; parameter ignored on other devices
+# capacity (default, the prebuilt static checkpoint): the Arm cores own DDR controller 0, the card memory is three 4 GiB blocks;
+# performance (static flow only): the Arm cores own the lower 2 GiB of controller 0, the card memory is four 2 GiB blocks, one per controller
+set(VCK5000_DDR_LAYOUT "capacity" CACHE STRING "DDR layout of the VCK5000, available: capacity or performance")
+
 set(DATA_DEST_BITS 4 CACHE STRING "Number of bits used to address the coyote stream index.")
 set(VADDR_BITS 48 CACHE STRING "Bits of a virtual address used e.g. in the MMU.")
 
@@ -502,6 +507,10 @@ macro(validation_checks_hw)
         message(FATAL_ERROR "BUILD_LINUX=1 needs the shell or static flow.")
     endif()
 
+    if(NOT FDEV_NAME STREQUAL "vck5000" AND NOT VCK5000_DDR_LAYOUT STREQUAL "capacity")
+        message(WARNING "VCK5000_DDR_LAYOUT has no effect on the ${FDEV_NAME}.")
+    endif()
+
     if(BUILD_SHELL OR BUILD_STATIC)
         if(NOT PMTU_BYTES EQUAL -1)
             message(WARNING "PMTU_BYTES is deprecated; setting PMTU_HOST, PMTU_CARD and PMTU_RDMA to ${PMTU_BYTES}")
@@ -710,7 +719,15 @@ macro(validation_checks_hw)
             set(SCLK_F 250)
 
             # Four 4 GiB DDR4 controllers (cr_pci.tcl): controller 0 is the Arm memory (DDR_LOW0, DDR_LOW1), controllers 1..3 the
-            # card memory, a 4 GiB block each at 0x9_0000_0000 + (c - 1) * 4 GiB; card stream t uses block t % N_MEM_BLOCKS (no striping)
+            # card memory, a 4 GiB block each at 0x9_0000_0000 + (c - 1) * 4 GiB; card stream t uses block t % N_MEM_BLOCKS (no striping).
+            # VCK5000_DDR_LAYOUT=performance: the lower half of controller 0 is the Arm memory (DDR_LOW0), a 2 GiB block each at
+            # 0x8_0000_0000 + c * 2 GiB
+            if(NOT VCK5000_DDR_LAYOUT STREQUAL "capacity" AND NOT VCK5000_DDR_LAYOUT STREQUAL "performance")
+                message(FATAL_ERROR "VCK5000_DDR_LAYOUT=${VCK5000_DDR_LAYOUT} is not supported; available: capacity or performance.")
+            endif()
+            if(NOT BUILD_STATIC AND NOT VCK5000_DDR_LAYOUT STREQUAL "capacity")
+                message(FATAL_ERROR "VCK5000_DDR_LAYOUT=${VCK5000_DDR_LAYOUT} requires the static flow (BUILD_STATIC=1, BUILD_SHELL=0); the prebuilt static checkpoint has VCK5000_DDR_LAYOUT=capacity.")
+            endif()
             set(DDR_SIZE 32)
             set(N_DDR_CHAN 4)
 
@@ -720,21 +737,32 @@ macro(validation_checks_hw)
 
             set(MC_SIZE ${DDR_SIZE})
             set(N_STRIPE_CHAN ${N_DDR_CHAN})
-            set(MEM_OFFSET 38654705664) # 0x900000000
-            set(MEM_START ${MEM_OFFSET})
-            set(N_MEM_BLOCKS 3)
-            set(MEM_BLOCK_BITS 32)
+            if(VCK5000_DDR_LAYOUT STREQUAL "performance")
+                set(MEM_OFFSET 34359738368) # 0x800000000
+                set(MEM_START ${MEM_OFFSET})
+                set(N_MEM_BLOCKS 4)
+                set(MEM_BLOCK_BITS 31)
+            else()
+                set(MEM_OFFSET 38654705664) # 0x900000000
+                set(MEM_START ${MEM_OFFSET})
+                set(N_MEM_BLOCKS 3)
+                set(MEM_BLOCK_BITS 32)
+            endif()
 
             # The CPM4 has no Gen5; the static layer is always Gen4x8 (cr_pci.tcl)
             if(NOT PCIE_GEN EQUAL 4)
                 message(FATAL_ERROR "The VCK5000 only supports PCIE_GEN=4 (Gen4x8).")
             endif()
 
-            # Networking through QSFP port 0. The TCP buffers take block 0 (controller 1), the card memory the other two (MEM-13)
+            # Networking through QSFP port 0. The TCP buffers take block 0 (controller 1), the card memory the other two (MEM-13);
+            # VCK5000_DDR_LAYOUT=performance: block 0 is on controller 0, the card memory the other three
             if(EN_NET_1)
                 message(FATAL_ERROR "The VCK5000 only supports networking through QSFP port 0 (EN_NET_1=0).")
             endif()
-            if(EN_TCP)
+            if(EN_TCP AND VCK5000_DDR_LAYOUT STREQUAL "performance")
+                MATH(EXPR MEM_START "${MEM_OFFSET} + 2147483648")
+                set(N_MEM_BLOCKS 3)
+            elseif(EN_TCP)
                 MATH(EXPR MEM_START "${MEM_OFFSET} + 4294967296")
                 set(N_MEM_BLOCKS 2)
             endif()
@@ -1011,8 +1039,9 @@ macro(validation_checks_hw)
             endif()
 
             # Linux memory: the memory of the Arm cores only, V80 DDR_LOW0 (2 GiB at 0x0), VCK5000 controller 0 (DDR_LOW0 and its
-            # upper half in DDR_LOW1, at 0x8_0000_0000); system-user.dtsi deletes the card-memory nodes, build_linux.sh checks system.dtb
-            if(FDEV_NAME STREQUAL "vck5000")
+            # upper half in DDR_LOW1, at 0x8_0000_0000; VCK5000_DDR_LAYOUT=performance: DDR_LOW0); system-user.dtsi deletes the
+            # card-memory nodes, build_linux.sh checks system.dtb
+            if(FDEV_NAME STREQUAL "vck5000" AND NOT VCK5000_DDR_LAYOUT STREQUAL "performance")
                 set(ARM_LINUX_MEM "0x0 0x0 0x0 0x80000000 0x8 0x0 0x0 0x80000000")
             else()
                 set(ARM_LINUX_MEM "0x0 0x0 0x0 0x80000000")

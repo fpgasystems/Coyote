@@ -28,7 +28,7 @@
 # V80: memory channel i goes to port i % 4 through a SmartConnect per port.
 # VCK5000: two SmartConnects, one per port pair q (port 3q + c - 1 to card controller c = 1..3, cr_pci.tcl), route the channels
 # by address, so each channel reaches every card controller; card stream t uses pair (t / N_MEM_BLOCKS) % 2, the sync and TCP
-# channels pair 0.
+# channels pair 0. With VCK5000_DDR_LAYOUT=performance, port 4q + c goes to controller c = 0..3.
 # The SmartConnects also cross aclk -> xclk.
 proc cr_bd_design_ddr { parentCell } {
    upvar #0 cfg cnfg
@@ -164,6 +164,9 @@ proc cr_bd_design_ddr { parentCell } {
 ########################################################################################################
    # Ports to the static layer (shell_top ties off the ones not created here)
    set n_ports [expr {$cnfg(fdev) eq "v80" ? min($cnfg(n_mem_chan), 4) : ($cnfg(n_mem_chan) - $cnfg(n_net_chan) - 1 > $cnfg(n_mem_blocks) ? 6 : 3)}]
+   if {$cnfg(fdev) eq "vck5000" && $cnfg(vck5000_ddr_layout) eq "performance"} {
+      set n_ports [expr {$cnfg(n_mem_chan) - $cnfg(n_net_chan) - 1 > $cnfg(n_mem_blocks) ? 8 : 4}]
+   }
    set busif {}
    for {set j 0}  {$j < $n_ports} {incr j} {
       set axi_ddr_out [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_ddr_out_$j ]
@@ -198,6 +201,31 @@ proc cr_bd_design_ddr { parentCell } {
       }
       for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
          assign_bd_address -offset 0x050080000000 -range 2G -target_address_space [get_bd_addr_spaces axi_ddr_in_$i] [get_bd_addr_segs axi_ddr_out_[expr {$i % 4}]/Reg] -force
+      }
+   } elseif {$cnfg(vck5000_ddr_layout) eq "performance"} {
+      set chans(0) {}
+      set chans(1) {}
+      for {set i 0}  {$i < $cnfg(n_mem_chan)} {incr i} {
+         set t [expr {$i - $cnfg(n_net_chan) - 1}]
+         lappend chans([expr {$t >= 0 ? ($t / $cnfg(n_mem_blocks)) % 2 : 0}]) $i
+      }
+      for {set q 0}  {$q < $n_ports / 4} {incr q} {
+         set sc [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_ddr_$q ]
+         set_property -dict [list CONFIG.NUM_SI [llength $chans($q)] CONFIG.NUM_MI {4} CONFIG.NUM_CLKS {2}] $sc
+         set k 0
+         foreach i $chans($q) {
+            connect_bd_intf_net [get_bd_intf_ports axi_ddr_in_$i] [get_bd_intf_pins [format "smartconnect_ddr_$q/S%02d_AXI" $k]]
+            incr k
+            for {set c 0}  {$c < 4} {incr c} {
+               assign_bd_address -offset [format 0x%x [expr {0x800000000 + $c * 0x80000000}]] -range 2G -target_address_space [get_bd_addr_spaces axi_ddr_in_$i] [get_bd_addr_segs axi_ddr_out_[expr {4 * $q + $c}]/Reg] -force
+            }
+         }
+         for {set c 0}  {$c < 4} {incr c} {
+            connect_bd_intf_net [get_bd_intf_pins [format "smartconnect_ddr_$q/M%02d_AXI" $c]] [get_bd_intf_ports axi_ddr_out_[expr {4 * $q + $c}]]
+         }
+         connect_bd_net [get_bd_ports aclk] [get_bd_pins smartconnect_ddr_$q/aclk]
+         connect_bd_net [get_bd_ports xclk] [get_bd_pins smartconnect_ddr_$q/aclk1]
+         connect_bd_net [get_bd_ports aresetn] [get_bd_pins smartconnect_ddr_$q/aresetn]
       }
    } else {
       set chans(0) {}

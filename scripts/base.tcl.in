@@ -89,6 +89,7 @@ set cfg(hbm_impl)               ${HBM_IMPL}
 set cfg(hbm_addr_map)           ${HBM_ADDR_MAP}
 set cfg(en_mem_stripe)          ${EN_MEM_STRIPE}
 set cfg(n_ddr_chan)             ${N_DDR_CHAN}
+set cfg(vck5000_ddr_layout)     ${VCK5000_DDR_LAYOUT}
 set cfg(n_stripe_chan)          ${N_STRIPE_CHAN}
 set cfg(stripe_frag_size)       ${STRIPE_FRAG_SIZE}
 set cfg(n_tcp_chan)             ${N_TCP_CHAN}
