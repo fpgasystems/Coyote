@@ -1329,7 +1329,8 @@ proc cr_bd_design_static { parentCell } {
     # ports 0..2 are exclusive (excl_group)
     # VCK5000_DDR_LAYOUT=performance: DDR_LOW0 (lower half of controller 0) is the Arm memory. Card window of controller c: 2 GiB at
     # 0x8_0000_0000 + c * 2 GiB (controller 0: DDR_LOW1). Port p goes to controller p % 4, on rows 0 and 1 for ports 0..3, rows 2
-    # and 3 for ports 4..7; ports 0..3 are exclusive
+    # and 3 for ports 4..7; ports 1..3 are exclusive (port 0 shares the NoC links near controller 0 with the PS traffic; with
+    # excl_group, the NoC compiler does not meet the QoS)
     set n_mc $cnfg(n_ddr_chan)
     set regions {DDR_LOW0 DDR_CH1 DDR_CH2 DDR_CH3}
     if {$cnfg(vck5000_ddr_layout) eq "performance"} {
@@ -1436,7 +1437,7 @@ proc cr_bd_design_static { parentCell } {
 
       set rd [format "S%02d_AXI" $row]
       set wr [format "S%02d_AXI" [expr {$row + 1}]]
-      set group [expr {$row == 0 ? "excl_group {G1} " : ""}]
+      set group [expr {$row == 0 && $c > 0 ? "excl_group {G1} " : ""}]
       set_property -dict [list \
         CONFIG.PHYSICAL_LOC "NOC_NMU512_X${c}Y$row" \
         CONFIG.R_TRAFFIC_CLASS {LOW_LATENCY} \
