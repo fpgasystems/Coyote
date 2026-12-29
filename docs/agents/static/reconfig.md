@@ -15,7 +15,7 @@
 | [dcpl_select_static.sv](../../../hw/hdl/static/dcpl_select_static.sv), [dcpl_static.sv](../../../hw/hdl/static/dcpl_static.sv) | Static-side decoupling / reset selection |
 | [pr_stats.sv](../../../hw/hdl/static/common/stats/pr_stats.sv) | PR/WB channel counters |
 | [shell_slave.sv](../../../hw/hdl/shell/shell_slave.sv) | Shell registers `CTRL_DP_REG_SET/CLR` (words 9/10): per-vFPGA decouple `m_decouple` (`[N_REGIONS-1:0]`) and reset `m_rst_pr` (`[32+:N_REGIONS]`); reset value 0 |
-| [cr_pci.tcl (Versal)](../../../hw/bd/versal/cr_pci.tcl) | `dsc_pr` -> CPM `dmaX_h2c_byp_in_mm_0`; address segment `0x1_0210_0000` (PMC `slave_boot_stream`); CIPS `eos` -> `eos_pmc` |
+| [cr_pci.tcl (Versal)](../../../hw/bd/versal/cr_pci.tcl) | `dsc_pr` -> CPM `dmaX_h2c_byp_in_mm_0` (VCK5000: through the shim to `dma0_h2c_byp_in_mm`); address segment `0x1_0210_0000` (PMC `slave_boot_stream`) for `CPM_PCIE_NOC_1` (VCK5000: also `CPM_PCIE_NOC_0`, the port its PR data uses); CIPS `eos` -> `eos_pmc` |
 | [reconfig_ops.c](../../../driver/src/reconfig/reconfig_ops.c) | char-dev `open/release/ioctl/mmap` for `/dev/coyote_fpga_<n>_reconfig` |
 | [reconfig_hw.c](../../../driver/src/reconfig/reconfig_hw.c) | `reconfigure_start()`: writes descriptors to `static_slave` |
 | [reconfig_isr.c](../../../driver/src/reconfig/reconfig_isr.c) | PR-done interrupt handler |
@@ -82,6 +82,8 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
   -> PMC loads the partial PDI; CIPS `eos` -> eos_pmc
 ```
 
+VCK5000 (CPM4): the same path through `CPM_PCIE_NOC_0` (`axi_noc_0` S00 -> M02). The CPM4 has one QDMA MM channel, and the CIPS puts it on `CPM_PCIE_NOC_0` (attributes `attr_dma_ch0_mm_port` = 0 and `attr_dma_ch1_en` = 0 of `PCIEA_ATTRIB_DMA`, `0xFCA7_08C4`/`0xFCA7_08C8`; no CIPS parameter and no host profile to steer it, unlike the CPM5, [host_dma.md](host_dma.md#cpm4-vck5000)).
+
 [pr_ctrl_versal.sv](../../../hw/hdl/static/pr_ctrl_versal.sv) FSM (`PARSE_SIZE = 32768`; the prebuilt `static_*_v80_*.dcp` checkpoints still use 4 KiB with `mrkr_req=1` on every piece and complete on `eos_pmc` alone):
 
 | State | Action |
@@ -94,7 +96,7 @@ host mem --QDMA MM H2C queue 0 (bypass, MM channel 0, NoC_1)--> CPM_PCIE_NOC_1
 | `ST_WAIT_EOS` | complete when `eos_pmc_s` (`eos_pmc` synchronised to `aclk`) **and** `mrkr_C`: one-cycle `eos_ctrl`, go to `ST_RELEASE` |
 | `ST_RELEASE` | `lock_req=0`; wait for `lock_gnt=0`, then `ST_IDLE` (4-phase handshake: a stale synchronised grant cannot start the next PR) |
 
-- **Completion guard:** a PR is complete only when EOS is high **and** the marker status of the last descriptor has been seen (`pr_cmd_done`: status `op==3`, `qid==0`, error bit `data[16]` clear, latched in `mrkr_C`). EOS alone is not enough: in a partial PDI the command that sets EOS (`CFU_FGCR`) is followed by ~184 KB of CFU data (`DmaWriteKeyHole` to `0xF1F80000`), so EOS rises before the whole image has reached the SBI. The marker status means every descriptor of the image has been written (to be confirmed on hardware: that the H2C-MM marker status follows the write responses). Without bifurcation this only delays the IRQ to the end of the stream; with bifurcation it is what makes the hand-over to the other QDMA safe (section 2.4). `lock_req` is high from `ST_LOCK` to `ST_WAIT_EOS`.
+- **Completion guard:** a PR is complete only when EOS is high **and** the marker status of the last descriptor has been seen (`pr_cmd_done`: status `op==3`, `qid==0`, error bit `data[16]` clear, latched in `mrkr_C`). EOS alone is not enough: in a partial PDI the command that sets EOS (`CFU_FGCR`) is followed by ~184 KB of CFU data (`DmaWriteKeyHole` to `0xF1F80000`), so EOS rises before the whole image has reached the SBI. The marker status means every descriptor of the image has been written (to be confirmed on hardware: that the H2C-MM marker status follows the write responses). On the VCK5000 the marker comes from the descriptor bypass output of the CPM4, and [cpm4_qdma_shim.v](../../../hw/hdl/static/cpm4_qdma_shim.v) reports the one of queue 0 as `op==3`. Without bifurcation this only delays the IRQ to the end of the stream; with bifurcation it is what makes the hand-over to the other QDMA safe (section 2.4). `lock_req` is high from `ST_LOCK` to `ST_WAIT_EOS`.
 - No DMA error handling: an errored marker status does not count, so a DMA error ends in the driver's timeout (`CYT_RCNFG_TIMEOUT_MS`, see [driver.md#reconfiguration](../driver.md#reconfiguration)). The PMC tells the PL nothing on a PDI error: a PDI that fails after the PLM has cleared EOS ends in the timeout, but a PDI that the PLM rejects before the EOS clear (bad header or ID) may complete with EOS still high from the previous configuration, if its marker status arrives (EOS is checked as a level, not as an edge). `pr_stats` `dma_rd_done` counts the marker statuses: one per PR.
 - `eos_time` is unused (left open); `PR_EOST_REG` is meaningless on Versal.
 - `pr_stats.axis_rd` tied 0: PR data bypasses the fabric.

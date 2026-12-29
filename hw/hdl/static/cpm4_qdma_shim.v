@@ -30,7 +30,8 @@
  * Gives the CPM4 (VCK5000) the QDMA interfaces of the CPM5 (V80), so that static_top and the QDMA wrappers are shared.
  * Verilog, since block designs do not accept a SystemVerilog top-level module as a module reference.
  *
- * H2C: the data is passed through; the marker response of each descriptor (h2c_byp_out) is the completion.
+ * H2C: the data is passed through; the marker response of each descriptor (h2c_byp_out) is the completion, reported as
+ *      a stream status or, for the PR queue, as a memory-mapped one.
  * C2H: differs from the CPM5 in three ways:
  *  - The CPM4 checks the odd parity of every data byte (CPM5: CRC and ECC).
  *  - The simple bypass port has no prefetch tag and drops a descriptor that arrives while another one is outstanding.
@@ -214,9 +215,12 @@ assign m_axis_h2c_mty       = cpm_h2c_mty;
 assign m_axis_h2c_zero_byte = cpm_h2c_zero_byte;
 assign cpm_h2c_tready       = m_axis_h2c_tready;
 
-// The fields which qdma_rd_wrapper checks: op = 1 (H2C stream), data[16] = error
+// The fields which qdma_rd_wrapper and pr_ctrl_versal check: op = 1 (H2C stream) or 3 (H2C memory-mapped), data[16] = error
+// The PR queue (QDMA_PR_QUEUE_IDX of lynxTypes) is the only memory-mapped queue
+localparam [10:0] PR_QID = 11'd0;
+
 assign h2c_status_vld       = cpm_h2c_byp_valid & cpm_h2c_byp_mrkr_rsp;
-assign h2c_status_op        = 8'h1;
+assign h2c_status_op        = (cpm_h2c_byp_qid == PR_QID) ? 8'h3 : 8'h1;
 assign h2c_status_data      = {47'b0, cpm_h2c_byp_error, 16'b0};
 assign h2c_status_qid       = {1'b0, cpm_h2c_byp_qid};
 assign h2c_status_port_id   = cpm_h2c_byp_port_id;
