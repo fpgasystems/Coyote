@@ -18,6 +18,7 @@
 | [sw/include/coyote/cConn.hpp](../../sw/include/coyote/cConn.hpp), [sw/src/cConn.cpp](../../sw/src/cConn.cpp) | Client of `cService` |
 | [sw/include/coyote/cBench.hpp](../../sw/include/coyote/cBench.hpp), [sw/src/cBench.cpp](../../sw/src/cBench.cpp) | Timing helper |
 | [sw/README.md](../../sw/README.md), [docs/source/api/sw.rst](../source/api/sw.rst) | Human docs (Doxygen) |
+| [sw/arm/](../../sw/arm/) (`cThreadArm`) | Library for Linux on the Arm cores of a Versal device ([Arm cores](#arm-cores-swarm)) |
 
 **Related**: [driver.md](driver.md), [simulation.md](simulation.md) (sim `cThread`), examples [03_multitenancy](../../examples/03_multitenancy/) (ctid/vlock), [05_reconfigure_shell](../../examples/05_reconfigure_shell/) (`cRcnfg`), [06_gpu_p2p](../../examples/06_gpu_p2p/) (dmabuf), [10_app_reconfiguration](../../examples/10_app_reconfiguration/) (`cService`/`cConn`/`cSched`), [coyote_top.md](coyote_top.md), [user/user_top.md](user/user_top.md), [build/build_top.md](build/build_top.md), [static/static_top.md](static/static_top.md), [static/host_dma.md](static/host_dma.md), [static/reconfig.md](static/reconfig.md), [shell/shell_top.md](shell/shell_top.md), [services/mmu.md](services/mmu.md), [services/memory.md](services/memory.md), [services/network.md](services/network.md).
 
@@ -230,6 +231,15 @@ RTL: `notify` interface ([user/user_top.md](user/user_top.md)); driver: [driver.
 - `cThread(vfid, hpid, device, uisr)` with non-null `uisr` (`std::function<void(int)>`) -> eventfd + epoll thread + `IOCTL_REGISTER_EVENTFD`. Per notification: `eventfd_read` -> `GET_NOTIFICATION_VALUE` -> `uisr(value)` -> `SET_NOTIFICATION_PROCESSED`. Example: [examples/04_user_interrupts](../../examples/04_user_interrupts/).
 - Path: vFPGA `notify` -> `cnfg_slave*.sv` (`IRQ_NOTIFY`, counted in `STAT_NOTIFY`; pid/value in `ISR_PID`/`ISR_VAL` fields, legacy regs `ISR_HPID_PID_MISS_REG`=5, `ISR_VAL_LEN_MISS_REG`=7, AVX `ISR_REG` fields) -> MSI-X -> [vfpga_isr.c](../../driver/src/vfpga/vfpga_isr.c) `vfpga_notify_handler` -> eventfd registered by [vfpga_uisr.c](../../driver/src/vfpga/vfpga_uisr.c) -> `eventHandler` (value fetched with `IOCTL_GET_NOTIFICATION_VALUE`, [cThread.cpp](../../sw/src/cThread.cpp)).
 - The simulation backend feeds `uisr` from the Vivado output pipe (`irq_thread`, [sim/sw/src/cThread.cpp](../../sim/sw/src/cThread.cpp)); `ctid` is hard-coded to 0 there.
+
+## Arm cores (`sw/arm`)
+
+[sw/arm/CMakeLists.txt](../../sw/arm/CMakeLists.txt): library `libcoyote_arm.so` (target `CoyoteArm`, C++17, not part of `sw/CMakeLists.txt`) for Linux on the Arm cores (`EN_ARM`, [user_top.md](user/user_top.md#41-arm-cores-interface-versal-en_arm)); build it on the Arm cores or with the Vitis aarch64 compiler (`-DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++`).
+- `cThreadArm(vfid)` ([cThreadArm.hpp](../../sw/arm/include/coyote/cThreadArm.hpp)) finds the generic-uio devices of `bitstreams/coyote_arm.dtsi` by name (`/sys/class/uio/uio<N>/name`; Linux needs `uio_pdrv_genirq.of_id=generic-uio`) and maps the control window.
+- `setCSR(val, offs)`/`getCSR(offs)`: 64-bit registers, as in `cThread`.
+- `waitIrq(k, timeout_ms)`: unmasks the line (write 1), then `poll`/`read`; acknowledge the vFPGA before the next call.
+- `getSharedMem(b)`/`getSharedSize()`/`getSharedBlocks()` (number of `coyote-arm-shared<b>` nodes, i.e. `N_MEM_BLOCKS`): maps `coyote-arm-shared<b>`, the shared memory of card-memory block `b` (non-cached: aligned loads and stores, no `memcpy`). Card stream `t` of vFPGA `i` uses block `(i * N_CARD_AXI + t) % N_MEM_BLOCKS` (V80: 0). The host maps a page-aligned buffer onto it with `cThread::userMap(vaddr, len, ARM_SHARED_BLOCK(t))`; byte `x` of the buffer is byte `x` of the mapping. Migration and stream rules: [memory.md](services/memory.md) (shared memory).
+- Example: [17_arm_cores](../../examples/17_arm_cores/) (`arm/`: a CMake project linking `coyote_arm`, built into the Linux image with `ARM_APP_DIR`).
 
 ## Gotchas and known issues
 

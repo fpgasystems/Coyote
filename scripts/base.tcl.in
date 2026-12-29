@@ -105,6 +105,7 @@ set cfg(en_wb)                  ${EN_WB}
 set cfg(en_aie)                 ${EN_AIE}
 set cfg(n_aie_axi)              ${N_AIE_AXI}
 set cfg(aie_f)                  ${AIE_F}
+set cfg(aie_arm)                ${AIE_ARM}
 set cfg(en_rdma)                ${EN_RDMA}
 set cfg(en_tcp)                 ${EN_TCP}   
 set cfg(en_sniffer)             ${EN_SNIFFER}
@@ -128,6 +129,7 @@ set cfg(place_subdirective)     "${PLACE_SUBDIRECTIVE_TCL}"
 set cfg(place_phys_opt_directive) "${PLACE_PHYS_OPT_DIRECTIVE}"
 set cfg(route_directive)        "${ROUTE_DIRECTIVE}"
 set cfg(route_phys_opt_directive) "${ROUTE_PHYS_OPT_DIRECTIVE}"
+set cfg(pnr_overconstrain)      ${PNR_OVERCONSTRAIN}
 set cfg(stat_probe)             ${STATIC_PROBE}
 set cfg(shell_probe)            ${SHELL_PROBE}
 set cfg(en_nclk)                ${EN_NCLK}
@@ -204,6 +206,7 @@ set cfg(en_xterm)               ${EN_XTERM}
 set cfg(sim_clock_period)       ${SIM_CLOCK_PERIOD}
 set cfg(data_dest_bits)         ${DATA_DEST_BITS}
 set cfg(vaddr_bits)             ${VADDR_BITS}
+set cfg(en_arm)                 ${EN_ARM}${ARM_CFG_TCL}
 
 ########################################################################################################
 # UTIL

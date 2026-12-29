@@ -106,6 +106,14 @@ int read_shell_config(struct bus_driver_data *data) {
     data->card_reg_offs = 0;
     data->card_huge_offs = data->n_small_chunks * data->stlb_meta->page_size;
 
+    // The top of every block is shared with the Arm cores (ARM_SHARED_BLOCK)
+    data->arm_shared_size = data->shell_cnfg->arm_shared_size;
+    if (data->arm_shared_size > data->n_large_chunks * data->stlb_meta->page_size) {
+        pr_warn("card memory shared with the Arm cores larger than the huge pages of a block; not used\n");
+        data->arm_shared_size = 0;
+    }
+    dbg_info("card memory shared with the Arm cores: %llu bytes at the top of every block\n", data->arm_shared_size);
+
     data->en_shell_pblock = (data->shell_cnfg->shell_pblock_cnfg & EN_SHELL_PBLOCK_MASK) >> EN_SHELL_PBLOCK_SHIFT;
     dbg_info("enabled shell pblock %d\n", data->en_shell_pblock);
 
@@ -209,6 +217,14 @@ int allocate_card_resources(struct bus_driver_data *data) {
         // Point to first chunk for new allocations
         data->card_lblocks[i].alloc = &data->card_lblocks[i].chunks[0];
         data->card_sblocks[i].alloc = &data->card_sblocks[i].chunks[0];
+    }
+
+    // Never allocate the shared memory: the last huge-page chunks of every block
+    for (int b = 0; b < data->n_mem_blocks; b++) {
+        for (uint64_t j = data->n_large_chunks - data->arm_shared_size / data->stlb_meta->page_size; j < data->n_large_chunks; j++) {
+            data->card_lblocks[b].chunks[j].used = true;
+            data->card_lblocks[b].free_chunks--;
+        }
     }
 
     goto end;

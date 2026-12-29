@@ -99,6 +99,18 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
     metaIntf.s                  denim_stat,
 {% endif %}
 
+{% if cnfg.en_arm %}
+    // ARM CORES: CONTROL WINDOW AND INTERRUPTS (level, held until acknowledged)
+{% if cnfg['arm_ctrl_' ~ c_reg ~ '_size']|int > 0 %}
+    AXI4L.s                     axi_arm_ctrl,
+{% endif %}
+{% for k in range(0, 16) %}
+{% if cnfg['arm_irq_' ~ k ~ '_vfpga']|int == c_reg %}
+    output logic                arm_irq_{{ k }},
+{% endif %}
+{% endfor %}
+
+{% endif %}
     // Clock and reset
     input  wire                 aclk,
     input  wire[0:0]            aresetn
@@ -147,6 +159,16 @@ module design_user_logic_c{{ c_cnfg }}_{{ c_reg }} (
 {% for i in range(0, cnfg.n_tcp_axi) %}
 //always_comb axis_tcp_recv[{{i}}].tie_off_s();
 //always_comb axis_tcp_send[{{i}}].tie_off_m();
+{% endfor %}
+{% endif %}
+{% if cnfg.en_arm %}
+{% if cnfg['arm_ctrl_' ~ c_reg ~ '_size']|int > 0 %}
+//always_comb axi_arm_ctrl.tie_off_s();
+{% endif %}
+{% for k in range(0, 16) %}
+{% if cnfg['arm_irq_' ~ k ~ '_vfpga']|int == c_reg %}
+//assign arm_irq_{{ k }} = 1'b0;
+{% endif %}
 {% endfor %}
 {% endif %}
 
