@@ -28,7 +28,7 @@
 # CHECK VIVADO VERSION CHECK
 ################################################################
 # This BD only supports DCMAC v3.0+ which uses the new GT IP; only supported in Vivado 2025.1+
-# DCMAC v3.0 is used for Vivado 2025.1; DCMAC v3.1 is used for Vivado 2025.2+
+# DCMAC v3.0 is used for Vivado 2025.1; DCMAC v3.1 for Vivado 2025.2; DCMAC v3.2 for Vivado 2026.1+
 set scripts_vivado_version 2025.1
 set current_vivado_version [version -short]
 
@@ -42,8 +42,10 @@ if { [string compare $current_vivado_version $scripts_vivado_version] < 0 } {
 # Select DCMAC IP version based on Vivado version
 if { [string compare $current_vivado_version 2025.2] < 0 } {
     set dcmac_vlnv "xilinx.com:ip:dcmac:3.0"
-} else {
+} elseif { [string compare $current_vivado_version 2026.1] < 0 } {
     set dcmac_vlnv "xilinx.com:ip:dcmac:3.1"
+} else {
+    set dcmac_vlnv "xilinx.com:ip:dcmac:3.2"
 }
 
 ##################################################################
