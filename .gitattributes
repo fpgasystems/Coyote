@@ -1,0 +1,2 @@
+hw/checkpoints/static_routed_locked_vck5000_gen4.dcp filter=lfs diff=lfs merge=lfs -text
+hw/checkpoints/static_synthed_vck5000_gen4.dcp filter=lfs diff=lfs merge=lfs -text
